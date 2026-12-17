@@ -40,6 +40,7 @@ go build -o bin/kphase ./cmd/kphase
 
 - 归档**不包含 kphase 自身**：二进制与物料分别发布，节点上两者都要有。
 - 构建要求 Go 1.27；`make build` 已包含 linux amd64/arm64 交叉编译。
+- 完整目标、发布归档与 CI 见 [`build-and-ci.md`](build-and-ci.md)。
 - 更多打包参数见 [`offline-artifact.md`](offline-artifact.md)。
 
 ---
