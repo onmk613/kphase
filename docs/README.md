@@ -8,5 +8,6 @@
 | [离线物料](offline-artifact.md) | `bundle pack` / `load` / `verify` 的用法 |
 | [etcd 备份与恢复](etcd-backup.md) | `etcd snapshot` 三条命令与多成员恢复 |
 | [日常运维](operations.md) | 改配置、版本变更、节点下线与重置 |
+| [构建、测试与 CI](build-and-ci.md) | Makefile 目标、发布归档与 GitHub Actions 工作流 |
 
 阅读顺序建议：快速开始 → 配置参考 → 命令参考；需要离线部署时再看离线物料和 etcd 备份。
