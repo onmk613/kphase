@@ -1,105 +1,11 @@
 package encryption
 
 import (
-	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"sigs.k8s.io/yaml"
 )
-
-func TestRenderAndLoadKeyRoundTrip(t *testing.T) {
-	key, err := generateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(key) != keySize {
-		t.Fatalf("key length = %d", len(key))
-	}
-	data, err := render(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 必须是合法的 EncryptionConfiguration。
-	cfg := &encryptionConfig{}
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		t.Fatalf("渲染结果不是合法 YAML: %v", err)
-	}
-	if cfg.Kind != "EncryptionConfiguration" || cfg.APIVersion != "apiserver.config.k8s.io/v1" {
-		t.Fatalf("apiVersion/kind 不正确: %s/%s", cfg.APIVersion, cfg.Kind)
-	}
-	if len(cfg.Resources) != 1 || len(cfg.Resources[0].Providers) != 2 {
-		t.Fatalf("providers 结构不正确: %+v", cfg.Resources)
-	}
-	if cfg.Resources[0].Providers[0].Secretbox == nil || cfg.Resources[0].Providers[1].Identity == nil {
-		t.Fatal("provider 顺序必须是 secretbox → identity")
-	}
-	res := strings.Join(cfg.Resources[0].Resources, ",")
-	if !strings.Contains(res, "secrets") || !strings.Contains(res, "configmaps") {
-		t.Fatalf("加密的资源范围不正确: %s", res)
-	}
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := loadKey(path)
-	if err != nil {
-		t.Fatalf("loadKey: %v", err)
-	}
-	if string(loaded) != string(key) {
-		t.Fatal("读回的密钥与生成的不一致")
-	}
-}
-
-func TestRenderRejectsWrongKeySize(t *testing.T) {
-	if _, err := render([]byte("short")); err == nil {
-		t.Fatal("错误的密钥长度必须报错")
-	}
-}
-
-func TestEnsureConfigIsIdempotent(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "encryption", "config.yaml")
-
-	created, err := EnsureConfig(path, true)
-	if err != nil {
-		t.Fatalf("EnsureConfig: %v", err)
-	}
-	if !created {
-		t.Fatal("首次调用应该创建配置")
-	}
-	first, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("密钥文件权限必须是 0600，实际 %04o", info.Mode().Perm())
-	}
-	if !strings.Contains(string(first), "EncryptionConfiguration") {
-		t.Fatal("配置缺少 apiVersion/kind")
-	}
-
-	// 再次调用必须复用同一把密钥（否则已有 Secret 无法解密）。
-	created, err = EnsureConfig(path, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if created {
-		t.Fatal("已有合法配置时不应重建")
-	}
-	second, _ := os.ReadFile(path)
-	if string(first) != string(second) {
-		t.Fatal("重复调用改变了加密配置（密钥被轮换）")
-	}
-}
 
 // TestEnsureConfigRefusesCorruptFile: 现有配置不可用时必须失败，而不是生成新密钥
 // 覆盖——否则已有 Secret 会永久无法解密。原文件与诊断副本都必须保留。
@@ -150,26 +56,6 @@ func TestEnsureConfigRefusesConfigWithoutSecretboxKey(t *testing.T) {
 	}
 }
 
-func encryptionConfigWithSecretbox(key []byte, resources string, secretboxFirst bool) []byte {
-	secretKey := secretboxKey{Name: "k", Secret: base64.StdEncoding.EncodeToString(key)}
-	secretboxProvider := provider{Secretbox: &secretbox{Keys: []secretboxKey{secretKey}}}
-	identityProvider := provider{Identity: &struct{}{}}
-	providers := []provider{secretboxProvider, identityProvider}
-	if !secretboxFirst {
-		providers = []provider{identityProvider, secretboxProvider}
-	}
-	parts := strings.Split(resources, ",")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	out, _ := yaml.Marshal(encryptionConfig{
-		APIVersion: "apiserver.config.k8s.io/v1",
-		Kind:       "EncryptionConfiguration",
-		Resources:  []resourceGroup{{Resources: parts, Providers: providers}},
-	})
-	return out
-}
-
 // TestEnsureConfigRejectsPlaintextOrIncompleteSemantics 固定 P2-12：文件里
 // 有 secretbox key 不等于静态加密真的生效。identity 在首位或没覆盖
 // configmaps 的现有配置必须 fail-closed，不能报告“可复用”。
@@ -216,20 +102,6 @@ func TestEnsureConfigRejectsInsecureMode(t *testing.T) {
 	}
 	if _, err := EnsureConfig(path, true); err == nil || !strings.Contains(err.Error(), "0600") {
 		t.Fatalf("组/其他可读的密钥配置必须被拒绝，got %v", err)
-	}
-}
-
-func TestLoadKeyRejectsGarbage(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("apiVersion: v1\nkind: EncryptionConfiguration\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadKey(path); err == nil {
-		t.Fatal("没有 secretbox 密钥时必须报错")
-	}
-	if _, err := loadKey(filepath.Join(dir, "missing.yaml")); err == nil {
-		t.Fatal("文件不存在必须报错")
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 	"github.com/onmk613/kphase/internal/constants"
 )
 
-// TestNewOptionsForwardsKeepFlags 守住 `kphase reset --leave --keep-data`：
+// TestNewLeaveOptionsForwardsKeepFlags 守住 `kphase reset --leave --keep-data`：
 // 两个 keep 开关必须原样落到 leave.Options；否则退群后仍会删除
 // etcd/kubelet 数据目录（不可逆）。
 func TestNewLeaveOptionsForwardsKeepFlags(t *testing.T) {

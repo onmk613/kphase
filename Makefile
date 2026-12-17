@@ -51,10 +51,10 @@ release: build-linux ## 打包 linux 二进制到 dist/release/ 并生成 SHA256
 	echo "release $(VERSION): $(RELEASE_DIR)/"
 
 fmt: ## 用 gofmt -s 格式化
-	@git ls-files -z --cached --others --exclude-standard -- '*.go' | xargs -0 gofmt -w -s
+	@git ls-files -z --cached --others --exclude-standard -- '*.go' | while IFS= read -r -d '' f; do [ -f "$$f" ] && printf '%s\0' "$$f"; done | xargs -0 gofmt -w -s
 
 fmt-check: ## 检查 gofmt -s 是否干净
-	@unformatted="$$(git ls-files -z --cached --others --exclude-standard -- '*.go' | xargs -0 gofmt -l -s)"; \
+	@unformatted="$$(git ls-files -z --cached --others --exclude-standard -- '*.go' | while IFS= read -r -d '' f; do [ -f "$$f" ] && printf '%s\0' "$$f"; done | xargs -0 gofmt -l -s)"; \
 	if [ -n "$$unformatted" ]; then \
 		echo "以下文件未经 gofmt -s 格式化："; echo "$$unformatted"; exit 1; \
 	fi
