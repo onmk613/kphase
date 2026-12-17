@@ -40,6 +40,21 @@ make check-json      # JSON 导入策略专项检查
 make ci              # CI 的本地等价检查：fmt-check vet test test-race build
 ```
 
+### 测试代码组织
+
+- 测试与实现同目录、同 package。一个测试文件只覆盖一类行为，文件名用主题
+  （如 `check_test.go`、`run_test.go`、`restart_test.go`、`dry_run_test.go`），
+  不按编写顺序把无关测试堆在同一文件。
+- 多个文件共享的 fake、fixture 与断言 helper 放在 `helpers_test.go` 或
+  `fakes_test.go`，只定义一次。
+- 测试名保持 `Test<对象><行为>`；同一行为的多个输入优先用表驱动子测试，
+  失败消息写出实际值与期望值。
+- 临时目录用 `t.TempDir()`；修改环境变量、当前目录或包级状态的测试要在
+  `t.Cleanup` 中恢复，不依赖测试执行顺序。
+- 单元测试不要求 root；Linux 专属行为使用文件名后缀或 build tag
+  （例如已有的 `*_linux_test.go`）。
+- 改完某个包至少运行 `go test ./<pkg> -count=1`；提交前运行 `make ci`。
+
 ## GitHub Actions
 
 工作流位于 `.github/workflows/`，不需要额外 secrets；Go 版本从 `go.mod` 读取。

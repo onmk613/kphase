@@ -26,8 +26,6 @@ type fakePhase struct {
 	checkErr error
 	// acknowledged 模拟 phase 已经向用户解释过未收敛原因。
 	acknowledged bool
-	// onRun 在 Run 开始时执行，用于在测试中取消父 context。
-	onRun func()
 }
 
 func (f *fakePhase) Name() string          { return f.name }
@@ -39,9 +37,6 @@ func (f *fakePhase) Check(context.Context, *Context) (bool, error) {
 
 func (f *fakePhase) Run(context.Context, *Context) error {
 	f.ranCount++
-	if f.onRun != nil {
-		f.onRun()
-	}
 	return f.runErr
 }
 
@@ -206,7 +201,6 @@ func readState(t *testing.T, store *FileStore, scope string) map[string]PhaseRec
 	return recs
 }
 
-// TestRunnerRollsBackAfterCancellation 验证 Ctrl-C 之后仍然回滚，且回滚不被取消。
 // TestFileStoreRebuildsCorruptState 验证损坏的状态文件会被重建，而不是永久损坏。
 func TestFileStoreRebuildsCorruptState(t *testing.T) {
 	dir := t.TempDir()
