@@ -1,0 +1,28 @@
+{
+  "cniVersion": "1.0.0",
+  "name": "{{ .Name }}",
+  "plugins": [
+    {
+      "type": "bridge",
+      "bridge": "kube-bridge",
+      "isGateway": true,
+      "isDefaultGateway": true,
+      "ipMasq": true,
+      "hairpinMode": true,
+      "forceAddress": false,
+{{- if .MTU }}
+      "mtu": {{ .MTU }},
+{{- end }}
+      "ipam": {
+        "type": "host-local"
+      }
+    },
+    {
+      "type": "portmap",
+      "capabilities": {
+        "portMappings": true
+      },
+      "snat": true
+    }
+  ]
+}
