@@ -1,0 +1,144 @@
+package reset
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/onmk613/kphase/internal/cli/options"
+	clusterconfig "github.com/onmk613/kphase/internal/config"
+	"github.com/onmk613/kphase/internal/constants"
+	"github.com/onmk613/kphase/internal/execx"
+	"github.com/onmk613/kphase/internal/identity"
+	"github.com/onmk613/kphase/internal/render"
+	kphasereset "github.com/onmk613/kphase/internal/reset"
+	"github.com/onmk613/kphase/internal/systemd"
+)
+
+// newLeaveOptions 构造 leave 的集群侧参数。
+// 三件事只在 CLI 层决定：
+// - 本机节点名从 node.yaml 读取；
+// - 本机是否是 etcd 成员（决定是否需要移除 etcd 成员与法定人数校验）；
+// - 退群后的本机 reset 是否保留数据/主机改动（keepData/keepHostInit 原样透传）。
+func newLeaveOptions(opts *options.GlobalOptions, keepData, keepHostInit, purge, force bool, newClient clusterClientFunc) (*kphasereset.LeaveOptions, error) {
+	client, err := newClient(opts)
+	if err != nil {
+		return nil, fmt.Errorf("%w；如果本机没有 admin 凭据（例如 worker），请在 master 上执行 kubectl delete node <本机节点名> 并手动移除 etcd 成员，再回到本机执行 kphase reset", err)
+	}
+	// 配置加载与 reset 同样严格：默认 cluster.yaml 存在但解析失败时按默认目录
+	// 退群+清理会删错目录。
+	cluster, err := loadClusterForReset(opts)
+	if err != nil {
+		return nil, err
+	}
+	paths := opts.Paths()
+	if cluster != nil {
+		paths = cluster.WithDataDirs(paths)
+	}
+	lo := &kphasereset.LeaveOptions{
+		Paths:             paths,
+		Client:            client,
+		Force:             force,
+		DryRun:            opts.DryRun,
+		Report:            opts.Reporter,
+		KeepData:          keepData,
+		KeepHostInit:      keepHostInit,
+		Purge:             purge,
+		ContainerdDataDir: containerdDataDirFor(cluster),
+		CNIPlugin:         cniPluginFor(cluster),
+		StopKubelet: func(ctx context.Context) error {
+			units := systemd.UnitController{Runner: execx.Default(), Report: opts.ReporterOrDiscard()}
+			return units.Stop(ctx, constants.ComponentKubelet+".service")
+		},
+	}
+	node, err := identity.NewStore(opts.Paths().Kphase()).Load()
+	if err != nil {
+		return nil, err
+	}
+	if node != nil {
+		lo.NodeName = node.NodeName
+	}
+	if cluster == nil {
+		opts.ReporterOrDiscard().Warnf("无法读取集群配置：跳过 etcd 成员检测与配置 generation 更新所需的角色判断；如本机是 etcd 成员，请在 master 上执行 kubectl delete node <name> 并手动移除 etcd 成员")
+		return lo, nil
+	}
+	if lo.NodeName == "" {
+		return lo, nil
+	}
+	configName := lo.NodeName
+	if host, ok := cluster.Cluster.Hosts.FindHostByNodeName(lo.NodeName); ok {
+		configName = host.Name
+	}
+	if host, ok := cluster.Cluster.Hosts.FindHost(configName); ok && render.RunsEtcd(&render.Context{Cluster: cluster, Host: host}) {
+		lo.RemoveEtcdMember = true
+		endpoints, ca, cert, key := kphasereset.EtcdEndpointsAndTLS(opts.Paths(), cluster)
+		lo.Etcd = kphasereset.NewMembersClient(endpoints, ca, cert, key)
+	}
+	return lo, nil
+}
+
+// loadClusterForReset 是 reset/--leave 共用的配置加载：
+// 显式 -f 读不到必须报错；默认 cluster.yaml 不存在允许（按默认值继续），
+// 存在但解析失败必须报错——以前这里吞掉错误，自定义数据目录的
+// `reset --purge` 会删默认目录而不清理真实目录。
+func loadClusterForReset(opts *options.GlobalOptions) (*clusterconfig.Cluster, error) {
+	if opts.ConfigPath != "" {
+		return opts.LoadCluster()
+	}
+	path, exists := opts.ClusterConfigPath()
+	if !exists {
+		return nil, nil
+	}
+	cluster, err := opts.LoadCluster()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("默认配置 %s 存在但无法解析，拒绝按默认值清理（修正配置或显式 -f 指定正确文件）: %w", path, err)
+	}
+	return cluster, nil
+}
+
+// containerdDataDirFor 返回 purge 时要删除的 containerd 数据目录。
+func containerdDataDirFor(cluster *clusterconfig.Cluster) string {
+	if cluster != nil && cluster.Node.Runtime.Containerd.Root != "" {
+		return cluster.Node.Runtime.Containerd.Root
+	}
+	return "/var/lib/containerd"
+}
+
+// cniPluginFor 返回集群配置声明的 CNI 插件；读不到配置时返回空，由 reset
+// 保守地跳过 CNI 配置清理，绝不按“默认 kube-router”去删第三方 CNI。
+func cniPluginFor(cluster *clusterconfig.Cluster) string {
+	if cluster == nil {
+		return ""
+	}
+	return cluster.Network.Plugin
+}
+
+// printLeaveResult 输出 leave 的摘要。
+func printLeaveResult(opts *options.GlobalOptions, res *kphasereset.LeaveResult, message string) {
+	if res == nil {
+		return
+	}
+	report := opts.Reporter
+	if res.EtcdMemberRemoved {
+		report.Infof("已移除 etcd 成员 %s（ID=%d）", res.NodeName, res.EtcdMemberID)
+	}
+	if res.NodeDeleted {
+		report.Infof("已删除 Node 对象 %s", res.NodeName)
+	}
+	if res.Reset {
+		report.Infof("本机 reset 已完成")
+	}
+	for _, item := range res.Skipped {
+		report.Infof("已跳过：%s", item)
+	}
+	for _, item := range res.Warnings {
+		report.Warnf("%s", item)
+	}
+	if message != "" {
+		report.Result(true, "%s", message)
+	}
+}

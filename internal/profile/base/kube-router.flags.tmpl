@@ -1,0 +1,12 @@
+{{ .Binary }}
+--run-router={{ .KubeRouterRunRouter }}
+--run-firewall={{ .KubeRouterRunFirewall }}
+--run-service-proxy=false
+--enable-cni=true
+--auto-mtu={{ .KubeRouterAutoMTU }}
+--cluster-asn={{ .KubeRouterClusterASN }}
+--enable-overlay={{ .KubeRouterEnableOverlay }}
+--overlay-type={{ .KubeRouterOverlayType }}
+--kubeconfig={{ .KubeRouterKubeconfigFile }}
+--health-port={{ .KubeRouterHealthPort }}
+--metrics-port={{ .KubeRouterMetricsPort }}

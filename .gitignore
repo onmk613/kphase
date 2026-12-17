@@ -1,0 +1,10 @@
+bin/
+dist/
+.vscode/
+.idea/
+.gocache/
+.work/
+.golangci-cache/
+.DS_Store
+*.tar.zst
+*.tar.zst.sha256
