@@ -10,7 +10,7 @@ import (
 // newPkiCmd 返回 `kphase cert pki` 子命令组。
 func newPkiCmd(opts *options.GlobalOptions) *cobra.Command {
 	return utils.Group("pki",
-		"离线 PKI：用已有 CA 签发叶子证书，或只读查看证书内容",
+		"Offline PKI: issue leaf certificates from an existing CA or view certificates read-only",
 		"kphase cert pki issue",
 		newIssueCmd(opts),
 		newShowCmd(opts),

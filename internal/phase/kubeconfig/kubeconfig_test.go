@@ -19,7 +19,7 @@ import (
 	"github.com/onmk613/kphase/internal/util/output"
 )
 
-func testCluster(mode string) *clusterconfig.Cluster {
+func testCluster() *clusterconfig.Cluster {
 	c := &clusterconfig.Cluster{}
 	c.Cluster.Hosts = []clusterconfig.Host{
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster, clusterconfig.RoleWorker}},
@@ -57,7 +57,7 @@ func prepareCA(t *testing.T, c *phase.Context) {
 func TestMasterCreatesUserKubeconfigSymlink(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	prepareCA(t, c)
 	if err := (&Phase{}).Run(context.Background(), c); err != nil {
@@ -77,7 +77,7 @@ func TestMasterCreatesUserKubeconfigSymlink(t *testing.T) {
 }
 
 func TestDedicatedMasterHasNoKubeletKubeconfig(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	cluster.Cluster.Hosts[0].Roles = []clusterconfig.Role{clusterconfig.RoleMaster}
 	c := testContext(t, cluster, "m1")
 	prepareCA(t, c)
@@ -93,7 +93,7 @@ func TestDedicatedMasterHasNoKubeletKubeconfig(t *testing.T) {
 }
 
 func TestAppliesEverywhere(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	for _, node := range []string{"m1", "w1"} {
 		c := testContext(t, cluster, node)
 		if !(&Phase{}).Applies(c) {
@@ -103,7 +103,7 @@ func TestAppliesEverywhere(t *testing.T) {
 }
 
 func TestMasterKubeconfigs(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	prepareCA(t, c)
 	ctx := context.Background()
@@ -167,7 +167,7 @@ func TestMasterKubeconfigs(t *testing.T) {
 // TestCustomAPIServerPortInKubeconfigs 固定 apiServer.port 进入 master 的
 // 本机 kubeconfig 与 worker 的 bootstrap kubeconfig。
 func TestCustomAPIServerPortInKubeconfigs(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	cluster.ControlPlane.APIServer.Port = 16443
 
 	master := testContext(t, cluster, "m1")
@@ -199,7 +199,7 @@ func TestCustomAPIServerPortInKubeconfigs(t *testing.T) {
 }
 
 func TestWorkerOnlyGetsBootstrapKubeconfig(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "w1")
 	prepareCA(t, c)
 	c.JoinSecret = &clusterconfig.JoinSecret{Role: clusterconfig.RoleWorker, Token: "abcdef.0123456789abcdef"}
@@ -250,7 +250,7 @@ func TestWorkerOnlyGetsBootstrapKubeconfig(t *testing.T) {
 }
 
 func TestWorkerWithoutJoinTokenFails(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "w1")
 	prepareCA(t, c)
 	err := (&Phase{}).Run(context.Background(), c)
@@ -263,7 +263,7 @@ func TestWorkerWithoutJoinTokenFails(t *testing.T) {
 }
 
 func TestMissingCAIsReported(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	err := (&Phase{}).Run(context.Background(), c)
 	if err == nil {
@@ -275,7 +275,7 @@ func TestMissingCAIsReported(t *testing.T) {
 }
 
 func TestRunIsIdempotentAndKeepsCredentials(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	prepareCA(t, c)
 	ctx := context.Background()
@@ -305,7 +305,7 @@ func TestRunIsIdempotentAndKeepsCredentials(t *testing.T) {
 }
 
 func TestDryRunWritesNothing(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	prepareCA(t, c)
 	c.DryRun = true
@@ -419,7 +419,7 @@ func contains(haystack, needle string) bool {
 }
 
 func TestCheckDetectsServerDriftAndRunRepairs(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	prepareCA(t, c)
 	ctx := context.Background()
@@ -466,7 +466,7 @@ func TestCheckDetectsServerDriftAndRunRepairs(t *testing.T) {
 // context.AuthInfo 的名字。kubeconfig 权限过宽或用户条目换成另一张证书时，
 // repair 必须重跑，而不是把错误身份当成已完成。
 func TestCheckRejectsInsecureModeAndFakeIdentityName(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	prepareCA(t, c)
 	ctx := context.Background()
@@ -509,7 +509,7 @@ func TestCheckRejectsInsecureModeAndFakeIdentityName(t *testing.T) {
 }
 
 func TestMasterKubeletUsesNodeName(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "m1")
 	c.Host.NodeName = "m1.example.com"
 	c.NodeNameValue = "m1.example.com"
@@ -528,7 +528,7 @@ func TestMasterKubeletUsesNodeName(t *testing.T) {
 }
 
 func TestBootstrapUsesExternalEndpointsAndDisablesProxy(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:6443"}
 	c := testContext(t, cluster, "w1")
 	if got := serverForBootstrap(c); got != "https://vip.example.com:6443" {
@@ -542,7 +542,7 @@ func TestBootstrapUsesExternalEndpointsAndDisablesProxy(t *testing.T) {
 // TestStaleBootstrapTokenIsDetected 固定：bootstrap-kubelet.conf 存在、user/server
 // 都对，但令牌是上一次 join 的——Check 必须报告未完成，Run 用新令牌重写。
 func TestStaleBootstrapTokenIsDetected(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "w1")
 	prepareCA(t, c)
 	ctx := context.Background()
@@ -584,7 +584,7 @@ func TestStaleBootstrapTokenIsDetected(t *testing.T) {
 // 正确写入但 bootstrap-kubelet.conf 仍在时，Check 不能报完成；否则清理失败
 // 只 Warn 后，后续 node repair 永远不会再尝试删除明文 join token。
 func TestWorkerCheckFailsWhileBootstrapFileRemains(t *testing.T) {
-	cluster := testCluster("staticpod")
+	cluster := testCluster()
 	c := testContext(t, cluster, "w1")
 	prepareCA(t, c)
 	c.JoinSecret = &clusterconfig.JoinSecret{Role: clusterconfig.RoleWorker, Token: "abcdef.0123456789abcdef"}

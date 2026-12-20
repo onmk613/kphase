@@ -23,7 +23,7 @@ func ReadConfigDigests(ctx context.Context, client kubernetes.Interface) (Config
 	cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).
 		Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
 	if err != nil {
-		return ConfigDigests{}, fmt.Errorf("读取 %s/%s 失败: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
+		return ConfigDigests{}, fmt.Errorf("failed to read %s/%s: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
 	}
 	return ConfigDigests{
 		Shared: cm.Data[discovery.SharedConfigDigestKey],
@@ -43,7 +43,7 @@ func CompareConfigDigests(c *clusterconfig.Cluster, want ConfigDigests, isMaster
 		return nil, err
 	}
 	if want.Shared != "" && shared != want.Shared {
-		messages = append(messages, fmt.Sprintf("cluster.yaml 共享字段摘要（%s）与集群发布值（%s）不一致", shared, want.Shared))
+		messages = append(messages, fmt.Sprintf("cluster.yaml shared-field digest (%s) does not match the value published by the cluster (%s)", shared, want.Shared))
 	}
 	if isMaster {
 		master, err := clusterconfig.MasterConfigDigest(c)
@@ -51,7 +51,7 @@ func CompareConfigDigests(c *clusterconfig.Cluster, want ConfigDigests, isMaster
 			return nil, err
 		}
 		if want.Master != "" && master != want.Master {
-			messages = append(messages, fmt.Sprintf("controlPlane/addons 摘要（%s）与集群发布值（%s）不一致", master, want.Master))
+			messages = append(messages, fmt.Sprintf("controlPlane/addons digest (%s) does not match the value published by the cluster (%s)", master, want.Master))
 		}
 	}
 	return messages, nil

@@ -84,7 +84,7 @@ kphase 刻意**没有**一长串全局 flag：只有下面这个 persistent flag
 | stderr | `warning:`、`error:`、以及 `--output json\|yaml` 时的全部进度消息 |
 
 - 退出码：**0 成功，1 失败**（含参数错误、校验失败、用户取消、检查发现异常）。
-- 取消操作时返回 `已取消`，退出码 1；确认之前的破坏性动作不会执行。
+- 取消操作时返回 `canceled`，退出码 1；确认之前的破坏性动作不会执行。
 - 以下命令会因「检查结果」返回非零：
   - `cert check-expiration`：有证书过期/无法解析/与 kubeconfig 引用不一致；
     加 `--fail-on-warn` 后进入告警窗口也返回非零；
@@ -94,10 +94,10 @@ kphase 刻意**没有**一长串全局 flag：只有下面这个 persistent flag
   - `token revoke`：要撤销的令牌不存在；
   - `cert timer remove`：unit 已安装却停不掉/禁不掉（见 §6.5）。
 - 警告（`warning:`）不影响退出码。
-- 终端中 `init`/`join`/`node repair` 的每个 phase 开始会打印绿色 `[info]` 标题和序号
-  （如 `→ [info] phase control-plane (8/14)`），成功结束后打印 `✓ … 完成（耗时）`；
+- 终端中 `init`/`join`/`node repair` 的每个 phase 开始会打印加粗标题和序号
+  （如 `→ phase control-plane (8/14)`），成功结束后打印 `✓ phase control-plane (8/14) completed in 1.2s`；
   非终端不加 ANSI 颜色，但仍显示标题与结束行。
-- 非 root 执行需要 root 的写命令，会在动手前以 `... 需要以 root 运行 ... 请用 sudo kphase …` 拒绝，退出码 1（见 §1.7）。
+- 非 root 执行需要 root 的写命令，会在动手前以 `... must run as root ... use sudo kphase ...` 拒绝，退出码 1（见 §1.7）。
 
 ### 1.5.1 并发写锁
 
@@ -107,7 +107,7 @@ kphase 刻意**没有**一长串全局 flag：只有下面这个 persistent flag
 unit/证书/物料库/desired 快照；进程退出/崩溃时内核自动释放锁。`--dry-run` 不获取锁；
 `bundle pack`/`bundle verify`/`bundle list`、`bundle load --check`、`etcd snapshot verify` 等只读命令不在这把锁的范围内
 （`token create`/`token revoke`/`token prune` 只写 apiserver，也不占此锁）。
-如果看到“另一个 kphase 操作正在运行”，等前一个命令结束再重试即可，不需要删锁文件；
+如果看到 “another kphase operation is already running on this data directory”，等前一个命令结束再重试即可，不需要删锁文件；
 锁文件不可写通常是没有以 root 运行。
 
 ### 1.5.2 状态、备份与敏感文件
@@ -125,7 +125,7 @@ unit/证书/物料库/desired 快照；进程退出/崩溃时内核自动释放�
 
 - `-y/--assume-yes` 跳过确认（适合脚本/CI）；
 - `--dry-run` 也会跳过确认（反正不写）；
-- stdin 关闭或没有输入时读不到确认 → 按「拒绝」处理，返回 `已取消`。
+- stdin 关闭或没有输入时读不到确认 → 按「拒绝」处理，返回 `canceled`。
   所以非交互环境执行这些命令必须显式加 `-y`；
 - 确认提示与 `[y/N]` 一律写到 **stderr**，`--output json|yaml` 的 stdout 不会被污染；
 - `reset --purge` 的提示会列出将整体删除的目录（数据目录与 containerd 数据目录），看清再确认。
@@ -133,7 +133,7 @@ unit/证书/物料库/desired 快照；进程退出/崩溃时内核自动释放�
 ### 1.7 执行前提速查
 
 root 守卫：下表「root」为「是」的写命令在**动手之前**统一检查 `geteuid()`，非 root 直接报错
-`kphase <命令> 需要以 root 运行（它会写 /etc/kubernetes、/usr/local/kphase 并管理系统服务）：请用 sudo kphase …`，
+`<command> must run as root (it writes /etc/kubernetes and /usr/local/kphase and manages system services): use sudo kphase ...`，
 不会先跑几步再在第一个写操作处失败。它只是体验守卫，不是安全边界——真正的边界是文件权限
 （`/etc/kubernetes`、`/usr/local/kphase` 为 root 所有）。命令层测试直接构造子命令或去掉
 命令树上的 requires-root 注解，不依赖任何环境变量放行。查询类命令（`status`、`cert pki show`、
@@ -338,8 +338,7 @@ kphase token revoke <token-id> [--kubeconfig /etc/kubernetes/admin.conf] [--dry-
 - 已经用该令牌完成 TLS Bootstrap 的节点不受影响（它们的 kubelet 凭据由集群 CA 签发，与令牌无关）；
   令牌吊销只阻止**新的** join。
 
-退出码：成功 0 并打印 `已撤销 bootstrap token <id>`；令牌不存在 → `join-token: 引导令牌不存在：集群里没有
-kube-system/bootstrap-token-<id>…`，退出码 1（仍会顺手清理残留签名）；没有 admin kubeconfig / apiserver
+退出码：成功 0 并打印 `Revoked bootstrap token <id>`；令牌不存在 → `join-token: bootstrap token not found: kube-system/bootstrap-token-<id> is not in the cluster`，退出码 1（仍会顺手清理残留签名）；没有 admin kubeconfig / apiserver
 不可达 → 退出码 1。Secret 已删除但 cluster-info 签名清理失败时返回非零并说明「不影响撤销」（KCM 稍后也会清理）。
 
 ```bash
@@ -522,7 +521,7 @@ kphase join 10.0.0.1:6443 --token abcdef.0123456789abcdef \
 | `引导令牌无效` | token 抄错/损坏；重新签发 |
 | `cluster.yaml 的共享字段与集群发布值不一致` | 本机共享字段与集群 `sharedConfigDigest` 不一致；先在 master 上统一并 repair 发布，再同步本机 cluster.yaml |
 | `CA 私钥冲突: ... 已存在且与集群 CA 不同` | 本机残留旧 PKI；确认要重建本机 PKI 时加 `--replace-pki`，否则先 `reset`。替换后本机叶子证书与 kubeconfig 会在后续 phase 按新 CA 重签 |
-| `拒绝使用明文 http:// 端点 ... 发起加入：引导令牌会以明文传输，请改用 https://` | join 的 endpoint 写成了 `http://`；改成 `https://host:port` 或只写 `host:port` |
+| `refusing to join via plaintext http:// endpoint ...` | join 的 endpoint 写成了 `http://`；改成 `https://host:port` 或只写 `host:port` |
 | `本机 etcd 数据目录 ... 不存在，但集群里仍有同名投票成员 ...：请先在任一 master 上执行 etcdctl member remove ...` | 重装 master 时旧成员仍在集群里；先按提示移除旧成员，再重新 join |
 | `join 失败（...），开始回滚 learner ...` | master 加入 etcd 失败后已自动回滚（停 etcd、删数据目录、移除 learner）；修复原因后重新执行同一条 join 命令即可 |
 
@@ -561,7 +560,7 @@ kphase node repair -f cluster.yaml [flags]
 | `--node` | 否 | 空 | 指定本机配置身份 | 与已安装身份不一致会拒绝，除非 `--rebind-identity` |
 | `--only` | 否 | 空 | 只执行指定 phase | 逗号分隔/可重复；只能选**本机计划内且 `Applies` 为真**的 phase；顺序按计划而不是命令行；至少一个；不执行 `postInstall` 钩子，也不更新 node.yaml、desired 快照与 cluster.yaml 缓存 |
 | `--masters` | 否 | 空 | 显式更新 master 列表 | `name=address`，可重复；只增/改 master，不删除；worker 无 topology 读权限时用它更新 local-proxy 后端 |
-| `--diff` | 否 | false | 只读比较期望状态与磁盘 | 打印缺失/内容/权限差异，Secret 只报状态不打印内容；不做任何写入；**不能与 `--only` 同用**，也**不能与 `--dry-run` 同用**（`--diff` 本身只读，同用直接报错 `--diff 本身只读、不写入，不要再与 --dry-run 同用`） |
+| `--diff` | 否 | false | 只读比较期望状态与磁盘 | 打印缺失/内容/权限差异，Secret 只报状态不打印内容；不做任何写入；**不能与 `--only` 同用**，也**不能与 `--dry-run` 同用**（`--diff` 本身只读，同用直接报错 `--diff is already read-only and writes nothing; do not combine it with --dry-run`） |
 | `--rebind-identity` | 否 | false | 允许 `--node`/NodeName 改写本机已有身份 | 仅用于节点改名迁移（§5.7）；改名会留下旧 Node 对象与旧证书，需要人工 `kubectl delete node <旧名>` |
 | `--allow-release-mismatch` | 否 | false | 允许用不同 release 的 kphase 修复已安装节点 | 默认拒绝，避免半改节点；kphase 不提供原地升级，这个 flag 只用于排障或一次性替换（§5.10） |
 | `--exit-code` | 否 | false | `--diff` 发现差异时返回非 0 | 只能与 `--diff` 同用 |
@@ -801,10 +800,10 @@ kphase cert renew -f cluster.yaml --all
 
 | 报错 | 原因与处理 |
 |---|---|
-| `本机没有 CA 私钥（/etc/kubernetes/pki），无法续期` | 在 worker 上执行了；到 master 上执行 |
-| `cert renew 只能在 master 上执行（需要 CA 私钥）` | 同上；或本机在配置里不是 master |
-| `未知证书 "..."；可用 --cert 指定 catalogue ID 或证书文件名` | 拼写错误；用上文列表中的 ID |
-| `CA "..." 已于 ... 过期` | 签发用的 CA 已过期，无法再签叶子证书；kphase 不支持 CA 轮换，按 `operations.md` §2 的边界处理（新建集群或人工接管 PKI） |
+| `no CA private key on this host (... does not exist); cannot renew` | 在 worker 上执行了；到 master 上执行 |
+| `cert renew can only run on a master (it needs the CA private key)` | 同上；或本机在配置里不是 master |
+| `unknown certificate "..."; use --cert with a catalogue ID or certificate file name` | 拼写错误；用上文列表中的 ID |
+| `CA "..." 已于 ... 过期` | 签发用的 CA 已过期，无法再签叶子证书；kphase 不支持 CA 轮换，边界处理：新建集群或人工接管 PKI |
 | `warning: 证书 ... 请求有效期至 ...，超过 CA ... 的到期时间 ...：有效期已钳制到 CA 到期时间` | `--validity` 超过 CA 剩余期限，实际有效期被缩短到 CA 到期时间；属告警不是失败，但意味着该 CA 下的所有证书最迟到那时都要重新处理 |
 | 组件重启后 90s 未就绪 | 看该组件日志；证书已写入，可手工重启后继续 |
 
@@ -1197,7 +1196,7 @@ Kubernetes 格式校验；address 拒绝 `0.0.0.0`/回环/组播地址；`kernel
 规范路径。完整规则与示例见 `cluster-config.md` 对应字段与 §10。
 
 `table` 输出摘要字段：`masters`、`workers`、`etcd`、`network plugin`、`service proxy`、
-`podCIDR`、`serviceCIDR`、`clusterDNS`，最后一行 `[ok] <path> 校验通过`。
+`podCIDR`、`serviceCIDR`、`clusterDNS`，最后一行 `[ok] <path> validation passed`。
 
 ```bash
 kphase config validate -f cluster.yaml
@@ -1304,14 +1303,14 @@ kphase reset --leave --kubeconfig /root/remote-admin.conf -y
 
 | 报错 | 原因与处理 |
 |---|---|
-| `--purge 会删除二进制、数据目录和主机改动，不能与 --keep-data/--keep-hostinit 同时使用` | 去掉 keep 开关或去掉 `--purge` |
-| `--kubeconfig 只在 --leave 时使用` | 不退群的本机重置不需要凭据，去掉该 flag |
-| `--force-leave 只在 --leave 时使用` | 同上 |
-| `需要 master 上的 admin kubeconfig：...` | 在 master 上执行，或用 `--kubeconfig`；worker 按手工步骤退群 |
+| `--purge removes binaries, data directories, and host changes; it cannot be combined with --keep-data/--keep-hostinit` | 去掉 keep 开关或去掉 `--purge` |
+| `--kubeconfig is only used with --leave` | 不退群的本机重置不需要凭据，去掉该 flag |
+| `--force-leave is only used with --leave` | 同上 |
+| `admin kubeconfig from a master is required: ...` | 在 master 上执行，或用 `--kubeconfig`；worker 按手工步骤退群 |
 | `无法确定本机节点名：.../node.yaml 不存在或不含 nodeName` | `--leave` 需要已安装节点；先确认 `node.yaml` |
 | `cordon 节点 ... 失败（--force-leave 可跳过）` | 节点已损坏时加 `--force-leave` |
-| `已取消` | 非交互环境没加 `-y` |
-| `默认配置 ... 存在但无法解析，拒绝按默认值清理（修正配置或显式 -f 指定正确文件）` | 默认 `cluster.yaml` 坏了；修正它，或用 `-f` 指向正确文件后再执行（`reset --leave` 同样严格） |
+| `canceled` | 非交互环境没加 `-y` |
+| `default configuration ... exists but cannot be parsed; refusing to clean up with defaults (fix the configuration or pass the correct file with -f)` | 默认 `cluster.yaml` 坏了；修正它，或用 `-f` 指向正确文件后再执行（`reset --leave` 同样严格） |
 | `... 是独立挂载点，已保留挂载与目录本身` | kubelet 根目录在独立数据盘上；属告警，其中的内容已被清空，挂载与目录保留 |
 | `未找到 iptables/ip6tables/nft/ipset，跳过 ... 清理` | 主机没装该工具；属正常跳过，不是失败 |
 
@@ -1521,37 +1520,37 @@ kphase reset --leave -y            # 在旧节点上（worker 无凭据则按 §
 
 | 信息 | 出现位置 | 处理 |
 |---|---|---|
-| `<命令> 需要以 root 运行（它会写 /etc/kubernetes、/usr/local/kphase 并管理系统服务）：请用 sudo kphase …` | `init`/`join`/`node repair`/`reset`/`cert renew`/`cert timer`/`bundle load`/`etcd snapshot create\|restore` | 写命令的 root 守卫，在动手前拒绝；用 `sudo` 重跑 |
-| `--data-dir ... 过浅：请使用以 kphase 命名或至少 3 层的目录` / `拒绝操作系统目录 ...` / `拒绝操作非规范路径 ...` | 所有支持 `--data-dir` 的命令 | 它是 `reset --purge` 整体删除的目录：用规范绝对路径、非系统目录、以 `kphase` 命名或 ≥3 层（如 `/var/lib/kphase`） |
-| `另一个 kphase 操作正在运行` / `获取写锁 ... 失败（目录不可写通常是权限问题：写命令需要 root）` | 持写锁的命令（§1.5.1） | 等前一个命令结束；后者通常是没用 root |
-| `artifact: 归档 ... 没有可校验的摘要（未传 --sha256，旁边也没有 .sha256）` | `bundle load` | 默认拒绝无摘要归档：把 `bundle pack` 生成的 `.sha256` 放到归档旁，或 `--sha256 <摘要>`，或确认可信后 `--allow-unverified` |
-| `artifact: ....sha256 不可用: ...` | `bundle load` | sidecar 存在但格式不对/读不了：修好它或显式 `--sha256` |
+| `<command> must run as root (it writes /etc/kubernetes and /usr/local/kphase and manages system services): use sudo kphase ...` | `init`/`join`/`node repair`/`reset`/`cert renew`/`cert timer`/`bundle load`/`etcd snapshot create\|restore` | 写命令的 root 守卫，在动手前拒绝；用 `sudo` 重跑 |
+| `--data-dir ... is too shallow: use a directory named kphase or at least 3 levels deep` / `refusing to operate on system directory ...` / `refusing to operate on non-canonical path ...` | 所有支持 `--data-dir` 的命令 | 它是 `reset --purge` 整体删除的目录：用规范绝对路径、非系统目录、以 `kphase` 命名或 ≥3 层（如 `/var/lib/kphase`） |
+| `another kphase operation is already running on this data directory` / `failed to acquire write lock ...` | 持写锁的命令（§1.5.1） | 等前一个命令结束；后者通常是没用 root |
+| `artifact: archive ... no digest to verify (no --sha256 and no .sha256 alongside)` | `bundle load` | 默认拒绝无摘要归档：把 `bundle pack` 生成的 `.sha256` 放到归档旁，或 `--sha256 <摘要>`，或确认可信后 `--allow-unverified` |
+| `artifact: ....sha256 is not usable: ...` | `bundle load` | sidecar 存在但格式不对/读不了：修好它或显式 `--sha256` |
 | `unknown flag: --sha256` | `bundle verify` | `verify` 只校验物料库；校验归档用 `bundle load <archive> --check --sha256 <摘要>` |
-| `下载地址 ... 使用明文 http；只允许 https（http 仅限回环地址）` / `拒绝 https→http 的重定向降级` | `bundle pack` | 给镜像站配 TLS；确认风险后 `--allow-insecure-download` |
-| `来源 ... 是不支持的归档格式 ...：只支持 .tar.gz/.tgz/.tar 或单个可执行文件` | `bundle pack` | 改 BOM 的 source 为支持的格式，或解开后以单文件提供 |
-| `invalid duration ...: 必须是带单位的字符串（例如 87600h、30d）` | `config validate` 及所有读 `cluster.yaml` 的命令 | duration 不能写裸数字；带 `h`/`d`/`w` 单位。其它校验报错（`unix://`、完整 unit 名、registry mirror 格式、保留 flag 等）见 `cluster-config.md` §10 |
-| `--diff 本身只读、不写入，不要再与 --dry-run 同用` | `node repair` | `--diff` 本身就是只读预览，去掉 `--dry-run` |
+| `download URL ... uses plaintext http; only https is allowed (http is limited to loopback addresses)` / `refusing https→http redirect downgrade` | `bundle pack` | 给镜像站配 TLS；确认风险后 `--allow-insecure-download` |
+| `source ... is an unsupported archive format ...: only .tar.gz/.tgz/.tar or a single executable is supported` | `bundle pack` | 改 BOM 的 source 为支持的格式，或解开后以单文件提供 |
+| `invalid duration ...: must be a string with a unit (e.g. 87600h, 30d)` | `config validate` 及所有读 `cluster.yaml` 的命令 | duration 不能写裸数字；带 `h`/`d`/`w` 单位。其它校验报错（`unix://`、完整 unit 名、registry mirror 格式、保留 flag 等）见 `cluster-config.md` §10 |
+| `--diff is already read-only and writes nothing; do not combine it with --dry-run` | `node repair` | `--diff` 本身就是只读预览，去掉 `--dry-run` |
 | `cluster configuration ... not found: pass -f cluster.yaml` | 需要配置的命令 | 用 `-f` 指定，或把配置放到默认路径 |
-| `需要 master 上的 admin kubeconfig：...` | `token create`、`reset --leave`、集群级 phase | 在 master 上执行，或用 `--kubeconfig` |
-| `本机尚未安装（缺少 .../node.yaml）：请先执行 kphase init 或 kphase join` | `node repair` | 未安装节点不能用 repair |
-| `本机已安装为节点 "x"，--node 指定了 "y"` | `node repair` | 改名迁移加 `--rebind-identity` |
-| `phase "..." 不在本机修复计划中（本机可用：...）` | `node repair --only` | 用报错列出的 phase 名 |
-| `--diff 与 --only 不能同时使用` | `node repair` | 分开执行 |
-| `--purge ... 不能与 --keep-data/--keep-hostinit 同时使用` | `reset` | 二选一 |
-| `--kubeconfig 只在 --leave 时使用` / `--force-leave 只在 --leave 时使用` | `reset` | 去掉 flag 或加 `--leave` |
-| `已取消` | `reset`、`cert renew` | 加 `-y` 或交互确认 |
-| `本机没有 CA 私钥 ... 无法续期` | `cert renew` | 到 master 上执行 |
-| `未知证书 "..."；可用 --cert ...` | `cert renew --cert` | 用 §6.3 的 ID 列表 |
-| `<path> 已存在；...本命令不覆盖已有文件` | `cert pki issue` | 移走文件或改 `--cn`/`--out-dir` |
-| `架构 "..." 不在 BOM 的 arch 列表里` | `bundle pack` / `bundle list` | 用 BOM 支持的架构；一次一个 |
-| `--offline 与 --refresh 不能同时使用` | `bundle pack` | 二选一 |
-| `归档 ... 的 sha256 是 ...，期望 ...` | `bundle load` / `bundle load --check` | 重新拷贝归档或更新 `.sha256` |
-| `物料库里有多个 release（...），请用 --release 或 -f 指定` | `bundle verify` | 显式指定 release |
-| `本机安装于 release ...，当前 kphase 是 ...：跨 release 修复可能半改节点` | `node repair` | kphase 没有原地升级命令；确认要做一次性替换时加 `--allow-release-mismatch`（§5.10） |
-| `join-token: 引导令牌不存在：集群里没有 kube-system/bootstrap-token-...` | `token revoke` | 核对 token id（`token create` 输出里 `--token` 的前 6 位）；残留签名已顺手清理 |
-| `拒绝使用明文 http:// 端点 ... 发起加入` | `join` | 只接受 `https://` 或 `host:port` |
-| `本机 etcd 数据目录 ... 不存在，但集群里仍有同名投票成员 ...` | `join`（master） | 在任一 master 上 `etcdctl member remove <id>` 后重新 join |
-| `拒绝恢复：快照来自集群 ...` / `拒绝恢复：集群配置了 N 个堆叠 etcd 成员` / `找不到 etcdutl` | `etcd snapshot restore` / `verify` | 见 `etcd-backup.md` §7 |
+| `admin kubeconfig from a master is required: ...` | `token create`、`reset --leave`、集群级 phase | 在 master 上执行，或用 `--kubeconfig` |
+| `this machine is not installed yet (missing .../node.yaml): run kphase init or kphase join first` | `node repair` | 未安装节点不能用 repair |
+| `this machine is installed as node "x", but --node specifies "y": ...` | `node repair` | 改名迁移加 `--rebind-identity` |
+| `phase "..." is not in this machine's repair plan (available here: ...)` | `node repair --only` | 用报错列出的 phase 名 |
+| `--diff and --only cannot be used together: ...` | `node repair` | 分开执行 |
+| `--purge removes binaries, data directories, and host changes; it cannot be combined with --keep-data/--keep-hostinit` | `reset` | 二选一 |
+| `--kubeconfig is only used with --leave` / `--force-leave is only used with --leave` | `reset` | 去掉 flag 或加 `--leave` |
+| `canceled` | `reset`、`cert renew` | 加 `-y` 或交互确认 |
+| `no CA private key on this host (... does not exist); cannot renew` | `cert renew` | 到 master 上执行 |
+| `unknown certificate "..."; use --cert with a catalogue ID or certificate file name` | `cert renew --cert` | 用 §6.3 的 ID 列表 |
+| `<path> already exists; ... this command never overwrites existing files` | `cert pki issue` | 移走文件或改 `--cn`/`--out-dir` |
+| `architecture "..." is not in the BOM's arch list (...)` | `bundle pack` / `bundle list` | 用 BOM 支持的架构；一次一个 |
+| `--offline and --refresh cannot be used together` | `bundle pack` | 二选一 |
+| `artifact: archive ... has sha256 ..., want ...` | `bundle load` / `bundle load --check` | 重新拷贝归档或更新 `.sha256` |
+| `multiple releases in the artifact store (...); specify one with --release or -f` | `bundle verify` | 显式指定 release |
+| `this machine was installed with release ..., but the current kphase is ...: repairing across releases may leave the node half-updated; kphase does not support in-place upgrades; add --allow-release-mismatch ...` | `node repair` | kphase 没有原地升级命令；确认要做一次性替换时加 `--allow-release-mismatch`（§5.10） |
+| `join-token: bootstrap token not found` | `token revoke` | 核对 token id（`token create` 输出里 `--token` 的前 6 位）；残留签名已顺手清理 |
+| `refusing to join via plaintext http:// endpoint ...` | `join` | 只接受 `https://` 或 `host:port` |
+| `local etcd data directory ... does not exist, but a voting member with the same name ... is still in the cluster` | `join`（master） | 在任一 master 上 `etcdctl member remove <id>` 后重新 join |
+| `refusing to restore: the snapshot is from cluster ...` / `refusing to restore: the cluster has N stacked etcd members` / `etcdutl not found` | `etcd snapshot restore` / `verify` | 见 `etcd-backup.md` §7 |
 | `unsupported --output "..."` | 所有支持 `--output` 的命令 | 只接受 `table\|json\|yaml`（`config default` 只接受 `yaml\|json`） |
 
 ---
@@ -1564,7 +1563,6 @@ kphase reset --leave -y            # 在旧节点上（worker 无凭据则按 §
 | 某条命令做什么、什么时候用、参数怎么填 | 本文 |
 | 改了配置后跑哪条命令、能不能原地改 | 本文 §14 + `cluster-config.md` §8（可自定义项）/ §10（常见坑） |
 | 安装/加入/退群/重置的完整流程 | [`getting-started.md`](getting-started.md) + 本文 §13 |
-| 日常运维模型、版本变更、重置边界 | [`operations.md`](operations.md) |
 | etcd 快照的创建、校验、多成员恢复与风险 | 本文 §6.6 + [`etcd-backup.md`](etcd-backup.md) |
 | 证书怎么续、怎么查、怎么签 | 本文 §6、§7 |
 | 物料怎么造、怎么导入、怎么校验 | 本文 §8 + [`offline-artifact.md`](offline-artifact.md) |

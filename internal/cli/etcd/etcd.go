@@ -53,7 +53,7 @@ func defaultDeps() Deps {
 // printPlan 渲染 dry-run 的步骤清单。进度消息走 Reporter（--output json 时在 stderr），
 // 这里再把清单作为命令正文输出一次，让 --output json 也能拿到可机器读取的 plan。
 func printPlan(w io.Writer, plan []string) error {
-	_, err := fmt.Fprintln(w, "dry-run：将执行以下步骤")
+	_, err := fmt.Fprintln(w, "dry-run: would perform the following steps")
 	if err != nil {
 		return err
 	}
@@ -71,12 +71,12 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 }
 
 func newWithDeps(opts *options.GlobalOptions, deps Deps) *cobra.Command {
-	snapshot := utils.Group("snapshot", "堆叠 etcd 快照的创建、校验与恢复",
+	snapshot := utils.Group("snapshot", "Create, verify, and restore stacked etcd snapshots",
 		"kphase etcd snapshot create <file>",
 		newCreateCmd(opts, deps),
 		newVerifyCmd(opts, deps),
 		newRestoreCmd(opts, deps),
 	)
-	return utils.Group("etcd", "堆叠 etcd 的备份与恢复（快照 create/verify/restore）",
+	return utils.Group("etcd", "Back up and restore stacked etcd (snapshot create/verify/restore)",
 		"kphase etcd snapshot create <file>", snapshot)
 }

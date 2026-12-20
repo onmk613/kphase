@@ -25,7 +25,7 @@ const (
 // 用结构化 TOML 生成 + patch 合并，保证不同 containerd 版本忽略未知键时不会整体失效。
 func RenderContainerdConfig(c *Context) ([]byte, error) {
 	if c == nil || c.Cluster == nil {
-		return nil, fmt.Errorf("render: 缺少集群配置")
+		return nil, fmt.Errorf("render: missing cluster configuration")
 	}
 	spec := c.Cluster
 	conf := spec.Node.Runtime.Containerd
@@ -73,7 +73,7 @@ func RenderContainerdConfig(c *Context) ([]byte, error) {
 	if patch := strings.TrimSpace(conf.ConfigPatch); patch != "" {
 		var patched map[string]any
 		if err := toml.Unmarshal([]byte(patch), &patched); err != nil {
-			return nil, fmt.Errorf("解析 runtime.containerd.configPatch: %w", err)
+			return nil, fmt.Errorf("failed to parse runtime.containerd.configPatch: %w", err)
 		}
 		mergeMaps(config, patched)
 	}
@@ -82,7 +82,7 @@ func RenderContainerdConfig(c *Context) ([]byte, error) {
 	enc := toml.NewEncoder(&buf)
 	enc.SetIndentTables(true)
 	if err := enc.Encode(config); err != nil {
-		return nil, fmt.Errorf("序列化 containerd 配置: %w", err)
+		return nil, fmt.Errorf("failed to marshal containerd configuration: %w", err)
 	}
 	return buf.Bytes(), nil
 }
@@ -95,11 +95,11 @@ func RenderContainerdConfig(c *Context) ([]byte, error) {
 // 回退只会把失败推迟到 Pod 起不来的时候。
 func sandboxImage(c *Context) (string, error) {
 	if c == nil {
-		return "", fmt.Errorf("render: 缺少渲染上下文，无法确定 pause 镜像")
+		return "", fmt.Errorf("render: missing render context; cannot determine the pause image")
 	}
 	img, err := c.Image("pause")
 	if err != nil {
-		return "", fmt.Errorf("BOM 缺少 pause 镜像，无法渲染 containerd 的 sandbox_image: %w", err)
+		return "", fmt.Errorf("BOM is missing the pause image; cannot render containerd sandbox_image: %w", err)
 	}
 	return img, nil
 }

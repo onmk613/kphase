@@ -49,7 +49,7 @@ type ModeMismatch struct {
 
 // String 渲染权限不匹配。
 func (m ModeMismatch) String() string {
-	return fmt.Sprintf("%s 权限是 %04o，meta 记录 %04o", m.Path, m.Got.Perm(), m.Want.Perm())
+	return fmt.Sprintf("%s has permissions %04o, but meta records %04o", m.Path, m.Got.Perm(), m.Want.Perm())
 }
 
 // Report 是一次齐备性检查的结果。
@@ -91,12 +91,12 @@ func (r *Report) Issues() []Issue {
 	}
 	var out []Issue
 	for _, issue := range []Issue{
-		{Long: "文件缺失", Short: "缺失", Count: len(r.Missing)},
-		{Long: "文件不在 meta 里", Short: "多余", Count: len(r.Unknown)},
-		{Long: "文件哈希不匹配", Short: "哈希不匹配", Count: len(r.HashMismatches)},
-		{Long: "文件大小不匹配", Short: "大小不匹配", Count: len(r.SizeMismatches)},
-		{Long: "文件权限不匹配", Short: "权限不匹配", Count: len(r.ModeMismatches)},
-		{Long: "文件架构不匹配", Short: "架构不匹配", Count: len(r.ArchMismatches)},
+		{Long: "files missing", Short: "missing", Count: len(r.Missing)},
+		{Long: "files not listed in meta", Short: "extra", Count: len(r.Unknown)},
+		{Long: "file hash mismatches", Short: "hash mismatch", Count: len(r.HashMismatches)},
+		{Long: "file size mismatches", Short: "size mismatch", Count: len(r.SizeMismatches)},
+		{Long: "file permission mismatches", Short: "permission mismatch", Count: len(r.ModeMismatches)},
+		{Long: "file architecture mismatches", Short: "architecture mismatch", Count: len(r.ArchMismatches)},
 	} {
 		if issue.Count > 0 {
 			out = append(out, issue)
@@ -108,16 +108,16 @@ func (r *Report) Issues() []Issue {
 // Error 把校验结果汇总为 error。
 func (r *Report) Error() error {
 	if r == nil {
-		return fmt.Errorf("artifact: 校验结果为空")
+		return fmt.Errorf("artifact: verification report is empty")
 	}
 	if r.OK() {
 		return nil
 	}
 	parts := make([]string, 0, 6)
 	for _, issue := range r.Issues() {
-		parts = append(parts, fmt.Sprintf("%d 个%s", issue.Count, issue.Long))
+		parts = append(parts, fmt.Sprintf("%d %s", issue.Count, issue.Long))
 	}
-	return fmt.Errorf("artifact: 物料 %s 校验失败：%s", r.Source, strings.Join(parts, "；"))
+	return fmt.Errorf("artifact: verification failed for %s: %s", r.Source, strings.Join(parts, "; "))
 }
 
 // VerifyDir 校验一个已落盘的物料目录。
@@ -148,7 +148,7 @@ func VerifyDir(dir string, opts VerifyOptions) (*Report, error) {
 				report.Missing = append(report.Missing, f.Path)
 				continue
 			}
-			return nil, fmt.Errorf("artifact: 读取 %s 失败: %w", f.Path, err)
+			return nil, fmt.Errorf("artifact: failed to read %s: %w", f.Path, err)
 		}
 		if !info.Mode().IsRegular() {
 			report.Unknown = append(report.Unknown, f.Path)
@@ -167,7 +167,7 @@ func VerifyDir(dir string, opts VerifyOptions) (*Report, error) {
 		if !opts.NoHash && f.SHA256 != "" {
 			got, err := fsutil.SHA256File(abs)
 			if err != nil {
-				return nil, fmt.Errorf("artifact: 计算 %s 的 sha256 失败: %w", f.Path, err)
+				return nil, fmt.Errorf("artifact: failed to compute sha256 of %s: %w", f.Path, err)
 			}
 			if !strings.EqualFold(got, f.SHA256) {
 				report.HashMismatches = append(report.HashMismatches, HashMismatch{Path: f.Path, Want: f.SHA256, Got: got})
@@ -182,7 +182,7 @@ func VerifyDir(dir string, opts VerifyOptions) (*Report, error) {
 		}
 		report.FilesChecked++
 	}
-	if err := walkMaterial(dir, func(rel string, info fs.FileInfo) {
+	if err := walkMaterial(dir, func(rel string, _ fs.FileInfo) {
 		if seen[rel] {
 			return
 		}
@@ -230,7 +230,7 @@ func VerifyArchive(ctx context.Context, archivePath string, opts VerifyOptions) 
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("artifact: 读取归档失败: %w", err)
+			return nil, fmt.Errorf("artifact: failed to read archive: %w", err)
 		}
 		if structuralEntryError(hdr, seen) != nil {
 			report.Unknown = append(report.Unknown, hdr.Name)
@@ -263,7 +263,7 @@ func VerifyArchive(ctx context.Context, archivePath string, opts VerifyOptions) 
 		var head [64]byte
 		n, readErr := io.ReadFull(a.tr, head[:])
 		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-			return nil, fmt.Errorf("artifact: 读取 %s 失败: %w", entry.Path, readErr)
+			return nil, fmt.Errorf("artifact: failed to read %s: %w", entry.Path, readErr)
 		}
 		if !opts.NoArch && strings.HasPrefix(entry.Path, DirBin+"/") {
 			if err := checkExecutableInfo(sniffExecutable(bytes.NewReader(head[:n])), entry.Path, meta.OS, meta.Arch); err != nil {
@@ -272,7 +272,7 @@ func VerifyArchive(ctx context.Context, archivePath string, opts VerifyOptions) 
 		}
 		h := sha256.New()
 		if _, err := io.Copy(h, io.MultiReader(bytes.NewReader(head[:n]), a.tr)); err != nil {
-			return nil, fmt.Errorf("artifact: 读取 %s 失败: %w", entry.Path, err)
+			return nil, fmt.Errorf("artifact: failed to read %s: %w", entry.Path, err)
 		}
 		if !opts.NoHash && entry.SHA256 != "" {
 			got := "sha256:" + hex.EncodeToString(h.Sum(nil))

@@ -42,10 +42,10 @@ func (r *BinaryRunner) unitPath(component Component) string {
 // apiserver。启动/重启失败时回滚到上一个 unit。
 func (r *BinaryRunner) Apply(ctx context.Context, spec *RenderedSpec) error {
 	if spec == nil {
-		return fmt.Errorf("binary: 渲染结果为空")
+		return fmt.Errorf("binary: rendered output is empty")
 	}
 	if len(spec.Unit) == 0 {
-		return fmt.Errorf("binary: %s 没有 unit 内容（binary 模式必须渲染 unit）", spec.Component)
+		return fmt.Errorf("binary: %s has no unit content (binary mode must render a unit)", spec.Component)
 	}
 	unit := unitName(spec.Component)
 	target := r.unitPath(spec.Component)
@@ -53,12 +53,12 @@ func (r *BinaryRunner) Apply(ctx context.Context, spec *RenderedSpec) error {
 
 	changed, err := fsutil.WriteFileIfChanged(target, spec.Unit, 0o644)
 	if err != nil {
-		return fmt.Errorf("写入 %s: %w", target, err)
+		return fmt.Errorf("failed to write %s: %w", target, err)
 	}
 	if changed {
-		r.opts.Report("已写入 %s", target)
+		r.opts.Report("wrote %s", target)
 	} else {
-		r.opts.Report("%s 已是期望内容，跳过写入", target)
+		r.opts.Report("%s already has the desired content; skipping write", target)
 	}
 	if err := r.reload(ctx); err != nil {
 		return err
@@ -68,17 +68,17 @@ func (r *BinaryRunner) Apply(ctx context.Context, spec *RenderedSpec) error {
 	}
 	if changed || spec.Restart {
 		if err := r.Service.Action(ctx, unit, "restart"); err != nil {
-			return r.rollbackUnit(ctx, target, previous, hadPrevious, fmt.Errorf("重启 %s 失败: %w", spec.Component, err))
+			return r.rollbackUnit(ctx, target, previous, hadPrevious, fmt.Errorf("failed to restart %s: %w", spec.Component, err))
 		}
 	} else {
 		active, activeErr := r.Service.IsActive(ctx, unit)
 		if activeErr != nil {
-			r.opts.Report("无法确认 %s 是否在运行（%v），按未启动处理", unit, activeErr)
+			r.opts.Report("cannot determine whether %s is running (%v); treating it as not running", unit, activeErr)
 		}
 		if activeErr == nil && active {
-			r.opts.Report("%s 已在运行且 unit 未变化，不重启", unit)
+			r.opts.Report("%s is already running and its unit is unchanged; not restarting", unit)
 		} else if err := r.Service.Action(ctx, unit, "start"); err != nil {
-			return r.rollbackUnit(ctx, target, previous, hadPrevious, fmt.Errorf("启动 %s 失败: %w", spec.Component, err))
+			return r.rollbackUnit(ctx, target, previous, hadPrevious, fmt.Errorf("failed to start %s: %w", spec.Component, err))
 		}
 	}
 	if err := waitHealthy(ctx, r.opts, spec.Component, defaultHealth(spec.Component, r.opts.APIServerPort)); err != nil {
@@ -92,29 +92,29 @@ func (r *BinaryRunner) Apply(ctx context.Context, spec *RenderedSpec) error {
 func (r *BinaryRunner) rollbackUnit(ctx context.Context, target string, previous []byte, hadPrevious bool, cause error) error {
 	if hadPrevious {
 		if _, err := fsutil.WriteFileIfChanged(target, previous, 0o644); err != nil {
-			return fmt.Errorf("%w；回滚 unit 也失败: %v", cause, err)
+			return fmt.Errorf("%w; rolling back the unit also failed: %v", cause, err)
 		}
 	} else if err := fsutil.RemoveIfExists(target); err != nil {
-		return fmt.Errorf("%w；清理新 unit 也失败: %v", cause, err)
+		return fmt.Errorf("%w; removing the new unit also failed: %v", cause, err)
 	}
 	if err := r.reload(ctx); err != nil {
-		return fmt.Errorf("%w；daemon-reload 失败: %v", cause, err)
+		return fmt.Errorf("%w; daemon-reload failed: %v", cause, err)
 	}
 	if hadPrevious {
 		if err := r.Service.Action(ctx, unitName(componentOf(target)), "restart"); err != nil {
-			return fmt.Errorf("%w；回滚后重启失败: %v", cause, err)
+			return fmt.Errorf("%w; restart after rollback failed: %v", cause, err)
 		}
 	}
-	return fmt.Errorf("%w（已回滚 unit）", cause)
+	return fmt.Errorf("%w (unit rolled back)", cause)
 }
 
 // reload 执行 daemon-reload；缺少 systemd 时会给出明确报错。
 func (r *BinaryRunner) reload(ctx context.Context) error {
 	if r.Service == nil {
-		return fmt.Errorf("binary: 未提供 ServiceManager（binary 模式需要 systemd）")
+		return fmt.Errorf("binary: ServiceManager not provided (binary mode requires systemd)")
 	}
 	if err := r.Service.DaemonReload(ctx); err != nil {
-		return fmt.Errorf("systemctl daemon-reload 失败: %w", err)
+		return fmt.Errorf("systemctl daemon-reload failed: %w", err)
 	}
 	return nil
 }
@@ -124,7 +124,7 @@ func (r *BinaryRunner) Restart(ctx context.Context, component Component) error {
 	if err := r.Service.Action(ctx, unitName(component), "restart"); err != nil {
 		return err
 	}
-	r.opts.Report("已重启 %s", component)
+	r.opts.Report("restarted %s", component)
 	return waitHealthy(ctx, r.opts, component, defaultHealth(component, r.opts.APIServerPort))
 }
 
@@ -189,7 +189,7 @@ func NewSystemdRunner(opts SystemdRunnerOptions) (Runner, error) {
 // NewRunner 返回 systemd runner。
 func NewRunner(opts Options, service ServiceManager) (Runner, error) {
 	if service == nil {
-		return nil, fmt.Errorf("binary: 需要 ServiceManager（systemd）")
+		return nil, fmt.Errorf("binary: ServiceManager (systemd) is required")
 	}
 	return NewBinaryRunner(opts, service), nil
 }

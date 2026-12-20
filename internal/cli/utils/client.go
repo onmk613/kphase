@@ -8,11 +8,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/onmk613/kphase/internal/cli/options"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/util/fsutil"
-
-	"github.com/onmk613/kphase/internal/cli/options"
 )
 
 // DefaultClientTimeout 是集群级命令单次请求的上限。
@@ -28,22 +27,22 @@ const DefaultClientTimeout = 30 * time.Second
 func KubernetesClientAt(path, endpoint string) (kubernetes.Interface, error) {
 	cfg, err := clientcmd.BuildConfigFromFlags("", path)
 	if err != nil {
-		return nil, fmt.Errorf("读取 kubeconfig %s: %w", path, err)
+		return nil, fmt.Errorf("failed to read kubeconfig %s: %w", path, err)
 	}
 	cfg.Timeout = DefaultClientTimeout
 	if raw := strings.TrimSpace(endpoint); raw != "" {
 		if strings.HasPrefix(strings.ToLower(raw), "http://") {
-			return nil, fmt.Errorf("--api-server-endpoint 拒绝明文 http:// %q：客户端凭据会以明文传输", raw)
+			return nil, fmt.Errorf("--api-server-endpoint refuses plaintext http:// %q: client credentials would be sent in plaintext", raw)
 		}
 		host, ok := clusterconfig.NormalizeEndpoint(raw, constants.APIServerPort)
 		if !ok {
-			return nil, fmt.Errorf("--api-server-endpoint %q 不是合法的 host:port", raw)
+			return nil, fmt.Errorf("--api-server-endpoint %q is not a valid host:port", raw)
 		}
 		cfg.Host = host
 	}
 	client, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("构造 Kubernetes 客户端: %w", err)
+		return nil, fmt.Errorf("failed to build Kubernetes client: %w", err)
 	}
 	return client, nil
 }
@@ -59,11 +58,11 @@ func NewClusterClient(opts *options.GlobalOptions) (kubernetes.Interface, error)
 		path = opts.Paths().KubeconfigPath(constants.AdminKubeconfigName)
 	}
 	if !fsutil.FileExists(path) {
-		return nil, fmt.Errorf("需要 master 上的 admin kubeconfig：%s 不存在；集群级命令只能在 master 上以 root 执行，或用 --kubeconfig 指定", path)
+		return nil, fmt.Errorf("admin kubeconfig from a master is required: %s does not exist; cluster-level commands must run as root on a master, or specify --kubeconfig", path)
 	}
 	client, err := KubernetesClientAt(path, opts.APIEndpoint)
 	if err != nil {
-		return nil, fmt.Errorf("需要 master 上的 admin kubeconfig：%w", err)
+		return nil, fmt.Errorf("admin kubeconfig from a master is required: %w", err)
 	}
 	return client, nil
 }

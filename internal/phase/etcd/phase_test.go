@@ -275,7 +275,7 @@ func TestDescribeDryRunIsReadOnly(t *testing.T) {
 	// 已是投票成员时预览说明“只做启动与健康检查”。
 	members = append(members, memberHealthy(2, "m2"))
 	lines, _ = p.DescribeDryRun(context.Background(), pc)
-	if !strings.Contains(strings.Join(lines, "\n"), "已是投票成员") {
+	if !strings.Contains(strings.Join(lines, "\n"), "is already a voting member") {
 		t.Fatalf("已是成员时预览应说明只做启动与健康检查：%v", lines)
 	}
 	for _, call := range api.Calls() {
@@ -294,7 +294,7 @@ func TestInitRunRefusesWhenNodeDoesNotRunEtcd(t *testing.T) {
 	pc, _ := newPhaseContext(t, cluster, &hosts[1], clock)
 	p := testPhase(modeInit, &fakeAPI{}, newFakeLocal(), &fakeServices{}, clock)
 	err := p.Run(context.Background(), pc)
-	if err == nil || !strings.Contains(err.Error(), "不运行 etcd 成员") {
+	if err == nil || !strings.Contains(err.Error(), "does not run an etcd member") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -308,7 +308,7 @@ func TestCheckReportsCompletion(t *testing.T) {
 	newAPI := func(members []etcdapi.Member, healthy bool) *fakeAPI {
 		api := &fakeAPI{}
 		api.membersFn = func(context.Context) ([]etcdapi.Member, error) { return members, nil }
-		api.statusFn = func(ctx context.Context, ep string) (etcdapi.Status, error) {
+		api.statusFn = func(_ context.Context, ep string) (etcdapi.Status, error) {
 			return etcdapi.Status{Endpoint: ep, Healthy: healthy, MemberID: 1}, nil
 		}
 		return api
@@ -404,7 +404,7 @@ func TestCheckJoinComparesInitialClusterStateBeforeFirstStart(t *testing.T) {
 	api.membersFn = func(context.Context) ([]etcdapi.Member, error) {
 		return []etcdapi.Member{memberHealthy(1, "m1"), memberHealthy(2, "m2")}, nil
 	}
-	api.statusFn = func(ctx context.Context, ep string) (etcdapi.Status, error) {
+	api.statusFn = func(_ context.Context, ep string) (etcdapi.Status, error) {
 		return etcdapi.Status{Endpoint: ep, Healthy: true, MemberID: 2, RaftIndex: 10}, nil
 	}
 	pc, _ := newPhaseContext(t, cluster, &hosts[1], clock)

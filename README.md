@@ -1,7 +1,5 @@
 # kphase
 
-[![CI](https://github.com/onmk613/kphase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/onmk613/kphase/actions/workflows/ci.yml)
-
 kphase 是一个面向 Linux 的 Kubernetes 安装与运维工具：**单二进制、无守护进程、离线优先**。它负责集群初始化、节点加入、主机基线、PKI、网络、附加组件，以及离线物料的打包与导入。
 
 ## 特性
@@ -12,15 +10,6 @@ kphase 是一个面向 Linux 的 Kubernetes 安装与运维工具：**单二进�
 - `bundle pack` / `list` / `load` / `verify` 离线物料闭环
 - 本机证书检查、续期，以及用已有 CA 离线签发证书
 - 堆叠 etcd 快照的创建、校验与本机恢复
-
-## 环境要求
-
-| 项 | 要求 |
-|---|---|
-| OS | Debian 13 已验证；其他 systemd Linux 使用上游官方二进制，未做发行版级完整验证 |
-| 架构 | Linux `amd64` / `arm64` |
-| cgroup | 必须为 v2（preflight 会检查） |
-| 权限 | `init`/`join`/`node repair`/`reset`/`bundle load`/`etcd snapshot create|restore` 等写操作需 root；查询类命令不需要 |
 
 ## 快速开始
 
@@ -66,9 +55,7 @@ worker 可以在 `cluster.hosts` 中省略自己，join 时用 `--name/--address
 - [命令与参数](docs/cli-reference.md)
 - [离线物料](docs/offline-artifact.md)
 - [etcd 备份与恢复](docs/etcd-backup.md)
-- [日常运维](docs/operations.md)
 - [构建、测试与 CI](docs/build-and-ci.md)
-- [文档索引](docs/README.md)
 
 ## License
 

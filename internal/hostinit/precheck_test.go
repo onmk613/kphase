@@ -27,7 +27,7 @@ func newFakePortChecker() *fakePortChecker {
 
 func portKey(protocol string, port int) string { return protocol + "/" + strconv.Itoa(port) }
 
-func (c *fakePortChecker) Free(ctx context.Context, protocol string, port int) (bool, error) {
+func (c *fakePortChecker) Free(_ context.Context, protocol string, port int) (bool, error) {
 	key := portKey(protocol, port)
 	c.calls = append(c.calls, "free:"+key)
 	if err, ok := c.freeErr[key]; ok {
@@ -117,7 +117,7 @@ func TestCheckPorts(t *testing.T) {
 		wantStatus Status
 		wantSubstr string
 	}{
-		{"free", func(*fakePortChecker) {}, Pass, "全部空闲"},
+		{"free", func(*fakePortChecker) {}, Pass, "are free"},
 		{"busy", func(c *fakePortChecker) { c.free["tcp/6443"] = false }, Fail, "6443/tcp"},
 		{"unknown", func(c *fakePortChecker) { c.freeErr["tcp/2379"] = errors.New("权限不足") }, Warn, "2379/tcp"},
 	}

@@ -96,9 +96,9 @@ func WaitForBootstrap(ctx context.Context, opts WaitOptions) error {
 		ready, err := readyOnce(ctx, opts)
 		if err == nil && ready {
 			if opts.LocalOnly {
-				opts.Report("kubelet 已在本机运行（%s 通过）", KubeletHealthCheck().URL())
+				opts.Report("kubelet is running on this host (%s passed)", KubeletHealthCheck().URL())
 			} else {
-				opts.Report("节点 %s 已 Ready", opts.Node)
+				opts.Report("node %s is Ready", opts.Node)
 			}
 			return true, nil
 		}
@@ -107,9 +107,9 @@ func WaitForBootstrap(ctx context.Context, opts WaitOptions) error {
 		}
 		if !waitingLogged {
 			if opts.LocalOnly {
-				opts.Report("等待本机 kubelet 健康（最长 %s）", opts.Timeout)
+				opts.Report("waiting for local kubelet health (up to %s)", opts.Timeout)
 			} else {
-				opts.Report("等待节点 %s Ready（最长 %s）", opts.Node, opts.Timeout)
+				opts.Report("waiting for node %s to be Ready (up to %s)", opts.Node, opts.Timeout)
 			}
 			waitingLogged = true
 		}
@@ -135,18 +135,18 @@ func readyOnce(ctx context.Context, opts WaitOptions) (bool, error) {
 	if !opts.Master {
 		conf := opts.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
 		if !fsutil.FileExists(conf) {
-			return false, fmt.Errorf("等待 %s 出现（kubelet 正在用 bootstrap-kubeconfig 换取正式凭据）", conf)
+			return false, fmt.Errorf("waiting for %s to appear (kubelet is exchanging bootstrap-kubeconfig for its credentials)", conf)
 		}
 	}
 	if opts.NodeClient == nil {
-		return false, fmt.Errorf("没有配置 Kubernetes 客户端，无法判断节点 %s 是否 Ready", opts.Node)
+		return false, fmt.Errorf("no Kubernetes client configured; cannot determine whether node %s is Ready", opts.Node)
 	}
 	client, err := opts.NodeClient(ctx)
 	if err != nil {
 		return false, err
 	}
 	if client == nil {
-		return false, fmt.Errorf("无法获取 Kubernetes 客户端，无法判断节点 %s 是否 Ready", opts.Node)
+		return false, fmt.Errorf("cannot obtain Kubernetes client; cannot determine whether node %s is Ready", opts.Node)
 	}
 	ready, err := client.NodeReady(ctx, opts.Node)
 	if err != nil {
@@ -168,7 +168,7 @@ func healthDiagnostic(ctx context.Context, opts WaitOptions) error {
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := opts.Health.Check(reqCtx, h); err != nil {
-		return fmt.Errorf("kubelet 健康端点 %s 不可用: %w", h.URL(), err)
+		return fmt.Errorf("kubelet health endpoint %s is unavailable: %w", h.URL(), err)
 	}
 	return nil
 }
@@ -177,16 +177,16 @@ func healthDiagnostic(ctx context.Context, opts WaitOptions) error {
 func bootstrapTimeoutError(ctx context.Context, opts WaitOptions, last error) error {
 	h := KubeletHealthCheck()
 	var b strings.Builder
-	fmt.Fprintf(&b, "kubelet 未就绪：节点 %s 在 %s 内未上报 Ready（健康端点 %s）", opts.Node, opts.Timeout, h.URL())
+	fmt.Fprintf(&b, "kubelet not ready: node %s did not report Ready within %s (health endpoint %s)", opts.Node, opts.Timeout, h.URL())
 	if last != nil {
-		fmt.Fprintf(&b, "；最后一次检查：%v", last)
+		fmt.Fprintf(&b, "; last check: %v", last)
 	}
 	// readyOnce 已经在“未 Ready”时附带过健康探测结果，避免重复探测。
 	if last == nil || !strings.Contains(last.Error(), h.URL()) {
 		if diag := healthDiagnostic(ctx, opts); diag != nil {
-			fmt.Fprintf(&b, "；%v", diag)
+			fmt.Fprintf(&b, "; %v", diag)
 		}
 	}
-	b.WriteString("。请确认该节点已 approved 的引导令牌（kubectl get csr）、Node 对象已注册且 kubelet 版本与 BOM 一致，并用 `journalctl -u kubelet` 查看日志")
+	b.WriteString(". Confirm the node's bootstrap token is approved (kubectl get csr), the Node object is registered, and the kubelet version matches the BOM; check logs with `journalctl -u kubelet`")
 	return errors.New(b.String())
 }

@@ -53,17 +53,17 @@ func (a KeyAlgorithm) NewPrivateKey() (crypto.Signer, error) {
 	case RSA2048:
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
-			return nil, fmt.Errorf("生成 RSA-2048 私钥失败: %w", err)
+			return nil, fmt.Errorf("failed to generate RSA-2048 private key: %w", err)
 		}
 		return key, nil
 	case ECDSAP256:
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
-			return nil, fmt.Errorf("生成 ECDSA-P256 私钥失败: %w", err)
+			return nil, fmt.Errorf("failed to generate ECDSA-P256 private key: %w", err)
 		}
 		return key, nil
 	default:
-		return nil, fmt.Errorf("不支持的密钥算法 %q：可选 %s、%s", string(a), RSA2048, ECDSAP256)
+		return nil, fmt.Errorf("unsupported key algorithm %q: supported values are %s, %s", string(a), RSA2048, ECDSAP256)
 	}
 }
 
@@ -75,7 +75,7 @@ func keyAlgorithmOf(key crypto.Signer) (KeyAlgorithm, error) {
 	case *ecdsa.PrivateKey:
 		return ECDSAP256, nil
 	default:
-		return "", fmt.Errorf("无法从 %T 推断密钥算法", key)
+		return "", fmt.Errorf("cannot infer key algorithm from %T", key)
 	}
 }
 
@@ -91,11 +91,11 @@ func EncodeCertPEM(cert *x509.Certificate) []byte {
 // 返回值只应写入 0600 的文件；调用方不得把它放进日志或错误信息。
 func encodeKeyPEM(key crypto.Signer) ([]byte, error) {
 	if key == nil {
-		return nil, fmt.Errorf("私钥为空")
+		return nil, fmt.Errorf("private key is empty")
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return nil, fmt.Errorf("编码 PKCS#8 私钥失败: %w", err)
+		return nil, fmt.Errorf("failed to encode PKCS#8 private key: %w", err)
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: pemTypePrivateKey, Bytes: der}), nil
 }
@@ -116,12 +116,12 @@ func ParseCertsPEM(data []byte) ([]*x509.Certificate, error) {
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, fmt.Errorf("解析第 %d 个证书失败: %w", len(certs)+1, err)
+			return nil, fmt.Errorf("failed to parse certificate %d: %w", len(certs)+1, err)
 		}
 		certs = append(certs, cert)
 	}
 	if len(certs) == 0 {
-		return nil, fmt.Errorf("未找到 %s PEM 块", pemTypeCertificate)
+		return nil, fmt.Errorf("no %s PEM block found", pemTypeCertificate)
 	}
 	return certs, nil
 }
@@ -140,46 +140,46 @@ func parsePrivateKeyPEM(data []byte) (crypto.Signer, error) {
 		case pemTypeRSAPrivate:
 			key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 			if err != nil {
-				return nil, fmt.Errorf("解析 PKCS#1 RSA 私钥失败: %w", err)
+				return nil, fmt.Errorf("failed to parse PKCS#1 RSA private key: %w", err)
 			}
 			return key, nil
 		case pemTypeECPrivate:
 			key, err := x509.ParseECPrivateKey(block.Bytes)
 			if err != nil {
-				return nil, fmt.Errorf("解析 SEC1 EC 私钥失败: %w", err)
+				return nil, fmt.Errorf("failed to parse SEC1 EC private key: %w", err)
 			}
 			return key, nil
 		case pemTypePrivateKey:
 			key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 			if err != nil {
-				return nil, fmt.Errorf("解析 PKCS#8 私钥失败: %w", err)
+				return nil, fmt.Errorf("failed to parse PKCS#8 private key: %w", err)
 			}
 			signer, ok := key.(crypto.Signer)
 			if !ok {
-				return nil, fmt.Errorf("PKCS#8 私钥类型 %T 不支持签名", key)
+				return nil, fmt.Errorf("PKCS#8 private key type %T cannot sign", key)
 			}
 			switch signer.(type) {
 			case *rsa.PrivateKey, *ecdsa.PrivateKey, ed25519.PrivateKey:
 				return signer, nil
 			default:
-				return nil, fmt.Errorf("不支持的私钥类型 %T", key)
+				return nil, fmt.Errorf("unsupported private key type %T", key)
 			}
 		default:
 			continue
 		}
 	}
-	return nil, fmt.Errorf("未找到可用的私钥 PEM 块（支持 %s、%s、%s）",
+	return nil, fmt.Errorf("no usable private key PEM block found (supported: %s, %s, %s)",
 		pemTypePrivateKey, pemTypeRSAPrivate, pemTypeECPrivate)
 }
 
 // encodePublicKeyPEM 把公钥编码成 PKIX PEM。
 func encodePublicKeyPEM(pub crypto.PublicKey) ([]byte, error) {
 	if pub == nil {
-		return nil, fmt.Errorf("公钥为空")
+		return nil, fmt.Errorf("public key is empty")
 	}
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
-		return nil, fmt.Errorf("编码公钥失败: %w", err)
+		return nil, fmt.Errorf("failed to encode public key: %w", err)
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: pemTypePublicKey, Bytes: der}), nil
 }
@@ -197,20 +197,20 @@ func parsePublicKeyPEM(data []byte) (crypto.PublicKey, error) {
 		case pemTypePublicKey:
 			pub, err := x509.ParsePKIXPublicKey(block.Bytes)
 			if err != nil {
-				return nil, fmt.Errorf("解析 PKIX 公钥失败: %w", err)
+				return nil, fmt.Errorf("failed to parse PKIX public key: %w", err)
 			}
 			return pub, nil
 		case "RSA PUBLIC KEY":
 			pub, err := x509.ParsePKCS1PublicKey(block.Bytes)
 			if err != nil {
-				return nil, fmt.Errorf("解析 PKCS#1 公钥失败: %w", err)
+				return nil, fmt.Errorf("failed to parse PKCS#1 public key: %w", err)
 			}
 			return pub, nil
 		default:
 			continue
 		}
 	}
-	return nil, fmt.Errorf("未找到可用的公钥 PEM 块（支持 %s、RSA PUBLIC KEY）", pemTypePublicKey)
+	return nil, fmt.Errorf("no usable public key PEM block found (supported: %s, RSA PUBLIC KEY)", pemTypePublicKey)
 }
 
 // publicKeysEqual 比较两个公钥是否相同。
@@ -239,26 +239,26 @@ func readParse[T any](path, label string, parse func([]byte) (T, error)) (T, err
 	var zero T
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return zero, fmt.Errorf("读取%s %s 失败: %w", label, path, err)
+		return zero, fmt.Errorf("failed to read %s %s: %w", label, path, err)
 	}
 	v, err := parse(data)
 	if err != nil {
-		return zero, fmt.Errorf("解析%s %s 失败: %w", label, path, err)
+		return zero, fmt.Errorf("failed to parse %s %s: %w", label, path, err)
 	}
 	return v, nil
 }
 
 // readCertsFile 读取并解析证书文件。
 func readCertsFile(path string) ([]*x509.Certificate, error) {
-	return readParse(path, "证书", ParseCertsPEM)
+	return readParse(path, "certificate", ParseCertsPEM)
 }
 
 // readKeyFile 读取并解析私钥文件。
 func readKeyFile(path string) (crypto.Signer, error) {
-	return readParse(path, "私钥", parsePrivateKeyPEM)
+	return readParse(path, "private key", parsePrivateKeyPEM)
 }
 
 // readPublicKeyFile 读取并解析公钥文件。
 func readPublicKeyFile(path string) (crypto.PublicKey, error) {
-	return readParse(path, "公钥", parsePublicKeyPEM)
+	return readParse(path, "public key", parsePublicKeyPEM)
 }

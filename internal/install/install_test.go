@@ -125,7 +125,7 @@ func TestDecideForcedSyncRequiresInstalledNode(t *testing.T) {
 	opts := testOptions(t, "m1")
 	opts.ForceAction = ActionSync
 	_, err := Decide(context.Background(), opts)
-	if err == nil || !strings.Contains(err.Error(), "尚未安装") {
+	if err == nil || !strings.Contains(err.Error(), "not installed yet") {
 		t.Fatalf("未安装节点执行 repair 必须被拒绝，实际 %v", err)
 	}
 }
@@ -144,7 +144,7 @@ func TestDecideJoinRefusesInstalledNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Decide(context.Background(), opts); err == nil ||
-		!strings.Contains(err.Error(), "本机已安装") || !strings.Contains(err.Error(), "node repair") {
+		!strings.Contains(err.Error(), "already installed") || !strings.Contains(err.Error(), "node repair") {
 		t.Fatalf("已安装节点再 join 必须被拒绝并指向 node repair，got %v", err)
 	}
 }
@@ -161,7 +161,7 @@ func TestDecideInitOnInstalledNodeRequiresForce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Decide(context.Background(), opts); err == nil ||
-		!strings.Contains(err.Error(), "本机已安装") || !strings.Contains(err.Error(), "--force-init") {
+		!strings.Contains(err.Error(), "already installed") || !strings.Contains(err.Error(), "--force-init") {
 		t.Fatalf("已安装节点 init 必须要求 --force-init，got %v", err)
 	}
 	opts.ForceInit = true
@@ -278,7 +278,7 @@ func TestRunRejectsMissingPhases(t *testing.T) {
 	if err == nil {
 		t.Fatal("缺少 phase 必须失败，而不是静默跳过")
 	}
-	if !strings.Contains(err.Error(), "尚未注册") {
+	if !strings.Contains(err.Error(), "not registered") {
 		t.Fatalf("错误信息应说明哪些 phase 尚未注册: %v", err)
 	}
 }
@@ -711,7 +711,7 @@ func TestPrepareJoinWorkerRejectsMasterFile(t *testing.T) {
 		CertificateKey: "deadbeef",
 	}
 	err := opts.prepareJoin(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "纯 worker") {
+	if err == nil || !strings.Contains(err.Error(), "worker-only") {
 		t.Fatalf("worker 使用 master 凭证必须拒绝，got %v", err)
 	}
 }

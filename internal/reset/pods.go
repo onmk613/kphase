@@ -46,11 +46,11 @@ func (p podStopper) commandLine(sub ...string) string {
 // List 返回 k8s.io namespace 下全部容器 task ID。
 func (p podStopper) List(ctx context.Context) ([]string, error) {
 	if p.Runner == nil {
-		return nil, fmt.Errorf("ctr 不可用：没有配置命令执行器")
+		return nil, fmt.Errorf("ctr is unavailable: no command runner configured")
 	}
 	out, err := p.Runner.Run(ctx, ctrBinary, p.args("tasks", "list", "-q")...)
 	if err != nil {
-		return nil, fmt.Errorf("执行 %s 失败: %w。请确认 containerd 正在运行且 ctr 可用",
+		return nil, fmt.Errorf("failed to run %s: %w; verify that containerd is running and ctr is available",
 			p.commandLine("tasks", "list", "-q"), err)
 	}
 	var ids []string
@@ -70,24 +70,24 @@ func (p podStopper) StopAll(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if len(ids) == 0 {
-		p.reporter().Infof("没有正在运行的容器（原本未运行）")
+		p.reporter().Infof("no running containers (none were running)")
 		return 0, nil
 	}
-	p.reporter().Infof("发现 %d 个正在运行的容器，开始停止", len(ids))
+	p.reporter().Infof("found %d running containers; stopping them", len(ids))
 	var errs []error
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
 		if _, err := p.Runner.Run(ctx, ctrBinary, p.args("tasks", "kill", "-s", "SIGKILL", id)...); err != nil {
-			errs = append(errs, fmt.Errorf("停止容器 %s: %w", id, err))
+			errs = append(errs, fmt.Errorf("failed to stop container %s: %w", id, err))
 			continue
 		}
 		if _, err := p.Runner.Run(ctx, ctrBinary, p.args("tasks", "delete", "-f", id)...); err != nil {
-			errs = append(errs, fmt.Errorf("删除容器 %s: %w", id, err))
+			errs = append(errs, fmt.Errorf("failed to delete container %s: %w", id, err))
 			continue
 		}
-		p.reporter().Infof("已停止并删除容器 %s", id)
+		p.reporter().Infof("stopped and deleted container %s", id)
 	}
 	return len(ids), errors.Join(errs...)
 }

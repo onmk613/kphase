@@ -56,7 +56,7 @@ func (c *MembersClient) timeout() time.Duration {
 // client 建立一个短连接客户端（每次调用后关闭，避免长期持有连接）。
 func (c *MembersClient) client() (*etcdapi.Client, error) {
 	if len(c.Endpoints) == 0 {
-		return nil, fmt.Errorf("没有配置 etcd 端点，无法管理 etcd 成员")
+		return nil, fmt.Errorf("no etcd endpoints configured; cannot manage etcd members")
 	}
 	cli, err := etcdapi.New(etcdapi.Config{
 		Endpoints:      c.Endpoints,
@@ -65,7 +65,7 @@ func (c *MembersClient) client() (*etcdapi.Client, error) {
 		RequestTimeout: c.timeout(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("连接 etcd（%s）失败: %w", strings.Join(c.Endpoints, ","), err)
+		return nil, fmt.Errorf("failed to connect to etcd (%s): %w", strings.Join(c.Endpoints, ","), err)
 	}
 	return cli, nil
 }

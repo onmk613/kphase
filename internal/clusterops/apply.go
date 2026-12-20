@@ -5,16 +5,17 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/onmk613/kphase/internal/render"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/onmk613/kphase/internal/render"
 )
 
 // ErrNoClient 表示调用方没有提供 apiserver 客户端。
-var ErrNoClient = errors.New("没有可用的 apiserver 客户端")
+var ErrNoClient = errors.New("no apiserver client available")
 
 // Refs 返回一组对象的 ref（用于错误信息和日志）。
 func Refs(objects []render.Object) []string {

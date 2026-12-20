@@ -98,10 +98,10 @@ const (
 // 同一输入必然产生完全相同的输出（reflect.DeepEqual 相等）。
 func Plan(cfg *clusterconfig.Cluster, host *clusterconfig.Host) ([]Step, error) {
 	if cfg == nil {
-		return nil, errors.New("hostinit: 集群配置不能为 nil")
+		return nil, errors.New("hostinit: cluster configuration is nil")
 	}
 	if host == nil {
-		return nil, errors.New("hostinit: 本机节点不能为 nil")
+		return nil, errors.New("hostinit: local node is nil")
 	}
 	steps := make([]Step, 0, 16)
 	steps = append(steps, planHooks(cfg)...)
@@ -120,7 +120,7 @@ func planModules(cfg *clusterconfig.Cluster) []Step {
 	for _, name := range modules {
 		steps = append(steps, Step{
 			ID:      "module-" + name,
-			Title:   "加载内核模块 " + name,
+			Title:   "Load kernel module " + name,
 			Kind:    KindModule,
 			Payload: ModulePayload{Name: name},
 		})
@@ -131,7 +131,7 @@ func planModules(cfg *clusterconfig.Cluster) []Step {
 	}
 	steps = append(steps, Step{
 		ID:    "modules-load",
-		Title: "持久化内核模块列表到 /etc/modules-load.d/kphase.conf",
+		Title: "Persist kernel module list to /etc/modules-load.d/kphase.conf",
 		Kind:  KindFile,
 		Payload: FilePayload{
 			Path:    modulesLoadPath,
@@ -152,7 +152,7 @@ func planSysctls(cfg *clusterconfig.Cluster) []Step {
 	for _, key := range keys {
 		steps = append(steps, Step{
 			ID:      "sysctl-" + key,
-			Title:   "设置内核参数 " + key + "=" + sysctls[key],
+			Title:   "Set kernel parameter " + key + "=" + sysctls[key],
 			Kind:    KindSysctl,
 			Payload: SysctlPayload{Key: key, Value: sysctls[key]},
 		})
@@ -163,7 +163,7 @@ func planSysctls(cfg *clusterconfig.Cluster) []Step {
 	}
 	steps = append(steps, Step{
 		ID:    "sysctl-conf",
-		Title: "持久化内核参数到 /etc/sysctl.d/99-kphase.conf",
+		Title: "Persist kernel parameters to /etc/sysctl.d/99-kphase.conf",
 		Kind:  KindFile,
 		Payload: FilePayload{
 			Path:    sysctlConfPath,
@@ -196,7 +196,7 @@ func planDirs(cfg *clusterconfig.Cluster, host *clusterconfig.Host) []Step {
 	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
 		steps = append(steps, Step{
 			ID:    "dir-" + dir,
-			Title: "创建目录 " + dir,
+			Title: "Create directory " + dir,
 			Kind:  KindDir,
 			Payload: DirPayload{
 				Path: dir,
@@ -217,7 +217,7 @@ func planHooks(cfg *clusterconfig.Cluster) []Step {
 		}
 		steps = append(steps, Step{
 			ID:      fmt.Sprintf("hook-preHostInit-%d", i),
-			Title:   "执行 preHostInit 钩子 " + command,
+			Title:   "Run preHostInit hook " + command,
 			Kind:    KindHook,
 			Payload: HookPayload{Command: command},
 		})

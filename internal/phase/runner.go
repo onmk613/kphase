@@ -61,13 +61,13 @@ func (r *Runner) Run(ctx context.Context, c *Context, opts Options) (Summary, er
 				return
 			}
 			if err := r.record(c, opts.Scope, res); err != nil {
-				report.Warnf("记录 phase 状态失败：%v", err)
+				report.Warnf("failed to record phase state: %v", err)
 			}
 		}
 
 		if !p.Applies(c) {
 			emit(false)
-			report.Debugf("phase %s: 不适用于本节点，跳过", p.Name())
+			report.Debugf("phase %s: does not apply to this node, skipping", p.Name())
 			continue
 		}
 		res.Applies = true
@@ -82,28 +82,28 @@ func (r *Runner) Run(ctx context.Context, c *Context, opts Options) (Summary, er
 			}
 			// dry-run 只做只读预览：检查失败通常是因为依赖尚未生成（例如
 			// admin.conf 还没写），继续交给 DescribeDryRun 给出能给出的信息。
-			report.Warnf("phase %s: 只读检查失败：%v（继续预览）", p.Name(), checkErr)
+			report.Warnf("phase %s: read-only check failed: %v (continuing with preview)", p.Name(), checkErr)
 		} else if done {
 			res.Done = true
 			if c.DryRun {
 				// dry-run 不落 phase 记录：预览不是一次执行。
 				emit(false)
-				report.Infof("phase %s: 已收敛，无需执行", p.Name())
+				report.Infof("phase %s: converged, nothing to do", p.Name())
 				continue
 			}
 			emit(true)
-			report.Debugf("phase %s: 已完成，跳过", p.Name())
+			report.Debugf("phase %s: already complete, skipping", p.Name())
 			continue
 		}
 		if c.DryRun {
 			emit(false)
-			report.Infof("phase %s: 需要执行（dry-run，不实际变更）", p.Name())
+			report.Infof("phase %s: needs to run (dry-run, no changes)", p.Name())
 			// Run 在 dry-run 下永远不会被调用，所以各 phase Run 内部的 c.DryRun
 			// 分支都是死代码；需要具体预览的 phase 实现 DryRunDescriber。
 			if d, ok := p.(DryRunDescriber); ok {
 				lines, err := d.DescribeDryRun(ctx, c)
 				if err != nil {
-					report.Warnf("phase %s: dry-run 预览失败：%v", p.Name(), err)
+					report.Warnf("phase %s: dry-run preview failed: %v", p.Name(), err)
 				}
 				for _, line := range lines {
 					report.Infof("  - %s", line)
@@ -161,14 +161,14 @@ func (r *Runner) attempt(ctx context.Context, p Phase, c *Context) (pending bool
 	// 执行成功后确认真的生效；Check 失败不影响成功判定，但必须显式记录。
 	done, checkErr := p.Check(ctx, c)
 	if checkErr != nil {
-		c.Reporter().Warnf("phase %s 执行后检查失败：%v", p.Name(), checkErr)
+		c.Reporter().Warnf("phase %s: post-run check failed: %v", p.Name(), checkErr)
 		return true, nil
 	}
 	if !done {
 		if pa, ok := p.(PendingAcknowledger); ok && pa.PendingAcknowledged() {
 			return true, nil
 		}
-		c.Reporter().Warnf("phase %s 执行后仍未收敛；下次 repair 会继续", p.Name())
+		c.Reporter().Warnf("phase %s: not yet converged after run; the next repair will continue", p.Name())
 		return true, nil
 	}
 	return false, nil

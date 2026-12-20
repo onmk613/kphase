@@ -44,14 +44,14 @@ func certRenewOptions(opts *options.GlobalOptions, certIDs []string, all bool, v
 	for _, name := range certIDs {
 		leaf, ok := pki.DefaultCatalogue.FindLeaf(name)
 		if !ok {
-			return out, fmt.Errorf("未知证书 %q；可用 --cert 指定 catalogue ID 或证书文件名", name)
+			return out, fmt.Errorf("unknown certificate %q; use --cert with a catalogue ID or certificate file name", name)
 		}
 		out.CertIDs = append(out.CertIDs, string(leaf.ID))
 	}
 	cluster, err := opts.LoadCluster()
 	if err != nil {
 		// 没有 cluster.yaml 也要能续期（有效期用默认值）：这是应急路径。
-		opts.Reporter.Warnf("%v；将使用默认证书有效期 %s", err, constants.DefaultCertTTL)
+		opts.Reporter.Warnf("%v; using the default certificate validity %s", err, constants.DefaultCertTTL)
 	} else {
 		out.Cluster = cluster
 		host, hostErr := certHost(opts, cluster)
@@ -59,9 +59,9 @@ func certRenewOptions(opts *options.GlobalOptions, certIDs []string, all bool, v
 		case hostErr != nil:
 			// 解析不出本机条目时无法确认是否 master：只告警、不阻断——续期是应急路径，
 			// 真正的保护是"没有 CA 私钥就会失败"。
-			opts.Reporter.Warnf("无法确定本机在集群配置中的条目，跳过 master 角色校验: %v", hostErr)
+			opts.Reporter.Warnf("cannot determine this host's entry in the cluster configuration; skipping the master role check: %v", hostErr)
 		case host != nil && !host.IsMaster():
-			return out, fmt.Errorf("cert renew 只能在 master 上执行（需要 CA 私钥）；worker 上的 kube-router 等组件使用 ServiceAccount token，不需要证书")
+			return out, fmt.Errorf("cert renew can only run on a master (it needs the CA private key); components such as kube-router on workers use ServiceAccount tokens and do not need certificates")
 		default:
 			out.Host = host
 		}
@@ -107,7 +107,7 @@ func renderRenewReport(cmd *cobra.Command, opts *options.GlobalOptions, report *
 			}
 			note := r.Skipped + r.Error
 			if len(r.Warnings) > 0 {
-				note += strings.Join(r.Warnings, "；")
+				note += strings.Join(r.Warnings, "; ")
 			}
 			rows = append(rows, []string{
 				r.Name,
@@ -120,7 +120,7 @@ func renderRenewReport(cmd *cobra.Command, opts *options.GlobalOptions, report *
 		}
 		_, _ = fmt.Fprint(w, term.Table([]string{"NAME", "CN", "OLD EXPIRY", "NEW EXPIRY", "STATE", "NOTE"}, rows))
 		for _, note := range report.Notes {
-			_, _ = fmt.Fprintf(w, "  说明：%s\n", note)
+			_, _ = fmt.Fprintf(w, "  Note: %s\n", note)
 		}
 		return nil
 	})
@@ -135,16 +135,16 @@ func formatExpiry(t *time.Time) string {
 }
 
 // renewLong 是 `kphase cert renew` 的帮助说明；可用证书 ID 见 --cert 的 flag 说明。
-const renewLong = `重新签发本机叶子证书并滚动重启相应组件。
+const renewLong = `Reissue this host's leaf certificates and roll-restart the affected components.
 
-必须在持有 CA 私钥的 master 上执行；CA 与 ServiceAccount 密钥不变。
-默认只重签 30 天内到期或已过期的证书；--all 重签全部证书。
--y/--assume-yes 只跳过交互确认，不改变续期范围。
---validity 指定重签后的有效期（默认取集群 certValidity，否则 1 年）；
-超过 CA 剩余有效期时会钳制到 CA 到期时间，并在输出里告警。
+Must run on a master that holds the CA private key; the CA and ServiceAccount keys are not changed.
+By default only certificates expiring within 30 days or already expired are reissued; --all reissues every certificate.
+-y/--assume-yes only skips interactive confirmation; it does not change the renewal scope.
+--validity sets the validity of reissued certificates (defaults to the cluster certValidity, otherwise 1 year);
+if it exceeds the CA's remaining validity, it is clamped to the CA expiry and a warning is printed.
 
-本命令保留原证书的 SAN；修改 controlPlane.certSANs / externalEndpoints 后
-请执行 kphase node repair（master 的 certs phase 会按新配置重签并重启）。`
+The command keeps the original certificate SANs; after changing controlPlane.certSANs / externalEndpoints,
+run kphase node repair (the master's certs phase reissues and restarts with the new configuration).`
 
 func newCertRenewCmd(opts *options.GlobalOptions) *cobra.Command {
 	var (
@@ -154,7 +154,7 @@ func newCertRenewCmd(opts *options.GlobalOptions) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "renew",
-		Short: "续期本机证书并重启相应组件",
+		Short: "Renew this host's certificates and restart the affected components",
 		Long:  renewLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -164,7 +164,7 @@ func newCertRenewCmd(opts *options.GlobalOptions) *cobra.Command {
 			}
 			// 确认提示写 stderr：--output json 时 stdout 必须只有 JSON。
 			if err := utils.ConfirmOrCancel(cmd.InOrStdin(), cmd.ErrOrStderr(),
-				opts.AssumeYes, opts.DryRun, "确定续期证书并重启组件？"); err != nil {
+				opts.AssumeYes, opts.DryRun, "Renew certificates and restart components?"); err != nil {
 				return err
 			}
 			lk, err := opts.LockForWrite()
@@ -181,9 +181,9 @@ func newCertRenewCmd(opts *options.GlobalOptions) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().StringSliceVar(&certIDs, "cert", nil, "只续期指定证书（可重复/逗号分隔，如 apiserver,etcd-server）")
-	cmd.Flags().BoolVar(&all, "all", false, "重签全部证书（默认只重签 30 天内到期或已过期的）")
-	cmd.Flags().Var(&validity, "validity", "重签后的有效期（如 8760h 或 365d；默认取集群 certValidity，否则 1 年；超过 CA 剩余有效期时钳制到 CA 到期时间）")
+	cmd.Flags().StringSliceVar(&certIDs, "cert", nil, "renew only the listed certificates (repeatable/comma-separated, for example apiserver,etcd-server)")
+	cmd.Flags().BoolVar(&all, "all", false, "reissue all certificates (by default only those expiring within 30 days or already expired are reissued)")
+	cmd.Flags().Var(&validity, "validity", "renewed validity (for example 8760h or 365d; defaults to the cluster certValidity, otherwise 1 year; clamped to the CA expiry)")
 	return options.RequireRoot(options.Add(cmd, opts,
 		options.ConfigFlag|options.OutputFlag|options.AssumeYesFlag|options.DryRunFlag|options.DataDirFlag))
 }

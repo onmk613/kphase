@@ -16,7 +16,7 @@ type HTTPGetter interface {
 func imageFor(c *render.Context, component string) (string, error) {
 	img, err := c.Image(component)
 	if err != nil {
-		return "", fmt.Errorf("无法解析组件 %s 的镜像：%w", component, err)
+		return "", fmt.Errorf("failed to resolve image for component %s: %w", component, err)
 	}
 	return img, nil
 }
@@ -49,7 +49,7 @@ type Plan struct {
 // 只有 worker 需要本地代理；master 直连本机 apiserver。
 func Build(c *render.Context) (*Plan, error) {
 	if c == nil || c.Cluster == nil {
-		return nil, fmt.Errorf("loadbalancer: 缺少集群配置")
+		return nil, fmt.Errorf("loadbalancer: cluster configuration is missing")
 	}
 	plan := &Plan{}
 	spec := &render.Spec{}

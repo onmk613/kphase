@@ -21,6 +21,6 @@ func NewNetworkCleaner(_ output.Reporter) NetworkCleaner { return unsupportedNet
 
 // CleanNetwork 实现 NetworkCleaner。
 func (unsupportedNetworkCleaner) CleanNetwork(_ context.Context, targets NetworkTargets) error {
-	return fmt.Errorf("在 %s 上不能清理网络规则（%s）：原生网络清理只在 linux 上实现",
-		runtime.GOOS, strings.Join(targets.Describe(), "、"))
+	return fmt.Errorf("on %s: cannot clean up network rules (%s): native network cleanup is only implemented on linux",
+		runtime.GOOS, strings.Join(targets.Describe(), ", "))
 }

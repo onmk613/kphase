@@ -11,37 +11,37 @@ import (
 	jointoken "github.com/onmk613/kphase/internal/join/token"
 )
 
-const pruneLong = `清理 kube-public/cluster-info 中已过期或对应 bootstrap token 已不存在的按 token 条目。
+const pruneLong = `Remove per-token entries from kube-public/cluster-info whose bootstrap token has expired or no longer exists.
 
-只清理 cluster-info 里的 jws-kubeconfig-*、jws-cluster-id-*；静态 kubeconfig、
-kphase-cluster-id 与配置摘要字段保持不变。
-未被清理的 token 仍是有效凭证；过期 bootstrap token Secret 由 KCM 的 token-cleaner
-清理（或 kphase token revoke）。`
+Only jws-kubeconfig-* and jws-cluster-id-* entries in cluster-info are removed; the static kubeconfig,
+kphase-cluster-id, and config digest fields are left unchanged.
+Tokens that are not pruned remain valid credentials; expired bootstrap token Secrets are cleaned up
+by the KCM token-cleaner (or by kphase token revoke).`
 
 func newPrune(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prune",
-		Short: "清理过期/失效 token 留下的 cluster-info 条目",
+		Short: "Prune cluster-info entries for expired/invalid tokens",
 		Long:  pruneLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, err := newClient(opts)
 			if err != nil {
-				return fmt.Errorf("token prune 只用于已初始化的集群（需要 master 上的 admin kubeconfig）: %w", err)
+				return fmt.Errorf("token prune is only for initialized clusters (requires the admin kubeconfig from a master): %w", err)
 			}
 			res, err := jointoken.PruneExpired(cmd.Context(), client, time.Now(), opts.DryRun)
 			if err != nil {
 				return err
 			}
 			if len(res.TokenIDs) == 0 {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "没有需要清理的过期/失效 token 条目")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "no expired/invalid token entries to prune")
 				return nil
 			}
-			verb := "已清理"
+			verb := "Pruned"
 			if opts.DryRun {
-				verb = "将清理"
+				verb = "Would prune"
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %d 个过期/失效 token 的 cluster-info 条目（%d 个键）：%s\n",
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %d expired/invalid token cluster-info entries (%d keys): %s\n",
 				verb, len(res.TokenIDs), res.Keys, strings.Join(res.TokenIDs, ", "))
 			return nil
 		},

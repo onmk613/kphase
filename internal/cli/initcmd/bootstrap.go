@@ -12,7 +12,7 @@ import (
 func loadInitCluster(opts *options.GlobalOptions) (*clusterconfig.Cluster, error) {
 	if opts.ConfigPath == "" {
 		if _, exists := opts.ClusterConfigPath(); !exists {
-			return nil, fmt.Errorf("init 需要 cluster.yaml：请用 -f 指定，或先用 `kphase config default` 生成模板")
+			return nil, fmt.Errorf("init requires cluster.yaml: specify it with -f, or generate a template with `kphase config default` first")
 		}
 	}
 	return opts.LoadCluster()

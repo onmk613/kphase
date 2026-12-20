@@ -198,7 +198,7 @@ func Backup(src, backupRoot, timestamp string) (string, error) {
 	}
 	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(src)), "/")
 	if rel == "" || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("backup: %s 不是可备份的绝对路径", src)
+		return "", fmt.Errorf("backup: %s is not an absolute path that can be backed up", src)
 	}
 	dst := filepath.Join(backupRoot, timestamp, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
@@ -262,7 +262,7 @@ func WriteFilesAtomic(files map[string]FileContent) error {
 	var committed []string
 	for _, s := range stagedFiles {
 		if err := os.Rename(s.tmp, s.dest); err != nil {
-			return fmt.Errorf("提交 %s 失败（已提交: %v）: %w", s.dest, committed, err)
+			return fmt.Errorf("failed to commit %s (already committed: %v): %w", s.dest, committed, err)
 		}
 		committed = append(committed, s.dest)
 		_ = syncDir(filepath.Dir(s.dest))
@@ -331,7 +331,7 @@ func PruneTimestampedDirs(root string, keep int) error {
 	var errs []error
 	for _, name := range names[min(keep, len(names)):] {
 		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
-			errs = append(errs, fmt.Errorf("删除旧备份 %s 失败: %w", name, err))
+			errs = append(errs, fmt.Errorf("failed to remove old backup %s: %w", name, err))
 		}
 	}
 	return errors.Join(errs...)

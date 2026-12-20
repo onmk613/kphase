@@ -10,7 +10,7 @@ func TestCertRenewNonInteractiveAborts(t *testing.T) {
 	if err == nil {
 		t.Fatalf("non-interactive renew must abort:\n%s", out)
 	}
-	if !strings.Contains(err.Error(), "已取消") {
+	if !strings.Contains(err.Error(), "canceled") {
 		t.Fatalf("unexpected error: %v\n%s", err, out)
 	}
 }
@@ -21,7 +21,7 @@ func TestCertRenewRejectsUnknownCert(t *testing.T) {
 	if err == nil {
 		t.Fatalf("unknown --cert must fail:\n%s", out)
 	}
-	if !strings.Contains(err.Error(), "未知证书") {
+	if !strings.Contains(err.Error(), "unknown certificate") {
 		t.Fatalf("unexpected error: %v\n%s", err, out)
 	}
 }

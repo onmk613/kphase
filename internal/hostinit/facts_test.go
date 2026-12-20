@@ -50,7 +50,7 @@ func (f *FakeCollector) Glob(pattern string) ([]string, error) {
 }
 
 // Run 返回预设的命令输出。
-func (f *FakeCollector) Run(ctx context.Context, name string, args ...string) (string, error) {
+func (f *FakeCollector) Run(_ context.Context, name string, args ...string) (string, error) {
 	key := name
 	if len(args) > 0 {
 		key = name + " " + strings.Join(args, " ")

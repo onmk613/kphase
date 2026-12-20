@@ -95,7 +95,7 @@ func (s *Store) Write(spec *Spec) error {
 		return fmt.Errorf("write %s: %w", s.ChecksumsPath(), err)
 	}
 	if err := pruneDesiredFiles(filepath.Join(root, "files"), keep); err != nil {
-		return fmt.Errorf("清理 desired 旧文件: %w", err)
+		return fmt.Errorf("failed to prune old desired files: %w", err)
 	}
 	return nil
 }
@@ -187,7 +187,7 @@ func (s *Store) Restore() (*Spec, error) {
 		// 可能被改写成 desired 目录之外的位置。
 		desired := File{Path: p, Component: st.Component, Mode: st.Mode}
 		if err := (&Spec{Files: []File{desired}}).Validate(); err != nil {
-			return nil, fmt.Errorf("desired 快照里的 %s 非法: %w", p, err)
+			return nil, fmt.Errorf("invalid path %s in desired snapshot: %w", p, err)
 		}
 		rel := desired.RelPath(s.Paths.Root)
 		mirror := filepath.Join(s.Dir(), "files", rel)
@@ -196,7 +196,7 @@ func (s *Store) Restore() (*Spec, error) {
 			return nil, fmt.Errorf("desired file %s is missing: %w", p, err)
 		}
 		if got := fsutil.SHA256Bytes(content); got != st.SHA256 {
-			return nil, fmt.Errorf("desired file %s 与 checksums.json 记录不一致（镜像 %s，期望 %s）；请重新渲染期望状态",
+			return nil, fmt.Errorf("desired file %s does not match the checksums.json record (mirror %s, expected %s); re-render the desired state",
 				p, got, st.SHA256)
 		}
 		spec.Add(File{

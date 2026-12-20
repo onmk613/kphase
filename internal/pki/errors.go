@@ -11,30 +11,30 @@ import (
 // 删除它们会降低判定精度，因此保留为未导出的哨兵。
 var (
 	// errNoCA 表示 CA 对象不完整（缺少证书或私钥）。
-	errNoCA = errors.New("CA 材料不完整")
+	errNoCA = errors.New("incomplete CA material")
 	// errNoCertificate 表示缺少证书。
-	errNoCertificate = errors.New("缺少证书")
+	errNoCertificate = errors.New("certificate is missing")
 	// errNoPrivateKey 表示缺少私钥。
-	errNoPrivateKey = errors.New("缺少私钥")
+	errNoPrivateKey = errors.New("private key is missing")
 	// errNoPublicKey 表示缺少公钥。
-	errNoPublicKey = errors.New("缺少公钥")
+	errNoPublicKey = errors.New("public key is missing")
 	// errKeyMismatch 表示证书公钥与私钥不匹配。
-	errKeyMismatch = errors.New("证书与私钥不匹配")
+	errKeyMismatch = errors.New("certificate and private key do not match")
 	// errNotCA 表示证书不是 CA。
-	errNotCA = errors.New("证书不是 CA")
+	errNotCA = errors.New("certificate is not a CA")
 	// errCertExpired 表示证书已过期。
-	errCertExpired = errors.New("证书已过期")
+	errCertExpired = errors.New("certificate has expired")
 	// errUnknownAlgorithm 表示配置了不支持的密钥算法。
-	errUnknownAlgorithm = errors.New("不支持的密钥算法")
+	errUnknownAlgorithm = errors.New("unsupported key algorithm")
 	// errSigningFailed 表示 x509 签名失败。
-	errSigningFailed = errors.New("签发证书失败")
+	errSigningFailed = errors.New("failed to sign certificate")
 )
 
 // 以下函数把上下文拼进哨兵错误。所有错误只包含路径、CN 与算法名，
 // 绝不包含私钥字节或 PEM 内容。
 
 func errEmptyCommonName() error {
-	return errors.New("证书 CN 不能为空")
+	return errors.New("certificate CN must not be empty")
 }
 
 func errUnsupportedAlgorithm(alg string) error {
@@ -46,7 +46,7 @@ func errSignFailed(err error) error {
 }
 
 func errSerialFailed(err error) error {
-	return fmt.Errorf("生成证书序列号失败: %w", err)
+	return fmt.Errorf("failed to generate certificate serial number: %w", err)
 }
 
 func notCAError(cn string) error {
@@ -54,9 +54,9 @@ func notCAError(cn string) error {
 }
 
 func keyMismatchError(cn string) error {
-	return fmt.Errorf("%w: %q 的证书与私钥不是一对", errKeyMismatch, cn)
+	return fmt.Errorf("%w: the certificate and private key for %q do not match", errKeyMismatch, cn)
 }
 
 func errCAExpired(cn string, notAfter time.Time) error {
-	return fmt.Errorf("%w: CA %q 已于 %s 过期", errCertExpired, cn, notAfter.Format(time.RFC3339))
+	return fmt.Errorf("%w: CA %q expired at %s", errCertExpired, cn, notAfter.Format(time.RFC3339))
 }

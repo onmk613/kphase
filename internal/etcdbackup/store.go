@@ -45,7 +45,7 @@ func (OSStore) Exists(file string) bool { return fsutil.IsRegularFile(file) }
 func (OSStore) Size(file string) (int64, error) {
 	info, err := os.Stat(file)
 	if err != nil {
-		return 0, fmt.Errorf("读取快照 %s 大小失败: %w", file, err)
+		return 0, fmt.Errorf("failed to read size of snapshot %s: %w", file, err)
 	}
 	return info.Size(), nil
 }
@@ -54,7 +54,7 @@ func (OSStore) Size(file string) (int64, error) {
 func (OSStore) SHA256(file string) (string, error) {
 	sum, err := fsutil.SHA256File(file)
 	if err != nil {
-		return "", fmt.Errorf("计算快照 %s 摘要失败: %w", file, err)
+		return "", fmt.Errorf("failed to compute sha256 of snapshot %s: %w", file, err)
 	}
 	return sum, nil
 }
@@ -62,7 +62,7 @@ func (OSStore) SHA256(file string) (string, error) {
 // WriteSnapshot 实现 Store。
 func (OSStore) WriteSnapshot(file string, write func(io.Writer) error) error {
 	if err := fsutil.WriteStreamingAtomic(file, 0o600, write); err != nil {
-		return fmt.Errorf("写入快照 %s 失败: %w", file, err)
+		return fmt.Errorf("failed to write snapshot %s: %w", file, err)
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func (OSStore) WriteMeta(file string, meta *Meta) error {
 	}
 	path := MetaPath(file)
 	if err := fsutil.WriteFileAtomic(path, data, 0o600); err != nil {
-		return fmt.Errorf("写入 %s 失败: %w", path, err)
+		return fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	return nil
 }
@@ -88,7 +88,7 @@ func (OSStore) ReadMeta(file string) (*Meta, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("读取 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to read %s: %w", path, err)
 	}
 	m, err := ParseMeta(data)
 	if err != nil {

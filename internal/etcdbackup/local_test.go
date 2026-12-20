@@ -54,7 +54,7 @@ func TestResolveLocalRequiresInstalledMaster(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = ResolveLocal(cluster, paths)
-	if err == nil || !strings.Contains(err.Error(), "只有已安装的堆叠 etcd master") {
+	if err == nil || !strings.Contains(err.Error(), "only an installed stacked etcd master") {
 		t.Fatalf("缺少 node.yaml 应被拒绝，实际 %v", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestResolveLocalRejectsWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = ResolveLocal(cluster, clusterConfigPaths(dir))
-	if err == nil || !strings.Contains(err.Error(), "不是 master") {
+	if err == nil || !strings.Contains(err.Error(), "is not a master") {
 		t.Fatalf("worker 应被拒绝，实际 %v", err)
 	}
 }

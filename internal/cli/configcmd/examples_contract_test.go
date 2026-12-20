@@ -52,7 +52,7 @@ func TestExamplesClusterYAMLValidates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cluster.yaml 未通过校验（示例已腐烂，请同步修复示例）: %v\nstdout:\n%s\ncmd out:\n%s", err, stdout, out)
 	}
-	if !strings.Contains(stdout, "校验通过") {
+	if !strings.Contains(stdout, "validation passed") {
 		t.Fatalf("输出缺少“校验通过”文案：\nstdout:\n%s\ncmd out:\n%s", stdout, out)
 	}
 	// 表格摘要应能看到示例集群的关键信息，防止输出被静默改成空壳。

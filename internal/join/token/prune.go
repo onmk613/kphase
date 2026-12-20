@@ -61,18 +61,18 @@ func clusterInfoTokenIDs(data map[string]string) []string {
 // dry-run 时只计算、不更新 ConfigMap。
 func PruneExpired(ctx context.Context, client kubernetes.Interface, now time.Time, dryRun bool) (*PruneResult, error) {
 	if client == nil {
-		return nil, fmt.Errorf("join-token: 缺少 Kubernetes 客户端（需要 master 上的 admin kubeconfig）")
+		return nil, fmt.Errorf("join-token: missing Kubernetes client (requires admin kubeconfig on a master)")
 	}
 	var lastErr error
 	for attempt := 0; attempt < clusterInfoAttempts; attempt++ {
 		cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).
 			Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("缺少 %s/%s：集群尚未初始化",
+			return nil, fmt.Errorf("%s/%s is missing: the cluster has not been initialized",
 				constants.KubePublicNamespace, constants.ClusterInfoName)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("读取 %s/%s 失败: %w",
+			return nil, fmt.Errorf("failed to read %s/%s: %w",
 				constants.KubePublicNamespace, constants.ClusterInfoName, err)
 		}
 
@@ -88,7 +88,7 @@ func PruneExpired(ctx context.Context, client kubernetes.Interface, now time.Tim
 			case apierrors.IsNotFound(err):
 				remove = append(remove, id)
 			case err != nil:
-				return nil, fmt.Errorf("读取 bootstrap token %s/%s 失败: %w",
+				return nil, fmt.Errorf("failed to read bootstrap token %s/%s: %w",
 					constants.KubeSystemNamespace, bootstrap.SecretName(id), err)
 			case kbsecrets.HasExpired(secret, now):
 				remove = append(remove, id)
@@ -116,12 +116,12 @@ func PruneExpired(ctx context.Context, client kubernetes.Interface, now time.Tim
 			Update(ctx, cm, metav1.UpdateOptions{}); err == nil {
 			return result, nil
 		} else if !apierrors.IsConflict(err) {
-			return nil, fmt.Errorf("更新 %s 失败: %w", constants.ClusterInfoName, err)
+			return nil, fmt.Errorf("failed to update %s: %w", constants.ClusterInfoName, err)
 		} else {
 			lastErr = err
 		}
 		time.Sleep(time.Duration(attempt+1) * 200 * time.Millisecond)
 	}
-	return nil, fmt.Errorf("更新 %s 失败（与 kube-controller-manager 反复冲突）: %w",
+	return nil, fmt.Errorf("failed to update %s (repeated conflicts with kube-controller-manager): %w",
 		constants.ClusterInfoName, lastErr)
 }

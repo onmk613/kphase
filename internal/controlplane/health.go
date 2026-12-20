@@ -48,11 +48,11 @@ func (c *HTTPChecker) Check(ctx context.Context, h HealthCheck) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("探测 %s 失败: %w", h.URL(), err)
+		return fmt.Errorf("failed to probe %s: %w", h.URL(), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if !h.Accepts(resp.StatusCode) {
-		return fmt.Errorf("%s 返回 HTTP %d", h.URL(), resp.StatusCode)
+		return fmt.Errorf("%s returned HTTP %d", h.URL(), resp.StatusCode)
 	}
 	return nil
 }

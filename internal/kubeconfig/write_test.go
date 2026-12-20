@@ -92,10 +92,10 @@ func TestLoadErrors(t *testing.T) {
 		path    string
 		wantErr string
 	}{
-		{name: "文件不存在", path: filepath.Join(dir, "missing.conf"), wantErr: "读取"},
-		{name: "空文件", path: empty, wantErr: "解析"},
-		{name: "非法内容", path: garbage, wantErr: "解析"},
-		{name: "目录", path: dir, wantErr: "读取"},
+		{name: "文件不存在", path: filepath.Join(dir, "missing.conf"), wantErr: "read"},
+		{name: "空文件", path: empty, wantErr: "parse"},
+		{name: "非法内容", path: garbage, wantErr: "parse"},
+		{name: "目录", path: dir, wantErr: "read"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

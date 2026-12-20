@@ -11,34 +11,34 @@ import (
 )
 
 // revokeLong 是 `kphase token revoke` 的帮助说明。
-const revokeLong = `撤销一个 bootstrap token：删除 kube-system/bootstrap-token-<id> Secret，
-并清理 kube-public/cluster-info 里属于它的按 token 键。
+const revokeLong = `Revoke a bootstrap token: delete the kube-system/bootstrap-token-<id> Secret and clean up the per-token keys
+that belong to it in kube-public/cluster-info.
 
-<token-id> 是令牌 "<id>.<secret>" 的 6 位 id（如 abcdef），也可以直接传完整令牌。
-需要 master 上的 admin kubeconfig（或 --kubeconfig）。令牌不存在时返回非零退出码。`
+<token-id> is the 6-character id of a token "<id>.<secret>" (for example abcdef); the full token is also accepted.
+Requires the admin kubeconfig from a master (or --kubeconfig). Returns a non-zero exit code if the token does not exist.`
 
 func newRevoke(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "revoke <token-id>",
-		Short: "撤销一个 bootstrap token",
+		Short: "Revoke a bootstrap token",
 		Long:  revokeLong,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.DryRun {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "将撤销 bootstrap token %s：删除 kube-system/bootstrap-token-<id> 并清理 cluster-info 里的签名（dry-run 未执行）\n", args[0])
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Would revoke bootstrap token %s: delete kube-system/bootstrap-token-<id> and clean its signatures from cluster-info (dry-run; nothing executed)\n", args[0])
 				return nil
 			}
 			client, err := newClient(opts)
 			if err != nil {
-				return fmt.Errorf("token revoke 只用于已初始化的集群（需要 master 上的 admin kubeconfig）: %w", err)
+				return fmt.Errorf("token revoke is only for initialized clusters (requires the admin kubeconfig from a master): %w", err)
 			}
 			if err := jointoken.Revoke(cmd.Context(), client, args[0]); err != nil {
 				if errors.Is(err, jointoken.ErrTokenNotFound) {
-					return fmt.Errorf("%w；请核对 token id（kphase token create 输出的 join 命令里 --token 的前 6 位）", err)
+					return fmt.Errorf("%w; check the token id (the first 6 characters of --token in the join command printed by kphase token create)", err)
 				}
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "已撤销 bootstrap token %s\n", args[0])
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Revoked bootstrap token %s\n", args[0])
 			return nil
 		},
 	}

@@ -33,7 +33,7 @@ type masterConfigView struct {
 // network.* 与 images.*；node.*、顶层 hooks、worker host 和 clusterID 不参与。
 func SharedConfigDigest(c *Cluster) (string, error) {
 	if c == nil {
-		return "", fmt.Errorf("共享配置为空")
+		return "", fmt.Errorf("shared configuration is empty")
 	}
 	SetDefaults(c)
 	masters := make([]Host, 0, len(c.Cluster.Hosts.Masters()))
@@ -63,7 +63,7 @@ func SharedConfigDigest(c *Cluster) (string, error) {
 // 配置摘要。worker 不需要计算它；master join 与 master repair 用它发现漂移。
 func MasterConfigDigest(c *Cluster) (string, error) {
 	if c == nil {
-		return "", fmt.Errorf("共享配置为空")
+		return "", fmt.Errorf("shared configuration is empty")
 	}
 	SetDefaults(c)
 	return digestJSON(masterConfigView{ControlPlane: c.ControlPlane, Addons: c.Addons})
@@ -72,7 +72,7 @@ func MasterConfigDigest(c *Cluster) (string, error) {
 func digestJSON(v any) (string, error) {
 	data, err := jsonx.MarshalFrozenV1(v)
 	if err != nil {
-		return "", fmt.Errorf("序列化共享配置摘要: %w", err)
+		return "", fmt.Errorf("marshal shared configuration digest: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil

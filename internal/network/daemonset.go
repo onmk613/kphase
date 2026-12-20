@@ -50,13 +50,13 @@ func parsePodSpec(rendered string) (corev1.PodSpec, error) {
 	// 这层数据的顶层字段。
 	var podSpec corev1.PodSpec
 	if err := yaml.Unmarshal([]byte(rendered), &podSpec); err != nil {
-		return corev1.PodSpec{}, fmt.Errorf("解析 Pod 定义失败：%w", err)
+		return corev1.PodSpec{}, fmt.Errorf("failed to parse Pod definition: %w", err)
 	}
 	if len(podSpec.Containers) == 0 {
-		return corev1.PodSpec{}, fmt.Errorf("pod 定义里没有容器：模板渲染结果为空")
+		return corev1.PodSpec{}, fmt.Errorf("pod definition has no containers: the rendered template is empty")
 	}
 	if !podSpec.HostNetwork {
-		return corev1.PodSpec{}, fmt.Errorf("pod 定义必须使用 hostNetwork")
+		return corev1.PodSpec{}, fmt.Errorf("pod definition must use hostNetwork")
 	}
 	return podSpec, nil
 }

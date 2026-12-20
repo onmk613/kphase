@@ -14,16 +14,16 @@ import (
 )
 
 // showLong 是 `kphase cert pki show` 的帮助说明。
-const showLong = `只读解析 PEM 证书文件，不读取私钥、不修改任何文件。
+const showLong = `Read-only parse of PEM certificate files; private keys are not read and no files are modified.
 
-支持一个文件内包含多张证书的链；输出 Subject、Issuer、SAN、KeyUsage/EKU、
-有效期、签名算法与 SHA256 指纹。`
+Supports chains with multiple certificates in one file; outputs Subject, Issuer, SAN, KeyUsage/EKU,
+validity, signature algorithm, and SHA256 fingerprint.`
 
 // newShowCmd 实现 `kphase cert pki show`：只读解析 PEM 证书（可含链）。
 func newShowCmd(opts *options.GlobalOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show <cert.pem> [cert.pem ...]",
-		Short: "查看证书内容（Subject/SAN/EKU/有效期/指纹/链）",
+		Short: "View certificate details (Subject/SAN/EKU/validity/fingerprint/chain)",
 		Long:  showLong,
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

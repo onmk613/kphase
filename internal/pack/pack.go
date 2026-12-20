@@ -75,7 +75,7 @@ func resolvePackOptions(opts Options, dryRun bool) (*resolvedOptions, error) {
 	if b == nil {
 		loaded, err := bom.Load()
 		if err != nil {
-			return nil, fmt.Errorf("artifact: 读取内置 BOM 失败: %w", err)
+			return nil, fmt.Errorf("artifact: failed to read built-in BOM: %w", err)
 		}
 		b = loaded
 	}
@@ -100,11 +100,11 @@ func resolvePackOptions(opts Options, dryRun bool) (*resolvedOptions, error) {
 
 	for _, arch := range arches {
 		if !b.SupportsArch(arch) {
-			return nil, fmt.Errorf("架构 %q 不在 BOM 的 arch 列表里（%s）", arch, strings.Join(b.Arch, ", "))
+			return nil, fmt.Errorf("architecture %q is not in the BOM arch list (%s)", arch, strings.Join(b.Arch, ", "))
 		}
 	}
 	if opts.Offline && opts.Refresh {
-		return nil, fmt.Errorf("--offline 与 --refresh 不能同时使用")
+		return nil, fmt.Errorf("--offline and --refresh cannot be used together")
 	}
 	if opts.Offline {
 		// 离线模式只允许用缓存；镜像也不能现场拉取。
@@ -125,8 +125,8 @@ func resolvePackOptions(opts Options, dryRun bool) (*resolvedOptions, error) {
 		download = http
 	}
 	report := opts.Reporter
-	report.Reportf("缓存根目录 %s（实际使用 %s）", cacheRoot, releaseCache)
-	report.Reportf("输出目录 %s（只写归档与 .sha256）", outDir)
+	report.Reportf("cache root %s (using %s)", cacheRoot, releaseCache)
+	report.Reportf("output directory %s (only archives and .sha256 are written)", outDir)
 
 	imgDir := strings.TrimSpace(opts.ImagesDir)
 	if imgDir == "" && opts.IncludeImages {
@@ -160,15 +160,15 @@ func Run(ctx context.Context, opts Options) ([]Result, error) {
 		platform := r.osName + "/" + arch
 		if r.IncludeImages && r.FetchImages && len(refs) > 0 {
 			if missing := missingImageRefs(r.imgDir, refs, platform); len(missing) > 0 {
-				report.Reportf("拉取 %d 个镜像到 %s（%s）", len(missing), r.imgDir, platform)
+				report.Reportf("pulling %d images into %s (%s)", len(missing), r.imgDir, platform)
 				if err := ocilayout.SaveImages(ctx, missing, r.imgDir, platform); err != nil {
 					return nil, err
 				}
 			} else {
-				report.Reportf("OCI layout 已包含全部 %d 个镜像，跳过拉取", len(refs))
+				report.Reportf("OCI layout already contains all %d images; skipping pull", len(refs))
 			}
 		}
-		report.Reportf("打包 %s/%s", r.osName, arch)
+		report.Reportf("packing %s/%s", r.osName, arch)
 		res, err := Package(ctx, PackageOptions{
 			BOM:           r.bom,
 			CacheRoot:     r.cacheRoot,
@@ -195,29 +195,29 @@ func Run(ctx context.Context, opts Options) ([]Result, error) {
 func prepareOutDir(dir string) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return fmt.Errorf("artifact: 输出目录为空")
+		return fmt.Errorf("artifact: output directory is empty")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("artifact: 创建输出目录 %s 失败: %w", dir, err)
+		return fmt.Errorf("artifact: failed to create output directory %s: %w", dir, err)
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
-		return fmt.Errorf("artifact: 检查输出目录 %s 失败: %w", dir, err)
+		return fmt.Errorf("artifact: failed to check output directory %s: %w", dir, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("artifact: 输出路径 %s 不是目录", dir)
+		return fmt.Errorf("artifact: output path %s is not a directory", dir)
 	}
 	f, err := os.CreateTemp(dir, ".kphase-write-test-*")
 	if err != nil {
-		return fmt.Errorf("artifact: 输出目录 %s 不可写: %w", dir, err)
+		return fmt.Errorf("artifact: output directory %s is not writable: %w", dir, err)
 	}
 	name := f.Name()
 	if err := f.Close(); err != nil {
 		_ = os.Remove(name)
-		return fmt.Errorf("artifact: 输出目录 %s 不可写: %w", dir, err)
+		return fmt.Errorf("artifact: output directory %s is not writable: %w", dir, err)
 	}
 	if err := os.Remove(name); err != nil {
-		return fmt.Errorf("artifact: 清理输出目录 %s 的临时文件失败: %w", dir, err)
+		return fmt.Errorf("artifact: failed to remove temporary file in output directory %s: %w", dir, err)
 	}
 	return nil
 }
@@ -226,15 +226,15 @@ func prepareOutDir(dir string) error {
 func ensureSeparateDirs(outDir, cacheDir string) error {
 	outAbs, err := filepath.Abs(outDir)
 	if err != nil {
-		return fmt.Errorf("artifact: 解析输出目录 %s 失败: %w", outDir, err)
+		return fmt.Errorf("artifact: failed to resolve output directory %s: %w", outDir, err)
 	}
 	cacheAbs, err := filepath.Abs(cacheDir)
 	if err != nil {
-		return fmt.Errorf("artifact: 解析缓存目录 %s 失败: %w", cacheDir, err)
+		return fmt.Errorf("artifact: failed to resolve cache directory %s: %w", cacheDir, err)
 	}
 	if pathWithin(outAbs, cacheAbs) || pathWithin(cacheAbs, outAbs) {
 		return fmt.Errorf(
-			"artifact: --out-dir 与缓存目录不能相同或互相包含（out-dir=%s，cache=%s）；归档只写 --out-dir，下载只写 --cache-dir",
+			"artifact: --out-dir and the cache directory must not be the same or contain each other (out-dir=%s, cache=%s); archives are written only to --out-dir, downloads only to --cache-dir",
 			outAbs, cacheAbs)
 	}
 	return nil
@@ -278,7 +278,7 @@ func ensureImagesCached(dir string, refs []string, osName string, arches []strin
 		return nil
 	}
 	return fmt.Errorf(
-		"artifact: 缓存 %s 缺少 %d 个镜像；用 --fetch-images=true（默认）让 pack 拉取，或先把 OCI layout 放到该目录：%s",
+		"artifact: cache %s is missing %d of the required images; use --fetch-images=true (the default) to let pack pull them, or put the OCI layout in that directory first: %s",
 		dir, len(missing), strings.Join(missing, ", "))
 }
 
@@ -290,7 +290,7 @@ func ensureImagesCached(dir string, refs []string, osName string, arches []strin
 func EffectiveBOM(bomPath, clusterPath string, warn func(string)) (*bom.BOM, error) {
 	b, err := bom.Load()
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 读取内置 BOM 失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to read built-in BOM: %w", err)
 	}
 	if bomPath != "" {
 		data, err := os.ReadFile(bomPath)
@@ -333,16 +333,16 @@ func ParseArchSpec(spec string) (osName string, archs []string, err error) {
 			part = strings.TrimSpace(part[i+1:])
 			if partOS != "" {
 				if !allowedOS[partOS] {
-					return "", nil, fmt.Errorf("目标 OS %q 不受支持，只支持 %s", partOS, DefaultOS)
+					return "", nil, fmt.Errorf("target OS %q is not supported; only %s is supported", partOS, DefaultOS)
 				}
 				if partOS != osName {
-					return "", nil, fmt.Errorf("一次只能指定一个 OS（%s 与 %s）；请分别用 --arch 执行", osName, partOS)
+					return "", nil, fmt.Errorf("only one OS can be specified at a time (%s and %s); run --arch separately for each", osName, partOS)
 				}
 				osName = partOS
 			}
 		}
 		if part == "" {
-			return "", nil, fmt.Errorf("架构为空")
+			return "", nil, fmt.Errorf("architecture is empty")
 		}
 		if seen[part] {
 			continue

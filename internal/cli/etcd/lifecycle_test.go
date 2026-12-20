@@ -37,7 +37,7 @@ func TestSnapshotCreateThenVerifyThenRestore(t *testing.T) {
 	}
 
 	// restore：非交互必须显式 -y。
-	if out, err := executeEtcd(t, "snapshot", "restore", file, "--data-dir", dir); err == nil || !strings.Contains(err.Error(), "已取消") {
+	if out, err := executeEtcd(t, "snapshot", "restore", file, "--data-dir", dir); err == nil || !strings.Contains(err.Error(), "canceled") {
 		t.Fatalf("非交互 restore 应取消：%v\n%s", err, out)
 	}
 	if svc.called("stop " + etcdUnit) {

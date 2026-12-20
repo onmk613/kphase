@@ -50,7 +50,7 @@ func warnPodsOnNode(ctx context.Context, opts *LeaveOptions, nodeName string) {
 	if active == 0 {
 		return
 	}
-	opts.Report.Warnf("节点 %s 上仍有 %d 个 Pod；如需优雅驱逐，请先在 master 上执行：kubectl drain %s --ignore-daemonsets --delete-emptydir-data --force",
+	opts.Report.Warnf("node %s still has %d Pods; to drain gracefully, first run on a master: kubectl drain %s --ignore-daemonsets --delete-emptydir-data --force",
 		nodeName, active, nodeName)
 }
 
@@ -64,7 +64,7 @@ func deleteNodeObject(ctx context.Context, client kubernetes.Interface, nodeName
 		return nil
 	}
 	if errors.Is(err, context.Canceled) {
-		return fmt.Errorf("删除 Node %s 被取消: %w", nodeName, err)
+		return fmt.Errorf("deleting Node %s was canceled: %w", nodeName, err)
 	}
-	return fmt.Errorf("删除 Node %s 失败: %w", nodeName, err)
+	return fmt.Errorf("failed to delete Node %s: %w", nodeName, err)
 }

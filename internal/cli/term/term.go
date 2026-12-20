@@ -140,10 +140,10 @@ func KeyValuesAligned(pairs map[string]string) string {
 	return KeyValuesOrdered(ordered)
 }
 
-// YesNo 把布尔值渲染为“是/否”，供表格输出复用。
+// YesNo 把布尔值渲染为 "yes"/"no"，供表格输出复用。
 func YesNo(v bool) string {
 	if v {
-		return "是"
+		return "yes"
 	}
-	return "否"
+	return "no"
 }

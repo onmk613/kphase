@@ -50,10 +50,10 @@ type ResourceSet struct {
 // Build 渲染每一个集群级资源。
 func Build(opts Options) (*ResourceSet, error) {
 	if opts.Cluster == nil {
-		return nil, fmt.Errorf("clusterinit: 集群配置为空")
+		return nil, fmt.Errorf("clusterinit: cluster configuration is empty")
 	}
 	if opts.ClusterID == "" {
-		return nil, fmt.Errorf("clusterinit: clusterID 不能为空（它是集群身份的唯一依据）")
+		return nil, fmt.Errorf("clusterinit: clusterID must not be empty (it is the sole basis for cluster identity)")
 	}
 	rs := &ResourceSet{}
 	rs.ClusterRoleBindings = clusterRoleBindings()
@@ -219,7 +219,7 @@ func preserveConfigMapKeys(ctx context.Context, client kubernetes.Interface, cms
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("读取 %s/%s 失败: %w", cm.Namespace, cm.Name, err)
+			return fmt.Errorf("failed to read %s/%s: %w", cm.Namespace, cm.Name, err)
 		}
 		for key, value := range existing.Data {
 			if _, ok := cm.Data[key]; !ok {
@@ -276,7 +276,7 @@ func (rs *ResourceSet) objects() []render.Object {
 // （如 Forbidden、网络问题）必须上抛，避免权限问题表现为"每次重跑且无诊断"。
 func (rs *ResourceSet) Check(ctx context.Context, client kubernetes.Interface) (bool, error) {
 	if client == nil {
-		return false, fmt.Errorf("clusterinit: 缺少 Kubernetes 客户端")
+		return false, fmt.Errorf("clusterinit: missing Kubernetes client")
 	}
 	var plain []render.Object
 	for _, o := range rs.objects() {
@@ -287,7 +287,7 @@ func (rs *ResourceSet) Check(ctx context.Context, client kubernetes.Interface) (
 		if o.Kind() == "ConfigMap" && (o.Name() == constants.ClusterInfoName || o.Name() == constants.ClusterStateName) {
 			matched, err := configMapKeysMatch(ctx, client, rs.configMapDesired(o.Name()))
 			if err != nil {
-				return false, fmt.Errorf("cluster-init: 检查 %s 失败: %w", o.Ref(), err)
+				return false, fmt.Errorf("cluster-init: failed to check %s: %w", o.Ref(), err)
 			}
 			if !matched {
 				return false, nil
@@ -339,19 +339,19 @@ func configMapKeysMatch(ctx context.Context, client kubernetes.Interface, desire
 // 已有节点；冲突时重读重试。
 func PublishTopology(ctx context.Context, client kubernetes.Interface, cluster *clusterconfig.Cluster) error {
 	if client == nil {
-		return fmt.Errorf("clusterinit: 缺少 Kubernetes 客户端")
+		return fmt.Errorf("clusterinit: missing Kubernetes client")
 	}
 	if cluster == nil {
-		return fmt.Errorf("clusterinit: 集群配置为空")
+		return fmt.Errorf("clusterinit: cluster configuration is empty")
 	}
 	for attempt := range 5 {
 		cm, err := client.CoreV1().ConfigMaps(constants.KubeSystemNamespace).Get(ctx, constants.ClusterStateName, metav1.GetOptions{})
 		if err != nil {
-			return fmt.Errorf("读取 %s/%s 失败: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
+			return fmt.Errorf("failed to read %s/%s: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
 		}
 		existing, err := clusterconfig.ParseTopology([]byte(cm.Data["topology"]))
 		if err != nil {
-			return fmt.Errorf("%s/%s 的 topology 不可用: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
+			return fmt.Errorf("topology in %s/%s is unusable: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
 		}
 		merged, err := clusterconfig.Clone(cluster)
 		if err != nil {
@@ -374,11 +374,11 @@ func PublishTopology(ctx context.Context, client kubernetes.Interface, cluster *
 		if _, err := client.CoreV1().ConfigMaps(constants.KubeSystemNamespace).Update(ctx, cm, metav1.UpdateOptions{}); err == nil {
 			return nil
 		} else if !apierrors.IsConflict(err) {
-			return fmt.Errorf("更新 %s/%s 的 topology 失败: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
+			return fmt.Errorf("failed to update topology in %s/%s: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
 		}
 		time.Sleep(time.Duration(attempt+1) * 200 * time.Millisecond)
 	}
-	return fmt.Errorf("更新 %s/%s 的 topology 失败：持续冲突", constants.KubeSystemNamespace, constants.ClusterStateName)
+	return fmt.Errorf("failed to update topology in %s/%s: persistent conflict", constants.KubeSystemNamespace, constants.ClusterStateName)
 }
 
 // Apply 幂等地创建或更新每一个资源。
@@ -386,7 +386,7 @@ func PublishTopology(ctx context.Context, client kubernetes.Interface, cluster *
 // "对象已存在" 而失败。已存在对象会被更新到期望状态（人工改动会被纠正）。
 func (rs *ResourceSet) Apply(ctx context.Context, client kubernetes.Interface, report func(string, ...any)) error {
 	if client == nil {
-		return fmt.Errorf("clusterinit: 缺少 Kubernetes 客户端（需要 admin kubeconfig）")
+		return fmt.Errorf("clusterinit: missing Kubernetes client (an admin kubeconfig is required)")
 	}
 	if report == nil {
 		report = func(string, ...any) {}
@@ -400,10 +400,10 @@ func (rs *ResourceSet) Apply(ctx context.Context, client kubernetes.Interface, r
 	for _, o := range rs.objects() {
 		changed, err := Apply(ctx, client, o)
 		if err != nil {
-			return fmt.Errorf("应用 %s %s: %w", o.Kind(), o.Name(), err)
+			return fmt.Errorf("failed to apply %s %s: %w", o.Kind(), o.Name(), err)
 		}
 		if changed {
-			report("已应用 %s %s", o.Kind(), o.Name())
+			report("applied %s %s", o.Kind(), o.Name())
 		}
 	}
 	return nil

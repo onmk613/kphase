@@ -17,18 +17,18 @@ import (
 )
 
 // createLong 是 `kphase token create` 的帮助说明。
-const createLong = `签发其他节点加入集群所需的短期凭证，并打印一条可直接执行的 join 命令。
+const createLong = `Issue a short-lived credential for other nodes to join the cluster and print a ready-to-run join command.
 
-默认签发 worker 凭证：只创建 bootstrap token，不碰 certificateKey 和证书包。
-master 加入必须显式指定 --role master；它会同时轮换 certificateKey，
-重新加密并上传 kube-system/kphase-certs，已有的 master join 命令随即失效。
-token 只按角色签发，不绑定节点；节点身份和 role/labels/taints 都来自节点本地
-的 cluster.yaml。每个节点 join 时必须带 -f 或使用默认路径的 cluster.yaml。
-master token 仅用于 master 加入；需要 worker 请重新执行 kphase token create。
+Worker credentials are issued by default: only a bootstrap token is created; certificateKey and the certificate bundle are untouched.
+Joining as a master requires --role master explicitly; it also rotates certificateKey, re-encrypts and uploads
+kube-system/kphase-certs, and invalidates existing master join commands immediately.
+Tokens are issued by role and are not bound to a node; node identity and role/labels/taints come from the node's local
+cluster.yaml. Every node must join with -f or the default cluster.yaml path.
+A master token is only for master joins; run kphase token create again for a worker.
 
-bootstrap token 默认 2 小时内有效（硬上限 24h），凭证不落盘。
-未过期、距离到期至少 5 分钟且角色相同的 token 会被复用；每次执行前会清理过期 token 的 cluster-info 条目。
-该命令只能在已初始化、能读取 admin kubeconfig 的 master 上执行。`
+Bootstrap tokens are valid for 2 hours by default (hard cap 24h) and are never written to disk.
+An unexpired token of the same role with at least 5 minutes left is reused; expired token entries in cluster-info are pruned before each run.
+This command only works on an initialized master with access to the admin kubeconfig.`
 
 func newCreate(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.Command {
 	var (
@@ -37,7 +37,7 @@ func newCreate(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.
 	)
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "签发指定角色的 join 凭证并打印 join 命令",
+		Short: "Issue a join credential for a role and print the join command",
 		Long:  createLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -59,23 +59,23 @@ func newCreate(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.
 			}
 			if opts.DryRun {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-					"将以 %s 身份签发 join 凭证（TTL %s），并打印一条 join 命令（dry-run 未执行）\n",
+					"Would issue a %s join credential (TTL %s) and print a join command (dry-run; nothing executed)\n",
 					joinRole, tokenTTL)
 				if joinRole == clusterconfig.RoleMaster {
-					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "master 凭证还会轮换 certificateKey 并刷新 kube-system/kphase-certs")
+					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "A master credential also rotates certificateKey and refreshes kube-system/kphase-certs")
 				}
 				return nil
 			}
 
 			client, err := newClient(opts)
 			if err != nil {
-				return fmt.Errorf("token create 只用于已初始化的集群（需要 master 上的 admin kubeconfig）: %w", err)
+				return fmt.Errorf("token create is only for initialized clusters (requires the admin kubeconfig from a master): %w", err)
 			}
 			// 顺手清理过期/失效 token 留下的 cluster-info 条目；清理失败不阻断签发。
 			if pr, err := jointoken.PruneExpired(cmd.Context(), client, time.Now(), false); err != nil {
-				opts.ReporterOrDiscard().Warnf("清理过期 token 的 cluster-info 条目失败：%v", err)
+				opts.ReporterOrDiscard().Warnf("failed to prune cluster-info entries for expired tokens: %v", err)
 			} else if len(pr.TokenIDs) > 0 {
-				opts.ReporterOrDiscard().Infof("已清理 %d 个过期/失效 token 的 cluster-info 条目（%s）",
+				opts.ReporterOrDiscard().Infof("Pruned %d expired/invalid token cluster-info entries (%s)",
 					len(pr.TokenIDs), strings.Join(pr.TokenIDs, ", "))
 			}
 			material, err := jointoken.Issue(cmd.Context(), jointoken.Request{
@@ -90,7 +90,7 @@ func newCreate(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.
 			}
 			endpoint := firstJoinEndpoint(cluster)
 			if endpoint == "" {
-				return fmt.Errorf("cluster.yaml 里没有可用的 master 地址，无法生成 join 命令")
+				return fmt.Errorf("cluster.yaml has no usable master address; cannot generate a join command")
 			}
 
 			label := "Worker"
@@ -105,23 +105,23 @@ func newCreate(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.
 
 			reporter := opts.ReporterOrDiscard()
 			if material.Reused {
-				reporter.Infof("复用未过期的 %s token %s（不新增 cluster-info 条目；到期时间不变：%s）",
+				reporter.Infof("Reusing unexpired %s token %s (no new cluster-info entry; expiry unchanged: %s)",
 					material.Role, material.Token.ID, material.ExpiresAt.UTC().Format(time.RFC3339))
 			}
 			suffix := ""
 			if material.Role == clusterconfig.RoleMaster {
-				suffix = " 与 certificateKey"
-				reporter.Warnf("已轮换 certificateKey：之前签发的 master join 命令立即失效；worker 命令不受影响")
-				reporter.Warnf("master token 仅用于 master 加入：不要用同一 token 以 worker 身份 join" +
-					"（该 token 属 master 引导组并带证书包读取权限）。需要 worker 请重新执行 kphase token create")
+				suffix = " and certificateKey"
+				reporter.Warnf("Rotated certificateKey: previously issued master join commands are now invalid; worker commands are unaffected")
+				reporter.Warnf("Master tokens are only for master joins: do not join as a worker with the same token" +
+					" (that token belongs to the master bootstrap group and can read the certificate bundle). Run kphase token create again for a worker.")
 			}
-			reporter.Warnf("join 命令含明文 bootstrap token%s；令牌 %s 前有效，复制时注意 shell history 与 CI 日志",
+			reporter.Warnf("The join command contains a plaintext bootstrap token%s; the token is valid until %s - be careful with shell history and CI logs when copying it",
 				suffix, material.ExpiresAt.UTC().Format(time.RFC3339))
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&role, "role", string(clusterconfig.RoleWorker), "签发角色：worker（默认）或 master")
-	cmd.Flags().DurationVar(&ttl, "ttl", constants.DefaultBootstrapTokenTTL, "bootstrap token 有效期（硬上限 24h）")
+	cmd.Flags().StringVar(&role, "role", string(clusterconfig.RoleWorker), "role to issue: worker (default) or master")
+	cmd.Flags().DurationVar(&ttl, "ttl", constants.DefaultBootstrapTokenTTL, "bootstrap token lifetime (hard cap 24h)")
 	return options.Add(cmd, opts,
 		options.ConfigFlag|options.KubeconfigFlag|options.DryRunFlag|options.DataDirFlag)
 }
@@ -134,7 +134,7 @@ func parseRole(raw string) (clusterconfig.Role, error) {
 	case string(clusterconfig.RoleMaster):
 		return clusterconfig.RoleMaster, nil
 	default:
-		return "", fmt.Errorf("--role 只支持 worker 或 master（默认 worker）")
+		return "", fmt.Errorf("--role supports only worker or master (default worker)")
 	}
 }
 
@@ -143,7 +143,7 @@ func parseRole(raw string) (clusterconfig.Role, error) {
 func normalizeTTL(ttl time.Duration) (time.Duration, error) {
 	valid, err := bootstrap.ValidateTTL(ttl)
 	if err != nil {
-		return 0, fmt.Errorf("--ttl 无效: %w", err)
+		return 0, fmt.Errorf("invalid --ttl: %w", err)
 	}
 	return valid, nil
 }

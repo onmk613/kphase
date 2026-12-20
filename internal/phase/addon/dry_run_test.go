@@ -26,7 +26,7 @@ func TestDescribeDryRunIsReadOnly(t *testing.T) {
 		t.Fatalf("DescribeDryRun: %v", err)
 	}
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "将应用附加组件 coredns") || !strings.Contains(joined, "不存在") {
+	if !strings.Contains(joined, "will apply addon coredns") || !strings.Contains(joined, "not found") {
 		t.Fatalf("预览应列出将应用的对象及原因：%v", lines)
 	}
 	for _, a := range client.Actions() {
@@ -43,7 +43,7 @@ func TestDescribeDryRunIsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DescribeDryRun: %v", err)
 	}
-	if !strings.Contains(strings.Join(lines, "\n"), "已是最新") {
+	if !strings.Contains(strings.Join(lines, "\n"), "up to date") {
 		t.Fatalf("已应用后预览应说明已是最新：%v", lines)
 	}
 }

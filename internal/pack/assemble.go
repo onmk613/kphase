@@ -35,7 +35,7 @@ const DefaultArch = "amd64"
 const DefaultOS = "linux"
 
 // ErrMaterialMissing 在组件归档既不在缓存中、也无法下载时返回。
-var ErrMaterialMissing = errors.New("artifact: 缓存中缺少组件物料")
+var ErrMaterialMissing = errors.New("artifact: component artifacts missing from cache")
 
 // PackageOptions 配置一次单架构打包。
 type PackageOptions struct {
@@ -107,7 +107,7 @@ func Package(ctx context.Context, opts PackageOptions) (*Result, error) {
 		}
 	}()
 
-	o.Reporter.Reportf("release %s，架构 %s/%s，输出 %s", o.bom.Release, o.OS, o.Arch, o.OutDir)
+	o.Reporter.Reportf("release %s, architecture %s/%s, output %s", o.bom.Release, o.OS, o.Arch, o.OutDir)
 	placed := make(map[string]placedFile)
 	if err := o.collectComponents(ctx, placed); err != nil {
 		return nil, err
@@ -124,12 +124,12 @@ func Package(ctx context.Context, opts PackageOptions) (*Result, error) {
 		return nil, err
 	}
 	out := filepath.Join(o.OutDir, artifact.ArchiveName(o.bom.Release, o.OS, o.Arch, o.IncludeImages))
-	o.Reporter.Reportf("写出归档 %s（%d 个文件，%.1f MiB）", out, len(meta.Files), float64(meta.TotalSize())/(1<<20))
+	o.Reporter.Reportf("writing archive %s (%d files, %.1f MiB)", out, len(meta.Files), float64(meta.TotalSize())/(1<<20))
 	// 归档边生成边写临时文件，成功后原子改名；失败不会在输出目录留下半截文件。
 	if err := fsutil.WriteStreamingAtomic(out, 0o644, func(w io.Writer) error {
 		return artifact.WriteArchive(w, meta, o.staging)
 	}); err != nil {
-		return nil, fmt.Errorf("artifact: 写出归档 %s 失败: %w", out, err)
+		return nil, fmt.Errorf("artifact: failed to write archive %s: %w", out, err)
 	}
 	sum, err := fsutil.SHA256File(out)
 	if err != nil {
@@ -141,9 +141,9 @@ func Package(ctx context.Context, opts PackageOptions) (*Result, error) {
 	}
 	sidecar := strings.TrimPrefix(sum, "sha256:") + "  " + filepath.Base(out) + "\n"
 	if err := fsutil.WriteFileAtomic(out+".sha256", []byte(sidecar), 0o644); err != nil {
-		return nil, fmt.Errorf("artifact: 写入 %s.sha256 失败: %w", out, err)
+		return nil, fmt.Errorf("artifact: failed to write %s.sha256: %w", out, err)
 	}
-	o.Reporter.Reportf("已生成 %s（%s，%d 字节）", out, sum, info.Size())
+	o.Reporter.Reportf("generated %s (%s, %d bytes)", out, sum, info.Size())
 	res := &Result{Meta: meta, Archive: out, SHA256: sum, Size: info.Size()}
 	return res, nil
 }
@@ -154,7 +154,7 @@ func resolvePackageOptions(opts PackageOptions) (*resolvedPackageOptions, error)
 	if o.BOM == nil {
 		loaded, err := bom.Load()
 		if err != nil {
-			return nil, fmt.Errorf("artifact: 读取内置 BOM 失败: %w", err)
+			return nil, fmt.Errorf("artifact: failed to read built-in BOM: %w", err)
 		}
 		o.BOM = loaded
 	}
@@ -163,13 +163,13 @@ func resolvePackageOptions(opts PackageOptions) (*resolvedPackageOptions, error)
 		o.Arch = DefaultArch
 	}
 	if !o.bom.SupportsArch(o.Arch) {
-		return nil, fmt.Errorf("artifact: 架构 %q 不在 BOM 的 arch 列表里（%s）", o.Arch, strings.Join(o.bom.Arch, ", "))
+		return nil, fmt.Errorf("artifact: architecture %q is not in the BOM arch list (%s)", o.Arch, strings.Join(o.bom.Arch, ", "))
 	}
 	if o.OS == "" {
 		o.OS = DefaultOS
 	}
 	if o.OS != DefaultOS {
-		return nil, fmt.Errorf("artifact: 目标 OS %q 不受支持，当前只支持 %s", o.OS, DefaultOS)
+		return nil, fmt.Errorf("artifact: target OS %q is not supported; only %s is supported", o.OS, DefaultOS)
 	}
 	o.CacheRoot = strings.TrimSpace(o.CacheRoot)
 	if o.CacheRoot == "" {
@@ -191,11 +191,11 @@ func resolvePackageOptions(opts PackageOptions) (*resolvedPackageOptions, error)
 	// 暂存目录与归档同在 OutDir：同一个文件系统才能原子改名，也不会把几 GiB
 	// 物料压进可能是 tmpfs 的系统临时目录。
 	if err := os.MkdirAll(o.OutDir, 0o755); err != nil {
-		return nil, fmt.Errorf("artifact: 创建输出目录 %s 失败: %w", o.OutDir, err)
+		return nil, fmt.Errorf("artifact: failed to create output directory %s: %w", o.OutDir, err)
 	}
 	dir, err := os.MkdirTemp(o.OutDir, ".kphase-pack-staging-*")
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 在 %s 创建暂存目录失败: %w", o.OutDir, err)
+		return nil, fmt.Errorf("artifact: failed to create staging directory in %s: %w", o.OutDir, err)
 	}
 	o.staging = dir
 	o.fetchedSources = make(map[string]bool)
@@ -290,7 +290,7 @@ func (o *resolvedPackageOptions) collectComponents(ctx context.Context, placed m
 		if g.kind == sourceSingle {
 			m := g.members[0]
 			if len(m.binaries) != 1 {
-				return fmt.Errorf("组件 %s: 有 %d 个二进制但来源 %s 不是归档，无法打包", m.name, len(m.binaries), g.cache)
+				return fmt.Errorf("component %s: has %d binaries but source %s is not an archive; cannot package", m.name, len(m.binaries), g.cache)
 			}
 			rel := artifact.BundlePath(m.category, m.binaries[0])
 			if err := o.placeBinary(m.name, m.category, m.binaries[0], g.cache, rel, placed); err != nil {
@@ -310,17 +310,17 @@ func (o *resolvedPackageOptions) collectComponents(ctx context.Context, placed m
 		}
 		extractDir := filepath.Join(o.staging, ".extract", fmt.Sprintf("source-%d", i))
 		if err := os.MkdirAll(extractDir, 0o755); err != nil {
-			return fmt.Errorf("artifact: 创建暂存目录 %s 失败: %w", extractDir, err)
+			return fmt.Errorf("artifact: failed to create staging directory %s: %w", extractDir, err)
 		}
 		extracted, err := extractArchiveMembers(g.cache, g.kind, wanted, extractDir)
 		if err != nil {
-			return fmt.Errorf("来源 %s: %w", g.src, err)
+			return fmt.Errorf("source %s: %w", g.src, err)
 		}
 		for _, m := range g.members {
 			for _, bin := range m.binaries {
 				srcPath, ok := extracted[bin]
 				if !ok {
-					return fmt.Errorf("组件 %s: 来源 %s 里没有 %s", m.name, g.src, bin)
+					return fmt.Errorf("component %s: source %s does not contain %s", m.name, g.src, bin)
 				}
 				rel := artifact.BundlePath(m.category, bin)
 				if err := o.placeBinary(m.name, m.category, bin, srcPath, rel, placed); err != nil {
@@ -329,12 +329,12 @@ func (o *resolvedPackageOptions) collectComponents(ctx context.Context, placed m
 			}
 		}
 		if err := os.RemoveAll(extractDir); err != nil {
-			return fmt.Errorf("artifact: 清理来源 %s 的解包暂存目录 %s 失败: %w", g.src, extractDir, err)
+			return fmt.Errorf("artifact: failed to clean up extraction staging directory for source %s (%s): %w", g.src, extractDir, err)
 		}
 	}
 	// 兜底清理：正常路径已逐个来源删除，这里处理中途失败的残留。
 	if err := os.RemoveAll(filepath.Join(o.staging, ".extract")); err != nil {
-		return fmt.Errorf("artifact: 清理解包暂存目录失败: %w", err)
+		return fmt.Errorf("artifact: failed to clean up extraction staging directory: %w", err)
 	}
 	return nil
 }
@@ -348,7 +348,7 @@ func (o *resolvedPackageOptions) componentSource(name string, shared bool) (stri
 	}
 	kind, err := classifySource(src)
 	if err != nil {
-		return "", sourceSingle, "", fmt.Errorf("组件 %s: %w", name, err)
+		return "", sourceSingle, "", fmt.Errorf("component %s: %w", name, err)
 	}
 	cache, err := CachePathForSource(o.cacheDir, name, c.Version, o.Arch, src, shared)
 	if err != nil {
@@ -361,10 +361,10 @@ func (o *resolvedPackageOptions) componentSource(name string, shared bool) (stri
 func (o *resolvedPackageOptions) placeBinary(component, category, bin, src, rel string, placed map[string]placedFile) error {
 	dst := filepath.Join(o.staging, filepath.FromSlash(rel))
 	if err := fsutil.CopyFileStreaming(src, dst, 0o755); err != nil {
-		return fmt.Errorf("组件 %s: %w", component, err)
+		return fmt.Errorf("component %s: %w", component, err)
 	}
 	if err := artifact.CheckExecutable(dst, o.OS, o.Arch); err != nil {
-		return fmt.Errorf("组件 %s 的 %s 不是 %s/%s 可执行文件（来源 %s）: %w",
+		return fmt.Errorf("component %s: %s is not a %s/%s executable (source %s): %w",
 			component, bin, o.OS, o.Arch, src, err)
 	}
 	placed[rel] = placedFile{Component: component, Category: category}
@@ -387,24 +387,24 @@ func (o *resolvedPackageOptions) ensureCached(ctx context.Context, label, src st
 			return nil
 		}
 		if fsutil.FileExists(cached) {
-			o.Reporter.Reportf("%s 的缓存文件 %s 不可用（%v），重新获取", label, cached, cacheErr)
+			o.Reporter.Reportf("%s cache file %s is unusable (%v); fetching again", label, cached, cacheErr)
 		}
 	}
 	if o.Downloader == nil {
-		reason := "不存在"
+		reason := "does not exist"
 		if fsutil.FileExists(cached) {
-			reason = fmt.Sprintf("存在但不可用（%v）", cacheErr)
+			reason = fmt.Sprintf("exists but is unusable (%v)", cacheErr)
 		}
 		if o.Refresh {
-			reason = "被 --refresh 忽略"
+			reason = "ignored by --refresh"
 		}
-		return fmt.Errorf("%w：%s 的缓存文件 %s %s，且未提供下载器",
+		return fmt.Errorf("%w: %s cache file %s %s, and no downloader is configured",
 			ErrMaterialMissing, label, cached, reason)
 	}
 	if o.Refresh {
-		o.Reporter.Reportf("刷新来源 %s（%s）", label, src)
+		o.Reporter.Reportf("refreshing source %s (%s)", label, src)
 	} else {
-		o.Reporter.Reportf("下载 %s（%s）", label, src)
+		o.Reporter.Reportf("downloading %s (%s)", label, src)
 	}
 	var last artifact.DownloadProgress
 	onProgress := func(p artifact.DownloadProgress) {
@@ -426,7 +426,7 @@ func (o *resolvedPackageOptions) ensureCached(ctx context.Context, label, src st
 	// 下载完立刻校验：HTTP 200 的错误页、被截断的响应都要在这里暴露，
 	// 不能等到 collectComponents 解包时才以"没有这个成员"的形式失败。
 	if err := validateCached(cached, kind, o.OS, o.Arch); err != nil {
-		return fmt.Errorf("%s 下载后的内容不可用（%s）: %w", label, src, err)
+		return fmt.Errorf("downloaded content for %s is unusable (%s): %w", label, src, err)
 	}
 	o.fetchedSources[cached] = true
 	return nil
@@ -457,7 +457,7 @@ func classifySource(rawURL string) (sourceKind, error) {
 	}
 	for _, suffix := range []string{".tar.xz", ".txz", ".tar.zst", ".tar.bz2", ".tar.lz4", ".zip"} {
 		if strings.HasSuffix(lower, suffix) {
-			return sourceSingle, fmt.Errorf("来源 %s 是不支持的归档格式 %q：只支持 .tar.gz/.tgz/.tar 或单个可执行文件", rawURL, suffix)
+			return sourceSingle, fmt.Errorf("source %s is an unsupported archive format %q: only .tar.gz/.tgz/.tar or a single executable is supported", rawURL, suffix)
 		}
 	}
 	return sourceSingle, nil
@@ -484,10 +484,10 @@ func validateCached(p string, kind sourceKind, osName, arch string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("不是普通文件")
+		return fmt.Errorf("not a regular file")
 	}
 	if info.Size() == 0 {
-		return fmt.Errorf("文件为空")
+		return fmt.Errorf("file is empty")
 	}
 	if kind == sourceSingle {
 		return artifact.CheckExecutable(p, osName, arch)
@@ -508,7 +508,7 @@ func probeTar(p string, kind sourceKind) error {
 	}
 	defer closeGz()
 	if _, err := tar.NewReader(r).Next(); err != nil {
-		return fmt.Errorf("不是可读的 tar 归档: %w", err)
+		return fmt.Errorf("not a readable tar archive: %w", err)
 	}
 	return nil
 }
@@ -520,7 +520,7 @@ func tarReader(f *os.File, kind sourceKind, name string) (io.Reader, func(), err
 	}
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return nil, func() {}, fmt.Errorf("解压 %s 失败: %w", name, err)
+		return nil, func() {}, fmt.Errorf("failed to decompress %s: %w", name, err)
 	}
 	return gz, func() { _ = gz.Close() }, nil
 }
@@ -531,12 +531,12 @@ func tarReader(f *os.File, kind sourceKind, name string) (io.Reader, func(), err
 func (o *resolvedPackageOptions) collectImages() ([]artifact.ImageEntry, error) {
 	wanted := o.bom.Images()
 	if len(wanted) == 0 {
-		o.Reporter.Reportf("BOM 未声明镜像，跳过 OCI layout")
+		o.Reporter.Reportf("BOM declares no images; skipping OCI layout")
 		return nil, nil
 	}
 	if _, err := os.Stat(filepath.Join(o.ImagesDir, ocilayout.LayoutFile)); err != nil {
 		return nil, fmt.Errorf(
-			"artifact: OCI layout 不存在：%s（先拉取镜像，或把 layout 放到该目录）: %w",
+			"artifact: OCI layout does not exist: %s (pull the images first, or put the layout in that directory): %w",
 			o.ImagesDir, err)
 	}
 	// 只把 BOM 需要的引用放进归档。缓存 layout 里可能还有其它版本/仓库的镜像，
@@ -561,7 +561,7 @@ func (o *resolvedPackageOptions) collectImages() ([]artifact.ImageEntry, error) 
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf(
-			"artifact: OCI layout %s 缺少 BOM 声明的 %d 个 %s 镜像：%s；先让 pack 拉取或补齐 layout",
+			"artifact: OCI layout %s is missing %d of the %s images declared by the BOM: %s; have pack pull them or fill in the layout first",
 			o.ImagesDir, len(missing), platform, strings.Join(missing, ", "))
 	}
 	summary, err := ocilayout.Summary(dst)
@@ -578,7 +578,7 @@ func (o *resolvedPackageOptions) collectImages() ([]artifact.ImageEntry, error) 
 			Platform:  s.Platform,
 		})
 	}
-	o.Reporter.Reportf("已裁剪 OCI layout：%d 个镜像", len(copied))
+	o.Reporter.Reportf("pruned OCI layout: %d images", len(copied))
 	return entries, nil
 }
 
@@ -607,7 +607,7 @@ func (o *resolvedPackageOptions) buildMeta(placed map[string]placedFile, images 
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("artifact: 物料 %s 不是普通文件", p)
+			return fmt.Errorf("artifact: %s is not a regular file", p)
 		}
 		rel, err := filepath.Rel(o.staging, p)
 		if err != nil {
@@ -636,7 +636,7 @@ func (o *resolvedPackageOptions) buildMeta(placed map[string]placedFile, images 
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 遍历物料目录失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to walk artifact directory: %w", err)
 	}
 	meta.Normalize()
 	if err := meta.Validate(); err != nil {
@@ -693,11 +693,11 @@ func extractArchiveMembers(src string, kind sourceKind, wanted []string, dstDir 
 
 func extractArchiveMembersLimited(src string, kind sourceKind, wanted []string, dstDir string, limits archiveExtractLimits) (map[string]string, error) {
 	if limits.maxEntries <= 0 || limits.maxBytes <= 0 {
-		return nil, fmt.Errorf("解包归档 %s 的资源上限必须为正数", src)
+		return nil, fmt.Errorf("resource limits for extracting archive %s must be positive", src)
 	}
 	f, err := os.Open(src)
 	if err != nil {
-		return nil, fmt.Errorf("打开归档 %s 失败: %w", src, err)
+		return nil, fmt.Errorf("failed to open archive %s: %w", src, err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -724,14 +724,14 @@ func extractArchiveMembersLimited(src string, kind sourceKind, wanted []string, 
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("读取归档 %s 失败: %w", src, err)
+			return nil, fmt.Errorf("failed to read archive %s: %w", src, err)
 		}
 		entries++
 		if entries > limits.maxEntries {
-			return nil, fmt.Errorf("归档 %s 的条目数超过上限 %d（疑似归档炸弹）", src, limits.maxEntries)
+			return nil, fmt.Errorf("archive %s has more than %d entries (possible archive bomb)", src, limits.maxEntries)
 		}
 		if hdr.Size < 0 || hdr.Size > limits.maxBytes-totalBytes {
-			return nil, fmt.Errorf("归档 %s 解压后超过 %d 字节上限（在 %s 处超限，疑似归档炸弹）",
+			return nil, fmt.Errorf("archive %s expands beyond the %d-byte limit (exceeded at %s; possible archive bomb)",
 				src, limits.maxBytes, hdr.Name)
 		}
 		totalBytes += hdr.Size
@@ -779,10 +779,10 @@ func extractArchiveMembersLimited(src string, kind sourceKind, wanted []string, 
 	for _, w := range wanted {
 		c, ok := chosen[w]
 		if !ok {
-			return nil, fmt.Errorf("归档 %s 中没有 %s（前几个条目：%s）", src, w, strings.Join(names, ", "))
+			return nil, fmt.Errorf("archive %s does not contain %s (first entries: %s)", src, w, strings.Join(names, ", "))
 		}
 		if cands := ambiguous[w]; len(cands) > 0 {
-			return nil, fmt.Errorf("归档 %s 里 %s 有多个同优先级的候选（%s），无法确定该用哪个", src, w, strings.Join(cands, ", "))
+			return nil, fmt.Errorf("archive %s has multiple candidates for %s at the same priority (%s); cannot choose one", src, w, strings.Join(cands, ", "))
 		}
 		out[w] = c.path
 	}

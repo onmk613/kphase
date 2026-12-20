@@ -69,7 +69,6 @@ func Build(cfg Config) clientcmdapi.Config {
 		cluster.CertificateAuthorityData = cfg.CACertData
 	}
 	return clientcmdapi.Config{
-		Preferences: clientcmdapi.Preferences{},
 		Clusters: map[string]*clientcmdapi.Cluster{
 			ClusterName: cluster,
 		},
@@ -85,7 +84,7 @@ func Build(cfg Config) clientcmdapi.Config {
 func Marshal(cfg clientcmdapi.Config) ([]byte, error) {
 	data, err := clientcmd.Write(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("序列化 kubeconfig 失败: %w", err)
+		return nil, fmt.Errorf("failed to marshal kubeconfig: %w", err)
 	}
 	return data, nil
 }
@@ -103,16 +102,16 @@ func WriteToFile(path string, cfg clientcmdapi.Config) error {
 func Load(path string) (clientcmdapi.Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return clientcmdapi.Config{}, fmt.Errorf("读取 kubeconfig %s 失败: %w", path, err)
+		return clientcmdapi.Config{}, fmt.Errorf("failed to read kubeconfig %s: %w", path, err)
 	}
 	cfg, err := clientcmd.Load(data)
 	if err != nil {
-		return clientcmdapi.Config{}, fmt.Errorf("解析 kubeconfig %s 失败: %w", path, err)
+		return clientcmdapi.Config{}, fmt.Errorf("failed to parse kubeconfig %s: %w", path, err)
 	}
 	// clientcmd 对空文件不会报错，会返回一个空配置；这里显式拒绝，
 	// 免得后续阶段拿到一份「合法但没有任何条目」的凭据。
 	if cfg == nil || (len(cfg.Clusters) == 0 && len(cfg.AuthInfos) == 0 && len(cfg.Contexts) == 0) {
-		return clientcmdapi.Config{}, fmt.Errorf("解析 kubeconfig %s 失败: 内容为空", path)
+		return clientcmdapi.Config{}, fmt.Errorf("failed to parse kubeconfig %s: content is empty", path)
 	}
 	return *cfg, nil
 }

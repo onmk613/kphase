@@ -13,26 +13,26 @@ import (
 	"github.com/onmk613/kphase/internal/etcdbackup"
 )
 
-const restoreLong = `用快照恢复本机堆叠 etcd 的数据目录。默认要求确认，-y/--assume-yes 跳过。
+const restoreLong = `Restore the local stacked etcd data directory from a snapshot. Confirmation is required by default; -y/--assume-yes skips it.
 
-前置：本机是堆叠 etcd 的 master；快照通过 kphase etcd snapshot verify；
-快照 .meta.json 的 clusterID 等于本机 node.yaml 的 clusterID；单成员集群。
-多成员集群必须加 --force，并且先停止全部 master 的 kube-apiserver、确认没有写入后
-加 --cluster-quiesced：kphase 只能停本机 apiserver，无法替你阻止其它成员继续接收写入。
-每个成员必须用同一份快照依次恢复。
+Prerequisites: this host is a master with stacked etcd; the snapshot passes kphase etcd snapshot verify;
+the snapshot's .meta.json clusterID matches this host's node.yaml clusterID; single-member cluster.
+For multi-member clusters you must pass --force, first stop kube-apiserver on every master, confirm
+there are no writes, then pass --cluster-quiesced: kphase can only stop the local apiserver and
+cannot prevent other members from accepting writes. Restore each member with the same snapshot, one at a time.
 
-步骤：停 kube-apiserver → 停 etcd → 把数据目录改名为 <dataDir>.pre-restore-<ts>（保留供回退）
-→ etcdutl snapshot restore → 启动 etcd 等 /health → 单成员启动 kube-apiserver 等 /readyz。
-etcd 健康之前的任何失败都会自动回滚到旧数据目录；单成员会重新启动 apiserver，多成员保持
-apiserver 停止，直到所有成员恢复完成后人工启动。
+Steps: stop kube-apiserver -> stop etcd -> rename the data directory to <dataDir>.pre-restore-<ts> (kept for rollback)
+-> etcdutl snapshot restore -> start etcd and wait for /health -> on single-member clusters start kube-apiserver and wait for /readyz.
+Any failure before etcd is healthy rolls back to the old data directory automatically. On single-member clusters
+the apiserver is restarted; on multi-member clusters it stays stopped until all members are restored and started manually.
 
-快照之后创建的 Secret/对象会丢失；encryption config 必须与快照时一致，否则 Secret 无法解密。`
+Secrets/objects created after the snapshot are lost; the encryption config must match the snapshot, otherwise Secrets cannot be decrypted.`
 
 func newRestoreCmd(opts *options.GlobalOptions, deps Deps) *cobra.Command {
 	var force, clusterQuiesced bool
 	cmd := &cobra.Command{
 		Use:   "restore <file>",
-		Short: "用快照恢复本机堆叠 etcd",
+		Short: "Restore local stacked etcd from a snapshot",
 		Long:  restoreLong,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -66,9 +66,9 @@ func newRestoreCmd(opts *options.GlobalOptions, deps Deps) *cobra.Command {
 			// 提示写 stderr：--output json 的 stdout 不能被 [y/N] 污染。
 			members := ""
 			if local.MemberCount > 1 {
-				members = fmt.Sprintf("；本集群有 %d 个 etcd 成员，必须先停止所有 master 的 kube-apiserver 并加 --cluster-quiesced", local.MemberCount)
+				members = fmt.Sprintf("; this cluster has %d etcd members; stop kube-apiserver on every master and pass --cluster-quiesced first", local.MemberCount)
 			}
-			prompt := fmt.Sprintf("确定用快照 %s 恢复本机 etcd 数据目录 %s 吗？当前数据将改名为 %s.pre-restore-<时间戳> 保留，快照之后创建的对象将丢失%s",
+			prompt := fmt.Sprintf("Restore from snapshot %s into the local etcd data directory %s? The current data will be renamed to %s.pre-restore-<timestamp> and kept for rollback; objects created after the snapshot will be lost%s",
 				args[0], local.DataDir, local.DataDir, members)
 			if err := utils.ConfirmOrCancel(cmd.InOrStdin(), cmd.ErrOrStderr(),
 				opts.AssumeYes, opts.DryRun, prompt); err != nil {
@@ -88,8 +88,8 @@ func newRestoreCmd(opts *options.GlobalOptions, deps Deps) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "跳过 clusterID 校验，并允许在多成员集群上恢复（见帮助中的多成员说明）")
-	cmd.Flags().BoolVar(&clusterQuiesced, "cluster-quiesced", false, "已停止所有 master 的 kube-apiserver，确认恢复期间没有任何写入")
+	cmd.Flags().BoolVar(&force, "force", false, "skip the clusterID check and allow restoring on multi-member clusters (see the multi-member notes in the help)")
+	cmd.Flags().BoolVar(&clusterQuiesced, "cluster-quiesced", false, "kube-apiserver has been stopped on every master and no writes are happening during the restore")
 	return options.RequireRoot(options.Add(cmd, opts,
 		options.ConfigFlag|options.OutputFlag|options.DryRunFlag|options.DataDirFlag|options.AssumeYesFlag))
 }
@@ -106,7 +106,7 @@ func printRestore(cmd *cobra.Command, opts *options.GlobalOptions, res *etcdback
 			{Key: "dataDir", Value: res.DataDir},
 		}
 		if res.PreviousDataDir != "" {
-			rows = append(rows, term.KeyValue{Key: "previousDataDir", Value: res.PreviousDataDir + "（恢复前数据，供回退）"})
+			rows = append(rows, term.KeyValue{Key: "previousDataDir", Value: res.PreviousDataDir + " (pre-restore data, kept for rollback)"})
 		}
 		if res.FailedDataDir != "" {
 			rows = append(rows, term.KeyValue{Key: "failedDataDir", Value: res.FailedDataDir})
@@ -118,13 +118,13 @@ func printRestore(cmd *cobra.Command, opts *options.GlobalOptions, res *etcdback
 		)
 		_, _ = fmt.Fprint(w, term.KeyValuesOrdered(rows))
 		for _, n := range res.Notes {
-			_, _ = fmt.Fprintf(w, "  说明：%s\n", n)
+			_, _ = fmt.Fprintf(w, "  Note: %s\n", n)
 		}
 		if len(res.Warnings) > 0 {
-			_, _ = fmt.Fprintf(w, "  警告：%s\n", strings.Join(res.Warnings, "；"))
+			_, _ = fmt.Fprintf(w, "  Warning: %s\n", strings.Join(res.Warnings, "; "))
 		}
 		if res.Restored {
-			_, _ = fmt.Fprint(w, "  警告：快照之后创建的 Secret/对象已丢失；encryption config 必须与快照时一致，否则 Secret 无法解密\n")
+			_, _ = fmt.Fprint(w, "  Warning: Secrets/objects created after the snapshot are lost; the encryption config must match the snapshot, otherwise Secrets cannot be decrypted\n")
 		}
 		return nil
 	})

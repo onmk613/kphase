@@ -26,7 +26,7 @@ func NewRootCmd() *cobra.Command {
 	opts := options.Default()
 	root := &cobra.Command{
 		Use:               "kphase",
-		Short:             "Install Kubernetes Deployment Tool",
+		Short:             "Install and operate Kubernetes clusters",
 		SilenceUsage:      true,
 		SilenceErrors:     true,
 		DisableAutoGenTag: true,

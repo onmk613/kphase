@@ -187,12 +187,12 @@ func LoadCAIfExists(certPath, keyPath string) (*CA, bool, error) {
 	}
 	if !certExists || !keyExists {
 		return nil, true, fmt.Errorf(
-			"CA 材料不完整：%s 存在=%t，%s 存在=%t；为避免破坏既有信任链，kphase 不会自动重建 CA",
+			"incomplete CA material: %s exists=%t, %s exists=%t; kphase will not rebuild the CA automatically to avoid breaking the existing trust chain",
 			certPath, certExists, keyPath, keyExists)
 	}
 	ca, err := LoadCA(certPath, keyPath)
 	if err != nil {
-		return nil, true, fmt.Errorf("已有 CA 不可用（拒绝自动重建，避免破坏集群信任链）: %w", err)
+		return nil, true, fmt.Errorf("existing CA is unusable (refusing to rebuild automatically to avoid breaking the cluster trust chain): %w", err)
 	}
 	return ca, true, nil
 }
@@ -336,7 +336,7 @@ func (ca *CA) issue(cfg CertConfig, pub crypto.PublicKey) (*x509.Certificate, []
 	if notAfter.After(ca.Cert.NotAfter) {
 		notAfter = ca.Cert.NotAfter
 		warnings = append(warnings, fmt.Sprintf(
-			"证书 %s 请求有效期至 %s，超过 CA %s 的到期时间 %s：有效期已钳制到 CA 到期时间，请尽快安排 CA 轮换",
+			"certificate %s was requested to be valid until %s, beyond CA %s expiry time %s: validity was clamped to the CA expiry; schedule CA rotation soon",
 			cfg.CommonName, requested.UTC().Format(time.RFC3339), ca.Cert.Subject.CommonName, ca.Cert.NotAfter.UTC().Format(time.RFC3339)))
 	}
 	template := &x509.Certificate{
@@ -366,7 +366,7 @@ func (ca *CA) issue(cfg CertConfig, pub crypto.PublicKey) (*x509.Certificate, []
 func (ca *CA) leafKeyAlgorithm() (KeyAlgorithm, error) {
 	alg, err := keyAlgorithmOf(ca.Key)
 	if err != nil {
-		return "", fmt.Errorf("无法确定 CA 私钥算法: %w", err)
+		return "", fmt.Errorf("cannot determine CA key algorithm: %w", err)
 	}
 	return alg, nil
 }

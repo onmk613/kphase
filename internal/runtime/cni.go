@@ -20,7 +20,7 @@ func installCNIPlugins(opts Options) error {
 	report := opts.reporter()
 	names := CNIPlugins(opts.BOM)
 	if len(names) == 0 {
-		return fmt.Errorf("BOM 未声明 cni-plugins 的 binaries，无法安装 CNI 插件")
+		return fmt.Errorf("BOM does not declare cni-plugins binaries; cannot install CNI plugins")
 	}
 	cniBin := opts.Paths.CNIBin()
 	var missing []string
@@ -31,7 +31,7 @@ func installCNIPlugins(opts Options) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("物料缺少 CNI 插件 %s（BOM 声明 %d 个）：确认物料与本机 kphase 是同一个 release",
+		return fmt.Errorf("offline artifacts are missing CNI plugins %s (BOM declares %d): confirm the artifacts and this host's kphase use the same release",
 			strings.Join(missing, ", "), len(names))
 	}
 	for _, name := range names {
@@ -40,12 +40,12 @@ func installCNIPlugins(opts Options) error {
 			Version: opts.BOM.ComponentVersion("cni-plugins"),
 		})
 		if err != nil {
-			return fmt.Errorf("校验 CNI 插件 %s 失败：%w", name, err)
+			return fmt.Errorf("failed to validate CNI plugin %s: %w", name, err)
 		}
 		if _, err := copyExecutable(src, filepath.Join(cniBin, name)); err != nil {
-			return fmt.Errorf("安装 CNI 插件 %s 失败：%w", name, err)
+			return fmt.Errorf("failed to install CNI plugin %s: %w", name, err)
 		}
 	}
-	report.Debugf("CNI 插件已安装到 %s", cniBin)
+	report.Debugf("installed CNI plugins to %s", cniBin)
 	return nil
 }

@@ -21,10 +21,10 @@ func TestDescribeDryRunDoesNotTouchHost(t *testing.T) {
 		t.Fatalf("DescribeDryRun: %v", err)
 	}
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "将应用集群对象") {
+	if !strings.Contains(joined, "will apply cluster object") {
 		t.Fatalf("预览应列出集群对象：%v", lines)
 	}
-	if !strings.Contains(joined, "网络插件自己维护") {
+	if !strings.Contains(joined, "managed by the network plugin") {
 		t.Fatalf("预览应说明 CNI 由插件维护：%v", lines)
 	}
 	assertNoCNIFile(t, c)

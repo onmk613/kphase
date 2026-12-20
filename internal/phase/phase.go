@@ -18,7 +18,7 @@ import (
 // ErrNoClusterClient 表示集群级 phase 拿不到 Kubernetes 客户端。
 // 它是"还没到那一步"与"配置缺失"的统一错误：install 会惰性构造客户端，
 // 因此在 admin.conf 尚未生成之前调用就会看到它。
-var ErrNoClusterClient = errors.New("缺少 Kubernetes 客户端（需要 master 上的 admin kubeconfig）")
+var ErrNoClusterClient = errors.New("missing Kubernetes client (requires admin kubeconfig on a master)")
 
 // PendingAcknowledger 由 phase 实现：Run 已经向用户解释过未收敛的具体原因时，
 // runner 不再追加通用的“执行后仍未收敛”警告，避免同一个问题打印两条。

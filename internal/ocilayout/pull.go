@@ -24,14 +24,14 @@ func parsePlatform(s string) (*v1.Platform, error) {
 	}
 	parts := strings.Split(s, "/")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return nil, fmt.Errorf("ocilayout: 平台 %q 非法，应为 os/arch 或 os/arch/variant", s)
+		return nil, fmt.Errorf("ocilayout: invalid platform %q; expected os/arch or os/arch/variant", s)
 	}
 	p := &v1.Platform{OS: parts[0], Architecture: parts[1]}
 	if len(parts) > 2 {
 		p.Variant = parts[2]
 	}
 	if len(parts) > 3 {
-		return nil, fmt.Errorf("ocilayout: 平台 %q 非法，段数过多", s)
+		return nil, fmt.Errorf("ocilayout: invalid platform %q: too many segments", s)
 	}
 	return p, nil
 }
@@ -43,26 +43,26 @@ func parsePlatform(s string) (*v1.Platform, error) {
 // 的保留策略一致。
 func SaveImages(ctx context.Context, refs []string, dir string, platform string) error {
 	if dir == "" {
-		return fmt.Errorf("ocilayout: OCI layout 目录为空")
+		return fmt.Errorf("ocilayout: OCI layout directory is empty")
 	}
 	plat, err := parsePlatform(platform)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return fmt.Errorf("ocilayout: 创建目录 %s 失败: %w", filepath.Dir(dir), err)
+		return fmt.Errorf("ocilayout: failed to create directory %s: %w", filepath.Dir(dir), err)
 	}
 	// 目标已存在时增量写入，否则从空 index 开始（layout 会自行创建目录）。
 	var lp layout.Path
 	if _, err := os.Stat(filepath.Join(dir, LayoutFile)); err == nil {
 		lp, err = layout.FromPath(dir)
 		if err != nil {
-			return fmt.Errorf("ocilayout: 打开已有 OCI layout %s 失败: %w", dir, err)
+			return fmt.Errorf("ocilayout: failed to open existing OCI layout %s: %w", dir, err)
 		}
 	} else {
 		lp, err = layout.Write(dir, empty.Index)
 		if err != nil {
-			return fmt.Errorf("ocilayout: 创建 OCI layout %s 失败: %w", dir, err)
+			return fmt.Errorf("ocilayout: failed to create OCI layout %s: %w", dir, err)
 		}
 	}
 	for _, ref := range refs {
@@ -91,11 +91,11 @@ func SaveImages(ctx context.Context, refs []string, dir string, platform string)
 func hasImage(lp layout.Path, ref string, plat *v1.Platform) (bool, error) {
 	idx, err := lp.ImageIndex()
 	if err != nil {
-		return false, fmt.Errorf("ocilayout: 读取 OCI layout 的 index 失败: %w", err)
+		return false, fmt.Errorf("ocilayout: failed to read OCI layout index: %w", err)
 	}
 	manifest, err := idx.IndexManifest()
 	if err != nil {
-		return false, fmt.Errorf("ocilayout: 解析 OCI layout 的 index 失败: %w", err)
+		return false, fmt.Errorf("ocilayout: failed to parse OCI layout index: %w", err)
 	}
 	for _, d := range manifest.Manifests {
 		if d.Annotations[RefNameAnnotation] != ref {
@@ -117,7 +117,7 @@ func hasImage(lp layout.Path, ref string, plat *v1.Platform) (bool, error) {
 func saveOne(ctx context.Context, lp layout.Path, ref string, plat *v1.Platform) error {
 	r, err := name.ParseReference(ref)
 	if err != nil {
-		return fmt.Errorf("ocilayout: 镜像引用 %q 非法: %w", ref, err)
+		return fmt.Errorf("ocilayout: invalid image reference %q: %w", ref, err)
 	}
 	opts := []remote.Option{
 		remote.WithContext(ctx),
@@ -128,7 +128,7 @@ func saveOne(ctx context.Context, lp layout.Path, ref string, plat *v1.Platform)
 	}
 	img, err := remote.Image(r, opts...)
 	if err != nil {
-		return fmt.Errorf("ocilayout: 拉取镜像 %s 失败: %w", ref, err)
+		return fmt.Errorf("ocilayout: failed to pull image %s: %w", ref, err)
 	}
 	descOpts := []layout.Option{layout.WithAnnotations(map[string]string{RefNameAnnotation: ref})}
 	if plat != nil {
@@ -136,7 +136,7 @@ func saveOne(ctx context.Context, lp layout.Path, ref string, plat *v1.Platform)
 		descOpts = append(descOpts, layout.WithPlatform(*plat))
 	}
 	if err := lp.AppendImage(img, descOpts...); err != nil {
-		return fmt.Errorf("ocilayout: 写入镜像 %s 到 OCI layout 失败: %w", ref, err)
+		return fmt.Errorf("ocilayout: failed to write image %s to OCI layout: %w", ref, err)
 	}
 	return nil
 }

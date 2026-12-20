@@ -36,7 +36,7 @@ func (p *containerdProvider) Install(_ context.Context) error {
 	for _, b := range Binaries(p.opts.BOM) {
 		if b.Version == "" {
 			if b.Required {
-				return fmt.Errorf("物料缺少 %s 的 BOM 版本：确认 BOM 与物料匹配", b.Component)
+				return fmt.Errorf("offline artifacts are missing a BOM version for %s: confirm the BOM matches the artifacts", b.Component)
 			}
 			continue
 		}
@@ -45,16 +45,16 @@ func (p *containerdProvider) Install(_ context.Context) error {
 			if b.Required {
 				return err
 			}
-			report.Debugf("跳过可选的 %s：%v", b.Name, err)
+			report.Debugf("skipping optional %s: %v", b.Name, err)
 			continue
 		}
 		written, err := installBinary(p.opts.installDir(), b, src)
 		if err != nil {
-			return fmt.Errorf("安装 %s 失败：%w；确认物料完整（%s）", b.Name, err, src)
+			return fmt.Errorf("failed to install %s: %w; confirm the artifacts are complete (%s)", b.Name, err, src)
 		}
 		if written {
 			p.rewrote = true
-			report.Debugf("已更新运行时二进制 %s", b.Name)
+			report.Debugf("updated runtime binary %s", b.Name)
 		}
 	}
 
@@ -69,11 +69,11 @@ func (p *containerdProvider) Install(_ context.Context) error {
 	unitPath := p.opts.Paths.Resolve(UnitPath)
 	changed, err := fsutil.WriteFileIfChanged(unitPath, content, 0o644)
 	if err != nil {
-		return fmt.Errorf("写入 %s 失败：%w；确认 /etc/systemd/system 可写", unitPath, err)
+		return fmt.Errorf("failed to write %s: %w; confirm /etc/systemd/system is writable", unitPath, err)
 	}
 	if changed {
 		p.rewrote = true
-		report.Infof("已写入 %s", unitPath)
+		report.Infof("wrote %s", unitPath)
 	}
 	return nil
 }
@@ -88,15 +88,15 @@ func (p *containerdProvider) locate(b Binary) (string, error) {
 func locateBinary(root string, b Binary) (string, error) {
 	m, err := artifact.LoadMetaOptional(root)
 	if err != nil {
-		return "", fmt.Errorf("%w（物料清单损坏，请用 `kphase bundle load <archive> --overwrite` 重新导入）", err)
+		return "", fmt.Errorf("%w (artifact manifest is corrupted; re-import with `kphase bundle load <archive> --overwrite`)", err)
 	}
 	ref, err := artifact.LocateBinary(root, m, b.Component, b.Name, b.Category)
 	if err != nil {
-		return "", fmt.Errorf("%w（物料不完整，请重新执行 `kphase bundle load <archive>` 导入 release %s 的完整物料）",
+		return "", fmt.Errorf("%w (artifacts are incomplete; re-run `kphase bundle load <archive>` to import the complete artifacts for release %s)",
 			err, orDefault(b.Version, "?"))
 	}
 	if err := ref.Verify(); err != nil {
-		return "", fmt.Errorf("%w（请重新执行 `kphase bundle load <archive> --overwrite` 导入完整物料）", err)
+		return "", fmt.Errorf("%w (re-run `kphase bundle load <archive> --overwrite` to import the complete artifacts)", err)
 	}
 	return ref.Path, nil
 }
@@ -127,7 +127,7 @@ func (p *containerdProvider) ApplyConfig(ctx context.Context, spec *render.Spec)
 	}
 
 	if len(changes) == 0 {
-		report.Debugf("containerd 配置无变化")
+		report.Debugf("containerd configuration unchanged")
 		return plan, nil
 	}
 	ts := fsutil.Timestamp(p.opts.now())
@@ -138,17 +138,17 @@ func (p *containerdProvider) ApplyConfig(ctx context.Context, spec *render.Spec)
 		Reporter:  p.opts.Report,
 	})
 	if err != nil {
-		return plan, fmt.Errorf("写入 containerd 配置失败：%w；确认 /etc/containerd 可写、/usr/local/kphase/backup 所在分区有空间", err)
+		return plan, fmt.Errorf("failed to write containerd configuration: %w; confirm /etc/containerd is writable and the partition containing /usr/local/kphase/backup has free space", err)
 	}
 
 	switch plan.Decision {
 	case DecisionRestart:
 		if err := p.opts.services().Action(ctx, DefaultServiceName, "restart"); err != nil {
-			return plan, fmt.Errorf("重启 containerd 失败：%w；请手工执行 systemctl restart containerd 并查看 journalctl -u containerd", err)
+			return plan, fmt.Errorf("failed to restart containerd: %w; manually run systemctl restart containerd and check journalctl -u containerd", err)
 		}
-		report.Infof("containerd 配置已更新，已重启 %s", DefaultServiceName)
+		report.Infof("containerd configuration updated; restarted %s", DefaultServiceName)
 	case DecisionReload:
-		report.Infof("containerd 只有镜像仓库配置（certs.d）变化，热加载，不重启")
+		report.Infof("only containerd registry configuration (certs.d) changed; reloading without a restart")
 	}
 	return plan, nil
 }
@@ -164,7 +164,7 @@ func probe(ctx context.Context, opts Options, cfg clusterconfig.RuntimeSpec) (St
 	st := Status{}
 	active, err := opts.services().IsActive(ctx, DefaultServiceName)
 	if err != nil {
-		return st, fmt.Errorf("查询 %s 状态失败：%w；确认 systemd 可用（systemctl is-active %s）", DefaultServiceName, err, DefaultServiceName)
+		return st, fmt.Errorf("failed to query %s status: %w; confirm systemd is available (systemctl is-active %s)", DefaultServiceName, err, DefaultServiceName)
 	}
 	st.Running = active
 	live, err := LiveSpec(opts.Paths, ManagedRegistryHosts(cfg))
@@ -173,28 +173,28 @@ func probe(ctx context.Context, opts Options, cfg clusterconfig.RuntimeSpec) (St
 	}
 	st.ConfigHash = ConfigHash(ManagedFiles(live))
 	if !st.Running {
-		st.Message = fmt.Sprintf("%s 未运行", DefaultServiceName)
+		st.Message = fmt.Sprintf("%s is not running", DefaultServiceName)
 		return st, nil
 	}
 	socketPath := opts.Paths.Resolve(strings.TrimPrefix(DefaultCRISocket, "unix://"))
 	if _, err := os.Stat(socketPath); err != nil {
 		st.Running = false
-		st.Message = fmt.Sprintf("%s 运行中，但 socket %s 不存在", DefaultServiceName, DefaultCRISocket)
+		st.Message = fmt.Sprintf("%s is running, but socket %s does not exist", DefaultServiceName, DefaultCRISocket)
 		return st, nil
 	}
 	ctr := filepath.Join(opts.installDir(), "ctr")
 	out, err := opts.commands().Run(ctx, ctr, "--address", socketPath, "version")
 	if err != nil {
 		if errors.Is(err, ErrCommandNotFound) {
-			st.Message = fmt.Sprintf("%s 运行中，socket %s 存在（未找到 ctr，跳过 API 探测）", DefaultServiceName, DefaultCRISocket)
+			st.Message = fmt.Sprintf("%s is running and socket %s exists (ctr not found; skipping API probe)", DefaultServiceName, DefaultCRISocket)
 			return st, nil
 		}
-		return st, fmt.Errorf("ctr 查询 containerd API 失败：%w；确认运行时监听该 socket（journalctl -u %s）", err, DefaultServiceName)
+		return st, fmt.Errorf("ctr failed to query the containerd API: %w; confirm the runtime is listening on that socket (journalctl -u %s)", err, DefaultServiceName)
 	}
 	// ctr version 的 stdout 里有 Server 版本，是排查"socket 在但 CRI 不通"的
 	// 第一手信息，不能丢：记进 debug 日志。
-	opts.reporter().Debugf("ctr version：%s", summarizeVersion(out))
-	st.Message = fmt.Sprintf("%s 运行中，socket %s 正常应答", DefaultServiceName, DefaultCRISocket)
+	opts.reporter().Debugf("ctr version: %s", summarizeVersion(out))
+	st.Message = fmt.Sprintf("%s is running and socket %s responds", DefaultServiceName, DefaultCRISocket)
 	return st, nil
 }
 

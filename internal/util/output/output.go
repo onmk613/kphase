@@ -173,7 +173,9 @@ func (c *Console) Step(name string) func(err error) {
 		c.prefixLen--
 		c.mu.Unlock()
 		if err != nil {
-			c.write(c.Err, LevelWarn, indent+"  ✗", "%s: %v", name, err)
+			// 错误详情统一由 main 的最终 error 行打印，这里只标记步骤失败，
+			// 避免同一条根因在终端里出现两次。
+			c.write(c.Err, LevelWarn, indent+"  ✗", "%s failed", name)
 			return
 		}
 		c.write(c.progressWriter(), LevelDebug, indent+"  ✓", "%s", name)
@@ -181,7 +183,7 @@ func (c *Console) Step(name string) func(err error) {
 }
 
 // PhaseStep 开始一个顶层 phase 的醒目标题，并返回结束函数。
-// 与 Step 的区别：开始行带绿色 [info] 和顺序编号，成功结束行在 Info 级别
+// 与 Step 的区别：开始行带顺序编号，成功结束行在 Info 级别
 // 显示（Step 的成功结束只在 --verbose 下显示）。测试/嵌入的自定义 Reporter
 // 不实现本方法时，Runner 会退回 Step。
 func (c *Console) PhaseStep(index, total int, name string) func(error) {
@@ -191,13 +193,11 @@ func (c *Console) PhaseStep(index, total int, name string) func(error) {
 	c.mu.Lock()
 	c.prefixLen++
 	c.mu.Unlock()
-	label := "[info]"
 	title := fmt.Sprintf("phase %s (%d/%d)", name, index, total)
 	if c.Color {
-		label = "\x1b[1;32m[info]\x1b[0m"
 		title = "\x1b[1m" + title + "\x1b[0m"
 	}
-	c.write(c.progressWriter(), LevelInfo, "→ "+label, "%s", title)
+	c.write(c.progressWriter(), LevelInfo, "→", "%s", title)
 	started := time.Now()
 	return func(err error) {
 		c.mu.Lock()
@@ -205,14 +205,14 @@ func (c *Console) PhaseStep(index, total int, name string) func(error) {
 		c.mu.Unlock()
 		elapsed := time.Since(started).Round(100 * time.Millisecond)
 		if err != nil {
-			c.write(c.Err, LevelWarn, "  ✗", "%s（%s）: %v", title, elapsed, err)
+			c.write(c.Err, LevelWarn, "  ✗", "%s failed after %s", title, elapsed)
 			return
 		}
 		marker := "  ✓"
 		if c.Color {
 			marker = "  \x1b[32m✓\x1b[0m"
 		}
-		c.write(c.progressWriter(), LevelInfo, marker, "%s 完成（%s）", title, elapsed)
+		c.write(c.progressWriter(), LevelInfo, marker, "%s completed in %s", title, elapsed)
 	}
 }
 

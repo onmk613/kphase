@@ -87,13 +87,13 @@ func (c *nativeNetworkCleaner) CleanNetwork(ctx context.Context, targets Network
 	// 6. CNI 配置与状态目录。
 	for _, path := range targets.Paths {
 		if err := os.RemoveAll(path); err != nil {
-			errs = append(errs, fmt.Errorf("删除 %s 失败: %w", path, err))
+			errs = append(errs, fmt.Errorf("failed to remove %s: %w", path, err))
 			continue
 		}
-		c.report("已删除 %s", path)
+		c.report("deleted %s", path)
 	}
 	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("原生网络清理未完全成功: %w", err)
+		return fmt.Errorf("native network cleanup was incomplete: %w", err)
 	}
 	return nil
 }
@@ -107,13 +107,13 @@ func (c *nativeNetworkCleaner) cleanNFTables(ctx context.Context, targets []NFTa
 	}
 	nft, err := exec.LookPath("nft")
 	if err != nil {
-		c.report("未找到 nft，跳过 kube-proxy nftables 表清理")
+		c.report("nft not found; skipping kube-proxy nftables table cleanup")
 		return nil
 	}
 	// 先确认 nft 本身可用（权限、内核 nftables 支持）：之后的 list table 失败
 	// 才能安全地解释为"表不存在"，而不是把真正的错误当成不存在吞掉。
 	if out, err := exec.CommandContext(ctx, nft, "list", "ruleset").CombinedOutput(); err != nil {
-		return fmt.Errorf("nft 不可用，无法清理 kube-proxy nftables 表: %w（%s）", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("nft is unavailable; cannot clean up kube-proxy nftables tables: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	var errs []error
 	for _, target := range targets {
@@ -122,15 +122,15 @@ func (c *nativeNetworkCleaner) cleanNFTables(ctx context.Context, targets []NFTa
 		}
 		// 先探测表是否存在：集群从未使用 nftables 模式时表根本不存在，这是正常情况。
 		if out, err := exec.CommandContext(ctx, nft, "list", "table", target.Family, target.Name).CombinedOutput(); err != nil {
-			c.report("nftables %s %s 表不存在，跳过（%s）", target.Family, target.Name, strings.TrimSpace(string(out)))
+			c.report("nftables table %s %s does not exist; skipping (%s)", target.Family, target.Name, strings.TrimSpace(string(out)))
 			continue
 		}
 		out, err := exec.CommandContext(ctx, nft, "delete", "table", target.Family, target.Name).CombinedOutput()
 		if err != nil {
-			errs = append(errs, fmt.Errorf("删除 nftables %s %s 表失败: %w（%s）", target.Family, target.Name, err, strings.TrimSpace(string(out))))
+			errs = append(errs, fmt.Errorf("failed to delete nftables table %s %s: %w (%s)", target.Family, target.Name, err, strings.TrimSpace(string(out))))
 			continue
 		}
-		c.report("已删除 nftables %s %s 表", target.Family, target.Name)
+		c.report("deleted nftables table %s %s", target.Family, target.Name)
 	}
 	return errors.Join(errs...)
 }
@@ -140,12 +140,12 @@ func (c *nativeNetworkCleaner) cleanNFTables(ctx context.Context, targets []NFTa
 func deleteOneForwardingRule(ipt *iptables.IPTables, target IPTablesTarget) (bool, error) {
 	chains, err := ipt.ListChains(target.Table)
 	if err != nil {
-		return false, fmt.Errorf("列出 %s %s 表链失败: %w", target.Family, target.Table, err)
+		return false, fmt.Errorf("failed to list chains in the %s %s table: %w", target.Family, target.Table, err)
 	}
 	for _, chain := range chains {
 		rules, err := ipt.List(target.Table, chain)
 		if err != nil {
-			return false, fmt.Errorf("列出 %s %s/%s 规则失败: %w", target.Family, target.Table, chain, err)
+			return false, fmt.Errorf("failed to list rules in %s %s/%s: %w", target.Family, target.Table, chain, err)
 		}
 		// `iptables -S <chain>` 的第一行是 `-N <chain>`（用户链）或
 		// `-P <chain> <policy>`（内建链），它们不是规则，不计入 -D 的序号。
@@ -197,14 +197,14 @@ func (c *nativeNetworkCleaner) cleanIPTables(target IPTablesTarget) error {
 		// iptables/ip6tables 未安装（最小化系统、纯 nftables 主机）：没有这个工具
 		// 就没有由它写入的 KUBE-* 链，跳过并记录，不让 reset 因此判为失败。
 		if errors.Is(err, exec.ErrNotFound) {
-			c.report("未找到 %s，跳过 %s %s 表的 %s* 链清理", iptablesCommand(target.Family), target.Family, target.Table, target.Prefix)
+			c.report("%s not found; skipping cleanup of %s* chains in the %s %s table", iptablesCommand(target.Family), target.Family, target.Table, target.Prefix)
 			return nil
 		}
-		return fmt.Errorf("初始化 %s iptables 失败: %w", target.Family, err)
+		return fmt.Errorf("failed to initialize %s iptables: %w", target.Family, err)
 	}
 	chains, err := ipt.ListChains(target.Table)
 	if err != nil {
-		return fmt.Errorf("列出 %s %s 表链失败: %w", target.Family, target.Table, err)
+		return fmt.Errorf("failed to list chains in the %s %s table: %w", target.Family, target.Table, err)
 	}
 	kube := map[string]bool{}
 	for _, chain := range chains {
@@ -247,7 +247,7 @@ func (c *nativeNetworkCleaner) cleanIPTables(target IPTablesTarget) error {
 				next = append(next, chain)
 				continue
 			}
-			c.report("已删除 iptables 链 %s %s/%s", target.Family, target.Table, chain)
+			c.report("deleted iptables chain %s %s/%s", target.Family, target.Table, chain)
 		}
 		if len(next) == len(remaining) {
 			break
@@ -255,7 +255,7 @@ func (c *nativeNetworkCleaner) cleanIPTables(target IPTablesTarget) error {
 		remaining = next
 	}
 	for _, chain := range remaining {
-		errs = append(errs, fmt.Errorf("删除 %s %s/%s 链失败：仍被引用或权限不足", target.Family, target.Table, chain))
+		errs = append(errs, fmt.Errorf("failed to delete chain %s %s/%s: still referenced or insufficient permissions", target.Family, target.Table, chain))
 	}
 	return errors.Join(errs...)
 }
@@ -276,7 +276,7 @@ func (c *nativeNetworkCleaner) cleanIPSets(ctx context.Context, prefixes []strin
 		return nil
 	}
 	if c.Runner == nil {
-		return fmt.Errorf("没有配置命令执行器，无法清理 ipset %s", strings.Join(prefixes, "、"))
+		return fmt.Errorf("no command runner configured; cannot clean up ipset %s", strings.Join(prefixes, ", "))
 	}
 	out, err := c.Runner.Run(ctx, ipsetBinary, "list", "-name")
 	if err != nil {
@@ -285,10 +285,10 @@ func (c *nativeNetworkCleaner) cleanIPSets(ctx context.Context, prefixes []strin
 		// execx 用 %w 包装 os/exec 的错误，errors.Is 能穿透到 exec.ErrNotFound，
 		// 不依赖英文错误文本。
 		if errors.Is(err, exec.ErrNotFound) {
-			c.report("ipset 不可用（未安装），跳过 ipset 清理")
+			c.report("ipset is unavailable (not installed); skipping ipset cleanup")
 			return nil
 		}
-		return fmt.Errorf("列出 ipset 失败: %w", err)
+		return fmt.Errorf("failed to list ipsets: %w", err)
 	}
 	var errs []error
 	for name := range strings.FieldsSeq(string(out)) {
@@ -296,10 +296,10 @@ func (c *nativeNetworkCleaner) cleanIPSets(ctx context.Context, prefixes []strin
 			continue
 		}
 		if _, err := c.Runner.Run(ctx, ipsetBinary, "destroy", name); err != nil {
-			errs = append(errs, fmt.Errorf("删除 ipset %s 失败: %w", name, err))
+			errs = append(errs, fmt.Errorf("failed to delete ipset %s: %w", name, err))
 			continue
 		}
-		c.report("已删除 ipset %s", name)
+		c.report("deleted ipset %s", name)
 	}
 	return errors.Join(errs...)
 }
@@ -314,12 +314,12 @@ func cleanIPVS() error {
 	defer handle.Close()
 	services, err := handle.GetServices()
 	if err != nil {
-		return fmt.Errorf("列出 ipvs 服务失败: %w", err)
+		return fmt.Errorf("failed to list ipvs services: %w", err)
 	}
 	var errs []error
 	for _, service := range services {
 		if err := handle.DelService(service); err != nil {
-			errs = append(errs, fmt.Errorf("删除 ipvs 服务 %s:%d 失败: %w",
+			errs = append(errs, fmt.Errorf("failed to delete ipvs service %s:%d: %w",
 				service.Address, service.Port, err))
 		}
 	}
@@ -331,7 +331,7 @@ func cleanIPVS() error {
 func (c *nativeNetworkCleaner) cleanLinks(ctx context.Context, targets NetworkTargets) error {
 	links, err := netlink.LinkList()
 	if err != nil {
-		return fmt.Errorf("列出网络接口失败: %w", err)
+		return fmt.Errorf("failed to list network interfaces: %w", err)
 	}
 	var errs []error
 	for _, link := range links {
@@ -348,10 +348,10 @@ func (c *nativeNetworkCleaner) cleanLinks(ctx context.Context, targets NetworkTa
 			}
 		}
 		if err := netlink.LinkDel(link); err != nil {
-			errs = append(errs, fmt.Errorf("删除网络接口 %s 失败: %w", name, err))
+			errs = append(errs, fmt.Errorf("failed to delete network interface %s: %w", name, err))
 			continue
 		}
-		c.report("已删除网络接口 %s", name)
+		c.report("deleted network interface %s", name)
 	}
 	return errors.Join(errs...)
 }
@@ -367,7 +367,7 @@ func deleteRoutesVia(index int) error {
 		}
 		for i := range routes {
 			if err := netlink.RouteDel(&routes[i]); err != nil {
-				errs = append(errs, fmt.Errorf("删除路由 %s 失败: %w", routes[i].Dst, err))
+				errs = append(errs, fmt.Errorf("failed to delete route %s: %w", routes[i].Dst, err))
 			}
 		}
 	}

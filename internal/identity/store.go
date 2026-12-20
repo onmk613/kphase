@@ -49,33 +49,33 @@ func (s *Store) FilePath() string {
 func (s *Store) Load() (*clusterconfig.NodeConfig, error) {
 	path := s.FilePath()
 	if link, err := isSymlink(path); err != nil {
-		return nil, fmt.Errorf("检查本机身份文件 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to inspect local identity file %s: %w", path, err)
 	} else if link {
-		return nil, fmt.Errorf("本机身份文件 %s 是符号链接，拒绝读取", path)
+		return nil, fmt.Errorf("local identity file %s is a symlink; refusing to read", path)
 	}
 	f, err := openNoFollow(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("打开本机身份文件 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to open local identity file %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
 
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("读取本机身份文件 %s 属性失败: %w", path, err)
+		return nil, fmt.Errorf("failed to stat local identity file %s: %w", path, err)
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("本机身份文件 %s 不是普通文件", path)
+		return nil, fmt.Errorf("local identity file %s is not a regular file", path)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("读取本机身份文件 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to read local identity file %s: %w", path, err)
 	}
 	n, err := clusterconfig.LoadNodeConfig(data)
 	if err != nil {
-		return nil, fmt.Errorf("解析本机身份文件 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to parse local identity file %s: %w", path, err)
 	}
 	return n, nil
 }
@@ -88,10 +88,10 @@ func (s *Store) Load() (*clusterconfig.NodeConfig, error) {
 // 符号链接检查先于任何 chmod：不能沿着软链去改别处的目录权限。
 func (s *Store) Save(n *clusterconfig.NodeConfig) error {
 	if n == nil {
-		return fmt.Errorf("node config 为空，拒绝写入")
+		return fmt.Errorf("node config is empty; refusing to write")
 	}
 	if strings.TrimSpace(n.NodeName) == "" {
-		return fmt.Errorf("node config 缺少 nodeName，拒绝写入")
+		return fmt.Errorf("node config has no nodeName; refusing to write")
 	}
 	if n.HostName == "" {
 		n.HostName = n.NodeName
@@ -99,35 +99,35 @@ func (s *Store) Save(n *clusterconfig.NodeConfig) error {
 	dir := s.dir()
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("创建目录 %s 失败: %w", dir, err)
+			return fmt.Errorf("failed to create directory %s: %w", dir, err)
 		}
 		// MkdirAll 受 umask 影响，创建后显式收紧（只对本次新建的目录）。
 		if err := os.Chmod(dir, 0o700); err != nil {
-			return fmt.Errorf("设置目录 %s 权限失败: %w", dir, err)
+			return fmt.Errorf("failed to set permissions on directory %s: %w", dir, err)
 		}
 	}
 	di, err := os.Lstat(dir)
 	if err != nil {
-		return fmt.Errorf("检查目录 %s 失败: %w", dir, err)
+		return fmt.Errorf("failed to inspect directory %s: %w", dir, err)
 	}
 	if di.Mode()&fs.ModeSymlink != 0 || !di.IsDir() {
-		return fmt.Errorf("%s 不是普通目录，拒绝写入本机身份", dir)
+		return fmt.Errorf("%s is not a regular directory; refusing to write local identity", dir)
 	}
 
 	path := s.FilePath()
 	if link, err := isSymlink(path); err != nil {
-		return fmt.Errorf("检查本机身份文件 %s 失败: %w", path, err)
+		return fmt.Errorf("failed to inspect local identity file %s: %w", path, err)
 	} else if link {
-		return fmt.Errorf("本机身份文件 %s 是符号链接，拒绝写入", path)
+		return fmt.Errorf("local identity file %s is a symlink; refusing to write", path)
 	}
 
 	data, err := clusterconfig.MarshalNodeConfig(n)
 	if err != nil {
-		return fmt.Errorf("序列化本机身份失败: %w", err)
+		return fmt.Errorf("failed to marshal local identity: %w", err)
 	}
 
 	if err := fsutil.WriteFileAtomic(path, data, 0o600); err != nil {
-		return fmt.Errorf("写入本机身份 %s 失败: %w", path, err)
+		return fmt.Errorf("failed to write local identity %s: %w", path, err)
 	}
 	return nil
 }

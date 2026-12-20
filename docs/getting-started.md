@@ -242,10 +242,8 @@ kphase status                           # 本机状态：身份（配置名/Node
 
 | 要做的事 | 看哪里 |
 |---|---|
-| 改 `cluster.yaml` 并让节点生效（`node repair`） | [`operations.md`](operations.md) §3 |
-| 版本变更（appliance 模式：换版本 = 新建集群） | [`operations.md`](operations.md) §4 |
-| 节点下线、`reset`、彻底清理 | [`operations.md`](operations.md) §5、[`cli-reference.md`](cli-reference.md) §10 |
-| 证书巡检与续期 | [`cli-reference.md`](cli-reference.md) §6 |
+| 节点下线、`reset`、彻底清理 |[`cli-reference.md`](cli-reference.md)|
+| 证书巡检与续期 | [`cli-reference.md`](cli-reference.md)|
 | 造包/补物料/校验归档 | [`offline-artifact.md`](offline-artifact.md) |
 | 每条命令的参数与报错 | [`cli-reference.md`](cli-reference.md) |
 | 配置字段与常见坑 | [`cluster-config.md`](cluster-config.md) |

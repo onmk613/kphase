@@ -102,7 +102,7 @@ type harness struct {
 	servingPEM []byte
 }
 
-func clusterForTest(mode string) *clusterconfig.Cluster {
+func clusterForTest() *clusterconfig.Cluster {
 	c := &clusterconfig.Cluster{}
 	c.Cluster.Hosts = []clusterconfig.Host{
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster, clusterconfig.RoleWorker}},
@@ -112,9 +112,9 @@ func clusterForTest(mode string) *clusterconfig.Cluster {
 	return c
 }
 
-func newHarness(t *testing.T, mode, node string, withArtifact bool) *harness {
+func newHarness(t *testing.T, node string, withArtifact bool) *harness {
 	t.Helper()
-	cluster := clusterForTest(mode)
+	cluster := clusterForTest()
 	host, ok := cluster.Cluster.Hosts.FindHost(node)
 	if !ok {
 		t.Fatalf("节点 %s 不在配置里", node)
@@ -249,7 +249,7 @@ func TestPhaseIsRegistered(t *testing.T) {
 }
 
 func TestRunWritesFilesAndCheckBecomesDone(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 	ctx := context.Background()
 
@@ -325,7 +325,7 @@ func TestRunWritesFilesAndCheckBecomesDone(t *testing.T) {
 func TestMasterWaitsOnlyForLocalHealth(t *testing.T) {
 	// master 的 kubelet 只等本机 healthz（注册由 mark-control-plane 确认），
 	// Run 不查询 Node Ready。
-	h := newHarness(t, "staticpod", "m1", true)
+	h := newHarness(t, "m1", true)
 	h.node.Ready["m1"] = false
 	if err := h.phase.Run(context.Background(), h.pc); err != nil {
 		t.Fatalf("master 不应等待 Node Ready: %v", err)
@@ -337,7 +337,7 @@ func TestMasterWaitsOnlyForLocalHealth(t *testing.T) {
 
 // TestDescribeDryRunIsReadOnly：dry-run 预览只读——不写文件、不动服务、不等待。
 func TestDescribeDryRunIsReadOnly(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 
 	lines, err := h.phase.DescribeDryRun(context.Background(), h.pc)
@@ -345,7 +345,7 @@ func TestDescribeDryRunIsReadOnly(t *testing.T) {
 		t.Fatalf("DescribeDryRun: %v", err)
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"kubelet 二进制", kubeletpkg.UnitName, "重启", "serving CSR"} {
+	for _, want := range []string{"kubelet binary", kubeletpkg.UnitName, "restart", "serving CSR"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("预览应包含 %q：%v", want, lines)
 		}
@@ -362,7 +362,7 @@ func TestDescribeDryRunIsReadOnly(t *testing.T) {
 }
 
 func TestMasterDoesNotNeedBootstrapFile(t *testing.T) {
-	h := newHarness(t, "binary", "m1", true)
+	h := newHarness(t, "m1", true)
 	// 故意不创建 kubelet.conf：master 的 kubelet.conf 由 kubeconfig 阶段直签。
 	if err := h.phase.Run(context.Background(), h.pc); err != nil {
 		t.Fatalf("master 不应等待 bootstrap: %v", err)
@@ -370,7 +370,7 @@ func TestMasterDoesNotNeedBootstrapFile(t *testing.T) {
 }
 
 func TestWorkerWaitsForBootstrapBeforeNodeReady(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	err := h.phase.Run(context.Background(), h.pc)
 	if err == nil {
 		t.Fatal("worker 在 kubelet.conf 出现前不应成功")
@@ -389,7 +389,7 @@ func TestWorkerWaitsForBootstrapBeforeNodeReady(t *testing.T) {
 }
 
 func TestNodeNeverReadyTimesOutWithNodeAndHealthEndpoint(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 	h.node.Ready["w1"] = false
 	h.phase.Health = failHealth{err: errors.New("connection refused")}
@@ -410,7 +410,7 @@ func TestNodeNeverReadyTimesOutWithNodeAndHealthEndpoint(t *testing.T) {
 }
 
 func TestMasterLocalHealthTimesOut(t *testing.T) {
-	h := newHarness(t, "binary", "m1", true)
+	h := newHarness(t, "m1", true)
 	h.phase.Health = failHealth{err: errors.New("connection refused")}
 	err := h.phase.Run(context.Background(), h.pc)
 	if err == nil || !strings.Contains(err.Error(), "connection refused") {
@@ -419,7 +419,7 @@ func TestMasterLocalHealthTimesOut(t *testing.T) {
 }
 
 func TestServiceRestartFailureRollsBackFiles(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 
 	// 上一次安装留下的配置内容与新渲染结果不同。
@@ -435,7 +435,7 @@ func TestServiceRestartFailureRollsBackFiles(t *testing.T) {
 	if err == nil {
 		t.Fatal("服务启动失败必须让 Run 失败")
 	}
-	if !strings.Contains(err.Error(), "已回滚") {
+	if !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("错误应说明已回滚: %v", err)
 	}
 	got, readErr := os.ReadFile(h.pc.Paths.KubeletConfig())
@@ -459,7 +459,7 @@ func TestServiceRestartFailureRollsBackFiles(t *testing.T) {
 }
 
 func TestInstallFailureStopsBeforeWritingFiles(t *testing.T) {
-	h := newHarness(t, "binary", "w1", false) // 没有导入物料 / no artifact imported
+	h := newHarness(t, "w1", false) // 没有导入物料 / no artifact imported
 	h.writeBootstrapOutput(t)
 	err := h.phase.Run(context.Background(), h.pc)
 	if err == nil {
@@ -474,7 +474,7 @@ func TestInstallFailureStopsBeforeWritingFiles(t *testing.T) {
 }
 
 func TestCheckDetectsBinaryDrift(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 	ctx := context.Background()
 	if err := h.phase.Run(ctx, h.pc); err != nil {
@@ -501,7 +501,7 @@ func TestCheckDetectsBinaryDrift(t *testing.T) {
 }
 
 func TestCheckDetectsMissingNodeClient(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 	ctx := context.Background()
 	if err := h.phase.Run(ctx, h.pc); err != nil {
@@ -524,7 +524,7 @@ func TestCheckDetectsMissingNodeClient(t *testing.T) {
 // TestRunApprovesPendingServingCSRs：master 上 Run 审批积压的 serving CSR，并在
 // 本机 serving 证书由集群 CA 签发后结束；审批不通过的 CSR 以原因告警。
 func TestRunApprovesPendingServingCSRs(t *testing.T) {
-	h := newHarness(t, "binary", "m1", true)
+	h := newHarness(t, "m1", true)
 	// 本机 serving 证书还是自签的：CSR 批准后 kubelet 才会拿到 CA 签发的证书。
 	servingCert := h.pc.Paths.Kubelet() + "/pki/kubelet-server-current.pem"
 	if err := os.Remove(servingCert); err != nil {
@@ -547,12 +547,12 @@ func TestRunApprovesPendingServingCSRs(t *testing.T) {
 	if h.node.ApproveCalls == 0 {
 		t.Fatal("master 上必须尝试审批 serving CSR")
 	}
-	if n := h.report.warnCount("未通过校验"); n == 0 {
+	if n := h.report.warnCount("failed validation"); n == 0 {
 		t.Fatalf("未通过校验的 CSR 必须以原因告警：%v", h.report.msg)
 	}
 	// 证书已按 kubelet 的真实布局落盘（kubelet-server-current.pem）：不能再告警
 	// “没有由集群 CA 签发”，否则会掩盖真正的签发失败。
-	if n := h.report.warnCount("没有由集群 CA 签发"); n != 0 {
+	if n := h.report.warnCount("was not issued by the cluster CA"); n != 0 {
 		t.Fatalf("证书已签发时不应告警未签发：%v", h.report.msg)
 	}
 }
@@ -560,7 +560,7 @@ func TestRunApprovesPendingServingCSRs(t *testing.T) {
 // TestRunWarnsWhenServingCSRStaysPending：worker 上证书未签发时 Run 必须告警并
 // 指向 master；审批是 master 的外部动作，worker 本地配置完成后 Check 视为收敛。
 func TestRunWarnsWhenServingCSRStaysPending(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 	if err := os.Remove(h.pc.Paths.Kubelet() + "/pki/kubelet-server-current.pem"); err != nil {
 		t.Fatal(err)
@@ -568,7 +568,7 @@ func TestRunWarnsWhenServingCSRStaysPending(t *testing.T) {
 	if err := h.phase.Run(context.Background(), h.pc); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if n := h.report.warnCount("master 审批"); n == 0 {
+	if n := h.report.warnCount("approved by a master"); n == 0 {
 		t.Fatalf("serving 证书未签发时必须告警并指向 master：%v", h.report.msg)
 	}
 	done, err := h.phase.Check(context.Background(), h.pc)
@@ -583,7 +583,7 @@ func TestRunWarnsWhenServingCSRStaysPending(t *testing.T) {
 // TestWorkerWithoutApprovalPermissionOnlyWarns：worker 只有 kubelet.conf 身份，
 // 统计/审批 CSR 会被拒绝；Run 不能因此失败，也不能进入等待，而是告警指向 master。
 func TestWorkerWithoutApprovalPermissionOnlyWarns(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 	if err := os.Remove(h.pc.Paths.Kubelet() + "/pki/kubelet-server-current.pem"); err != nil {
 		t.Fatal(err)
@@ -592,7 +592,7 @@ func TestWorkerWithoutApprovalPermissionOnlyWarns(t *testing.T) {
 	if err := h.phase.Run(context.Background(), h.pc); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if n := h.report.warnCount("master 审批"); n == 0 {
+	if n := h.report.warnCount("approved by a master"); n == 0 {
 		t.Fatalf("worker 无审批权限时必须告警并指向 master：%v", h.report.msg)
 	}
 	if h.node.ApproveCalls != 0 {
@@ -621,7 +621,7 @@ func TestKubeletFlagsUseBootstrapForWorkersAndDirectForMasters(t *testing.T) {
 		{node: "w1", master: false, wantBoot: true},
 	} {
 		t.Run(tc.node, func(t *testing.T) {
-			cluster := clusterForTest("binary")
+			cluster := clusterForTest()
 			host, _ := cluster.Cluster.Hosts.FindHost(tc.node)
 			paths := constants.Paths{Root: t.TempDir()}
 			rc := &render.Context{Cluster: cluster, Host: host, BOM: bom.MustLoad(), Paths: paths, Release: bom.MustLoad().Release}
@@ -706,7 +706,7 @@ func listFiles(t *testing.T, dir string) []string {
 }
 
 func TestSwitchKubeletToLocalProxy(t *testing.T) {
-	h := newHarness(t, "staticpod", "w1", false)
+	h := newHarness(t, "w1", false)
 	path := h.pc.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -740,7 +740,7 @@ users:
 }
 
 func TestNeedLocalProxySwitch(t *testing.T) {
-	h := newHarness(t, "staticpod", "w1", false)
+	h := newHarness(t, "w1", false)
 	path := h.pc.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -800,7 +800,7 @@ users:
 // TestSwitchKubeletToControlPlaneEndpoint 覆盖 externalEndpoints 模式下改
 // LB 的 IP/端口后，存量 worker 的 kubelet.conf 必须改指新入口。
 func TestSwitchKubeletToControlPlaneEndpoint(t *testing.T) {
-	h := newHarness(t, "staticpod", "w1", false)
+	h := newHarness(t, "w1", false)
 	h.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
 	path := h.writeKubeletKubeconfig(t, "https://10.0.0.1:6443")
 
@@ -829,13 +829,13 @@ func TestSwitchKubeletToControlPlaneEndpoint(t *testing.T) {
 // TestControlPlaneSwitchOnlyForExternalWorkers 固定切换的适用范围：
 // 本地代理模式（externalEndpoints 为空）和 master 都不走这条路径。
 func TestControlPlaneSwitchOnlyForExternalWorkers(t *testing.T) {
-	worker := newHarness(t, "staticpod", "w1", false)
+	worker := newHarness(t, "w1", false)
 	worker.writeKubeletKubeconfig(t, "https://10.0.0.1:6443")
 	if worker.phase.needControlPlaneSwitch(worker.pc) {
 		t.Fatal("本地代理模式下 kubelet.conf 应指向 127.0.0.1，不应走外部入口切换")
 	}
 
-	master := newHarness(t, "binary", "m1", false)
+	master := newHarness(t, "m1", false)
 	master.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
 	master.writeKubeletKubeconfig(t, "https://127.0.0.1:6443")
 	if master.phase.needControlPlaneSwitch(master.pc) {
@@ -847,7 +847,7 @@ func TestControlPlaneSwitchOnlyForExternalWorkers(t *testing.T) {
 // kubelet.conf 还是旧入口时，Run 必须在等待 Ready 之前改指新入口并重启
 // kubelet；否则旧入口失效后 repair 会卡在等待里。
 func TestRunSwitchesWorkerToNewExternalEndpoint(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
 	path := h.writeKubeletKubeconfig(t, "https://10.0.0.1:6443")
 
@@ -871,7 +871,7 @@ func TestRunSwitchesWorkerToNewExternalEndpoint(t *testing.T) {
 // 只修改当前 context 对应 cluster 的 server：TLS/代理等 kubeconfig 字段、
 // 其它 context/user 与文件权限都必须原样保留。
 func TestSwitchKubeletEndpointPreservesKubeconfigCustomizations(t *testing.T) {
-	h := newHarness(t, "staticpod", "w1", false)
+	h := newHarness(t, "w1", false)
 	h.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
 
 	path := h.pc.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
@@ -946,7 +946,7 @@ users:
 // TestLocalProxySwitchFollowsConfiguredPort 固定本地代理端口跟随
 // controlPlane.apiServer.port。
 func TestLocalProxySwitchFollowsConfiguredPort(t *testing.T) {
-	h := newHarness(t, "staticpod", "w1", false)
+	h := newHarness(t, "w1", false)
 	h.pc.Cluster.ControlPlane.APIServer.Port = 16443
 	path := h.writeKubeletKubeconfig(t, "https://10.0.0.1:16443")
 
@@ -970,7 +970,7 @@ func TestLocalProxySwitchFollowsConfiguredPort(t *testing.T) {
 // kubelet.conf 还指着旧本地代理端口时，Run 必须在等待 Ready 之前切换，
 // 否则 Node 永远不 Ready，流程卡在 wait。
 func TestRunSwitchesLocalProxyPortBeforeWait(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.pc.Cluster.ControlPlane.APIServer.Port = 16443
 	path := h.writeKubeletKubeconfig(t, "https://127.0.0.1:6443")
 
@@ -991,7 +991,7 @@ func TestRunSwitchesLocalProxyPortBeforeWait(t *testing.T) {
 }
 
 func TestWaitLocalProxyReady(t *testing.T) {
-	h := newHarness(t, "staticpod", "w1", false)
+	h := newHarness(t, "w1", false)
 	h.phase.Health = failHealth{err: errors.New("haproxy down")}
 	h.phase.WaitKnobs = phase.WaitKnobs{
 		Timeout: 5 * time.Millisecond, Interval: time.Millisecond,
@@ -1009,7 +1009,7 @@ func TestWaitLocalProxyReady(t *testing.T) {
 // TestPatchUpgradeRestartsKubelet：release 变了（二进制换了）即使配置未变，
 // Check 也为 false、Run 必须 restart kubelet；同 release 幂等重跑不重启。
 func TestPatchUpgradeRestartsKubelet(t *testing.T) {
-	h := newHarness(t, "binary", "w1", true)
+	h := newHarness(t, "w1", true)
 	h.writeBootstrapOutput(t)
 	ctx := context.Background()
 	if err := h.phase.Run(ctx, h.pc); err != nil {

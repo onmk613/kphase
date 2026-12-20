@@ -79,11 +79,11 @@ func superAdminClient(c *phase.Context) (kubernetes.Interface, error) {
 	}
 	cfg, err := clientcmd.BuildConfigFromFlags("", path)
 	if err != nil {
-		return nil, fmt.Errorf("cluster-init: 读取 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("cluster-init: failed to read %s: %w", path, err)
 	}
 	cli, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("cluster-init: 用 %s 构造客户端失败: %w", path, err)
+		return nil, fmt.Errorf("cluster-init: failed to build client from %s: %w", path, err)
 	}
 	return cli, nil
 }
@@ -91,7 +91,7 @@ func superAdminClient(c *phase.Context) (kubernetes.Interface, error) {
 // resources 渲染资源集合。
 func (p *Phase) resources(c *phase.Context) (*clusterops.ResourceSet, error) {
 	if c.Cluster == nil {
-		return nil, fmt.Errorf("cluster-init: 缺少集群配置")
+		return nil, fmt.Errorf("cluster-init: cluster configuration is missing")
 	}
 	return clusterops.Build(clusterops.Options{
 		Cluster:          c.Cluster,
@@ -126,7 +126,7 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	lines := []string{fmt.Sprintf("将收敛 %d 个集群级对象（%s）", len(rs.Names()), rs.Summary())}
+	lines := []string{fmt.Sprintf("will converge %d cluster-level objects (%s)", len(rs.Names()), rs.Summary())}
 	for _, name := range rs.Names() {
 		lines = append(lines, "  "+name)
 	}
@@ -135,7 +135,7 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 		return nil, err
 	}
 	if done {
-		lines = append(lines, "全部对象已与期望一致")
+		lines = append(lines, "all objects match desired state")
 	}
 	return lines, nil
 }

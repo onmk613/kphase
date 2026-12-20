@@ -82,7 +82,7 @@ func (p *Phase) Applies(c *phase.Context) bool {
 // desiredSpec 渲染本节点的期望状态。
 func (p *Phase) desiredSpec(c *phase.Context) (*render.Spec, error) {
 	if c.Cluster == nil || c.Host == nil {
-		return nil, fmt.Errorf("缺少集群配置或节点身份，无法渲染 kubelet 的期望状态")
+		return nil, fmt.Errorf("cannot render desired kubelet state: cluster configuration or node identity is missing")
 	}
 	return phase.DesiredSpec(c)
 }
@@ -90,11 +90,11 @@ func (p *Phase) desiredSpec(c *phase.Context) (*render.Spec, error) {
 // Check 表示 kubelet 是否已安装、运行并完成注册。
 func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	if pending := phase.HasPendingRestart(c, restartMarkerName); pending {
-		c.Reporter().Debugf("kubelet 有待完成的重启，需要重跑")
+		c.Reporter().Debugf("kubelet has an unfinished restart; rerun the phase")
 		return false, nil
 	}
 	if patchUpgrade(c) {
-		c.Reporter().Debugf("release 变化（%s → %s）：kubelet 二进制已变化，需要重启以加载新二进制", c.PreviousRelease, c.Release)
+		c.Reporter().Debugf("release changed (%s -> %s): kubelet binary changed; restart to load the new binary", c.PreviousRelease, c.Release)
 		return false, nil
 	}
 	spec, err := p.desiredSpec(c)
@@ -102,10 +102,10 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return false, err
 	}
 	if len(kubeletpkg.DesiredFiles(spec)) == 0 {
-		return false, fmt.Errorf("渲染结果里没有 kubelet 的文件：请检查 internal/render 的 kubelet builder 是否适用于本节点")
+		return false, fmt.Errorf("rendered spec has no kubelet files: check that the kubelet builder in internal/render applies to this node")
 	}
 	if _, ok := c.Self(); !ok {
-		return false, fmt.Errorf("无法确定本机在集群配置中的条目，kubelet 需要节点身份")
+		return false, fmt.Errorf("cannot resolve this host in the cluster configuration; kubelet requires a node identity")
 	}
 	installer := p.installer(c)
 	sm := p.serviceManager(c)
@@ -117,7 +117,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 			return false, err
 		}
 		// worker 在 TLS Bootstrap 完成前没有可用的 kubeconfig，这属于“还没完成”。
-		c.Reporter().Debugf("尚未取得 Kubernetes 客户端（%v），按未完成处理", err)
+		c.Reporter().Debugf("Kubernetes client not available yet (%v); treating as incomplete", err)
 		return false, nil
 	}
 	done, err := kubeletpkg.Check(ctx, kubeletpkg.CheckOptions{
@@ -134,11 +134,11 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	}
 	if done {
 		if p.needLocalProxySwitch(c) {
-			c.Reporter().Debugf("kubelet 仍在用引导入口，未切换到本地代理；下次 repair 会重试")
+			c.Reporter().Debugf("kubelet is still using the bootstrap endpoint and has not switched to the local proxy; the next repair will retry")
 			return false, nil
 		}
 		if p.needControlPlaneSwitch(c) {
-			c.Reporter().Debugf("kubelet 仍指向旧的控制面入口；下次 repair 会重试")
+			c.Reporter().Debugf("kubelet still points to the old control plane endpoint; the next repair will retry")
 			return false, nil
 		}
 		converged, err := p.servingTLSConverged(ctx, c)
@@ -171,7 +171,7 @@ func (p *Phase) servingTLSConverged(ctx context.Context, c *phase.Context) (bool
 		if !master && p.servingAcknowledged {
 			return true, nil
 		}
-		c.Reporter().Debugf("kubelet serving 证书尚未由集群 CA 签发（serving CSR 待审批），需要重跑")
+		c.Reporter().Debugf("kubelet serving certificate has not been issued by the cluster CA yet (serving CSR pending approval); rerun the phase")
 		return false, nil
 	}
 	if !master {
@@ -184,47 +184,47 @@ func (p *Phase) servingTLSConverged(ctx context.Context, c *phase.Context) (bool
 	n, err := nc.PendingServingCSRs(ctx)
 	if err != nil {
 		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
-			c.Reporter().Debugf("当前凭据不能统计 serving CSR（%v），跳过集群级检查", err)
+			c.Reporter().Debugf("current credentials cannot count serving CSRs (%v); skipping cluster-wide check", err)
 			return true, nil
 		}
 		return false, err
 	}
 	if n > 0 {
-		c.Reporter().Debugf("集群里有 %d 个 kubelet serving CSR 等待审批，需要重跑以审批", n)
+		c.Reporter().Debugf("cluster has %d kubelet serving CSRs awaiting approval; rerun the phase to approve them", n)
 		return false, nil
 	}
 	return true, nil
 }
 
 // DescribeDryRun 实现 phase.DryRunDescriber：只读预览将要安装/写入/重启什么。
-func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string, error) {
+func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, error) {
 	spec, err := p.desiredSpec(c)
 	if err != nil {
 		return nil, err
 	}
 	changes := p.changes(c, kubeletSpec(spec))
-	lines := []string{fmt.Sprintf("将安装 kubelet 二进制（release %s）到 %s", c.Release, kubeletpkg.BinaryInstallPath)}
+	lines := []string{fmt.Sprintf("will install kubelet binary (release %s) to %s", c.Release, kubeletpkg.BinaryInstallPath)}
 	if len(changes) == 0 {
-		lines = append(lines, "kubelet 文件与期望一致，无需写入")
+		lines = append(lines, "kubelet files match the desired state; nothing to write")
 	}
 	for _, ch := range changes {
-		lines = append(lines, fmt.Sprintf("将写入 %s（%04o，%s）", ch.File.Path, ch.File.Mode, ch.File.OnChange))
+		lines = append(lines, fmt.Sprintf("will write %s (%04o, %s)", ch.File.Path, ch.File.Mode, ch.File.OnChange))
 	}
 	switch {
 	case len(changes) > 0 || phase.HasPendingRestart(c, restartMarkerName):
-		lines = append(lines, fmt.Sprintf("将重启 %s（文件变化或上一次重启未完成）", kubeletpkg.UnitName))
+		lines = append(lines, fmt.Sprintf("will restart %s (file changes or previous restart incomplete)", kubeletpkg.UnitName))
 	case patchUpgrade(c):
-		lines = append(lines, fmt.Sprintf("将重启 %s（release 变化：二进制已变化）", kubeletpkg.UnitName))
+		lines = append(lines, fmt.Sprintf("will restart %s (release changed: binary changed)", kubeletpkg.UnitName))
 	default:
-		lines = append(lines, fmt.Sprintf("%s 已在运行且文件未变化，不重启", kubeletpkg.UnitName))
+		lines = append(lines, fmt.Sprintf("%s is already running with unchanged files; not restarting", kubeletpkg.UnitName))
 	}
 	if p.needLocalProxySwitch(c) {
-		lines = append(lines, "将把 kubelet.conf 改指本地代理 "+phase.LocalAPIEndpoint(c)+" 并重启 kubelet")
+		lines = append(lines, "will point kubelet.conf at the local proxy "+phase.LocalAPIEndpoint(c)+" and restart kubelet")
 	}
 	if p.needControlPlaneSwitch(c) {
-		lines = append(lines, "将把 kubelet.conf 改指新的控制面入口 "+controlPlaneEndpoint(c)+" 并重启 kubelet")
+		lines = append(lines, "will point kubelet.conf at the new control plane endpoint "+controlPlaneEndpoint(c)+" and restart kubelet")
 	}
-	lines = append(lines, "将等待 kubelet 就绪并审批 kubelet serving CSR（需要 admin 凭据）")
+	lines = append(lines, "will wait for kubelet to be ready and approve kubelet serving CSRs (requires admin credentials)")
 	return lines, nil
 }
 
@@ -237,11 +237,11 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 	if len(kubeletpkg.DesiredFiles(spec)) == 0 {
-		return fmt.Errorf("渲染结果里没有 kubelet 的文件：请检查 internal/render 的 kubelet builder 是否适用于本节点")
+		return fmt.Errorf("rendered spec has no kubelet files: check that the kubelet builder in internal/render applies to this node")
 	}
 	host, ok := c.Self()
 	if !ok {
-		return fmt.Errorf("无法确定本机在集群配置中的条目，kubelet 需要节点身份")
+		return fmt.Errorf("cannot resolve this host in the cluster configuration; kubelet requires a node identity")
 	}
 	installer := p.installer(c)
 	sm := p.serviceManager(c)
@@ -253,9 +253,9 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 	if binaryChanged {
-		report.Infof("kubelet 二进制已安装：%s", dir)
+		report.Infof("kubelet binary installed: %s", dir)
 	} else {
-		report.Infof("kubelet 二进制已是期望内容：%s", dir)
+		report.Infof("kubelet binary already matches the desired content: %s", dir)
 	}
 
 	// 2. 期望文件：只写本 phase 拥有的 kubelet 文件，改动前先备份。
@@ -269,21 +269,21 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		// 先落标记再写文件：kubelet 只在启动时读 kubeconfig/unit，
 		// 写完未重启的窗口必须让下一次 Check 看见。
 		if err := phase.WriteRestartMarker(c, restartMarkerName, []string{kubeletpkg.UnitName},
-			"kubelet 文件或二进制已更新，等待 kubelet 重启"); err != nil {
+			"kubelet files or binary updated; waiting for kubelet restart"); err != nil {
 			return err
 		}
 	}
 	if len(changes) == 0 {
-		report.Infof("kubelet 文件与期望一致，无需变更")
+		report.Infof("kubelet files match the desired state; no changes needed")
 	} else {
 		applied, err := render.ApplyChanges(changes, c.Paths, c.Clock(), report)
 		p.remember(applied)
 		if err != nil {
 			rbErr := p.rollbackFiles(c, sm)
 			if rbErr != nil {
-				return fmt.Errorf("写入 kubelet 文件失败: %w；回滚也失败: %v", err, rbErr)
+				return fmt.Errorf("failed to write kubelet files: %w; rollback also failed: %v", err, rbErr)
 			}
-			return fmt.Errorf("写入 kubelet 文件失败（已回滚）: %w", err)
+			return fmt.Errorf("failed to write kubelet files (rolled back): %w", err)
 		}
 	}
 
@@ -311,9 +311,9 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if p.needControlPlaneSwitch(c) {
 		if p.switchKubeletToControlPlaneEndpoint(c) {
 			if err := sm.Restart(ctx, kubeletpkg.UnitName); err != nil {
-				return fmt.Errorf("切换 kubelet 到控制面入口后重启失败: %w", err)
+				return fmt.Errorf("failed to restart kubelet after switching to the control plane endpoint: %w", err)
 			}
-			c.Reporter().Infof("kubelet 已重启以使用新的控制面入口")
+			c.Reporter().Infof("kubelet restarted to use the new control plane endpoint")
 		}
 	}
 
@@ -332,14 +332,14 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	} else if switched {
 		if err := p.wait(ctx, c, c.NodeName(), host.IsMaster(), clientFn); err != nil {
-			return fmt.Errorf("切换本地代理后等待 kubelet 就绪失败: %w", err)
+			return fmt.Errorf("failed to wait for kubelet readiness after switching to the local proxy: %w", err)
 		}
 	}
 
 	// 6. worker 完成 TLS Bootstrap 后 bootstrap-kubelet.conf 不再需要；
 	// 它含明文 join token，2h 有效期内落到备份/镜像里就是可用凭证。
 	if err := p.cleanupBootstrapKubeconfig(c); err != nil {
-		report.Warnf("清理 bootstrap-kubelet.conf 失败：%v", err)
+		report.Warnf("failed to clean up bootstrap-kubelet.conf: %v", err)
 	}
 	if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
 		return err
@@ -398,7 +398,7 @@ func (p *Phase) cleanupBootstrapKubeconfig(c *phase.Context) error {
 	if err := os.Remove(bootstrap); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	c.Reporter().Infof("已删除 %s（TLS Bootstrap 已完成，避免残留 join token）", bootstrap)
+	c.Reporter().Infof("removed %s (TLS Bootstrap is complete; prevents a leftover join token)", bootstrap)
 	return nil
 }
 
@@ -407,32 +407,32 @@ func (p *Phase) ensureService(ctx context.Context, c *phase.Context, sm systemd.
 	unitContent, hasUnit := kubeletpkg.UnitFile(spec, c.Paths)
 	if hasUnit {
 		if err := sm.Enable(ctx, kubeletpkg.UnitName); err != nil {
-			return p.failKubelet(c, sm, fmt.Errorf("启用 %s 失败: %w", kubeletpkg.UnitName, err))
+			return p.failKubelet(c, sm, fmt.Errorf("failed to enable %s: %w", kubeletpkg.UnitName, err))
 		}
 		// 文件没变且服务在运行时不重启：install 的幂等重跑（ActionSync）不应
 		// 无谓地打断 kubelet。
 		active, activeErr := sm.IsActive(ctx, kubeletpkg.UnitName)
 		if restartNeeded || activeErr != nil || !active {
 			if err := sm.Restart(ctx, kubeletpkg.UnitName); err != nil {
-				return p.failKubelet(c, sm, fmt.Errorf("启动 %s 失败: %w", kubeletpkg.UnitName, err))
+				return p.failKubelet(c, sm, fmt.Errorf("failed to start %s: %w", kubeletpkg.UnitName, err))
 			}
-			report.Infof("%s 已启动（%d 字节的 unit 来自渲染结果）", kubeletpkg.UnitName, len(unitContent))
+			report.Infof("%s started (unit of %d bytes from the rendered spec)", kubeletpkg.UnitName, len(unitContent))
 		} else {
-			report.Debugf("%s 已在运行且文件未变化，不重启", kubeletpkg.UnitName)
+			report.Debugf("%s is already running with unchanged files; not restarting", kubeletpkg.UnitName)
 		}
 		return nil
 	}
 	// kubelet builder 与 phase 使用同一个 IsWorker 谓词，Spec 里必然有 unit；
 	// 走到这里说明调用方注入了不完整的 Spec。
-	return fmt.Errorf("渲染结果里没有 %s：kubelet builder 必须为本节点生成 unit", kubeletpkg.UnitName)
+	return fmt.Errorf("rendered spec has no %s: the kubelet builder must generate a unit for this node", kubeletpkg.UnitName)
 }
 
 // failKubelet 在服务动作失败时回滚已写文件，并把回滚结果拼进错误。
 func (p *Phase) failKubelet(c *phase.Context, sm systemd.ServiceManager, err error) error {
 	if rbErr := p.rollbackFiles(c, sm); rbErr != nil {
-		return fmt.Errorf("%w；回滚也失败: %v", err, rbErr)
+		return fmt.Errorf("%w; rollback also failed: %v", err, rbErr)
 	}
-	return fmt.Errorf("%w（已回滚）", err)
+	return fmt.Errorf("%w (rolled back)", err)
 }
 
 // serverSwitchTarget 返回 worker 在当前入口模式下应使用的 apiserver URL。
@@ -450,13 +450,13 @@ func serverSwitchTarget(c *phase.Context, localProxy bool) (want, desc string, o
 		return "", "", false
 	}
 	if localProxy {
-		return phase.LocalAPIEndpoint(c), "本地代理", true
+		return phase.LocalAPIEndpoint(c), "local proxy", true
 	}
 	want = controlPlaneEndpoint(c)
 	if want == "" {
 		return "", "", false
 	}
-	return want, "控制面入口", true
+	return want, "control plane endpoint", true
 }
 
 // waitLocalProxyReady 等 haproxy 的统计端点可达。haproxy 是 kubelet 管理的
@@ -472,7 +472,7 @@ func (p *Phase) waitLocalProxyReady(ctx context.Context, c *phase.Context) error
 		return checkErr == nil, checkErr
 	})
 	if err != nil {
-		return fmt.Errorf("本地代理 %s/stats 未就绪: %w", address, err)
+		return fmt.Errorf("local proxy %s/stats is not ready: %w", address, err)
 	}
 	return nil
 }
@@ -506,7 +506,7 @@ func (p *Phase) switchServer(c *phase.Context, localProxy bool) bool {
 	path := c.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
 	cfg, err := clientcmd.LoadFromFile(path)
 	if err != nil {
-		c.Reporter().Warnf("读取 %s 失败，保持旧入口：%v", path, err)
+		c.Reporter().Warnf("failed to read %s; keeping the old endpoint: %v", path, err)
 		return false
 	}
 	if cfg.CurrentContext == "" || cfg.Contexts[cfg.CurrentContext] == nil {
@@ -520,10 +520,10 @@ func (p *Phase) switchServer(c *phase.Context, localProxy bool) bool {
 	// kubeconfig 等价于一份可用凭据：原子写（临时文件 + rename）并保持 0600，
 	// 避免 clientcmd.WriteToFile 的半截文件被 kubelet 读到。
 	if err := kubeconfig.WriteToFile(path, *cfg); err != nil {
-		c.Reporter().Warnf("改写 %s 指向%s失败：%v", path, desc, err)
+		c.Reporter().Warnf("failed to update %s to point at %s: %v", path, desc, err)
 		return false
 	}
-	c.Reporter().Infof("worker kubelet.conf 已改指%s %s", desc, want)
+	c.Reporter().Infof("worker kubelet.conf now points at %s %s", desc, want)
 	return true
 }
 
@@ -557,17 +557,17 @@ func (p *Phase) switchToLocalProxyIfReady(ctx context.Context, c *phase.Context,
 		return false, nil
 	}
 	if err := p.waitLocalProxyReady(ctx, c); err != nil {
-		c.Reporter().Warnf("本地代理未就绪，kubelet 保持旧入口，未切换；修复后重跑 node repair: %v；"+
-			"若 kubelet.conf 已指向 127.0.0.1 且本地代理无法恢复，可先用 --api-server-endpoint <master>:<port> 直连 apiserver 修复", err)
+		c.Reporter().Warnf("local proxy is not ready; kubelet is still using the old endpoint and was not switched; rerun node repair after fixing the issue: %v; "+
+			"if kubelet.conf already points at 127.0.0.1 and the local proxy cannot recover, use --api-server-endpoint <master>:<port> to repair via a direct apiserver connection", err)
 		return false, nil
 	}
 	if !p.switchKubeletToLocalProxy(c) {
 		return false, nil
 	}
 	if err := sm.Restart(ctx, kubeletpkg.UnitName); err != nil {
-		return false, fmt.Errorf("切换 kubelet 到本地代理后重启失败: %w", err)
+		return false, fmt.Errorf("failed to restart kubelet after switching to the local proxy: %w", err)
 	}
-	c.Reporter().Infof("kubelet 已重启以使用本地代理入口 %s", phase.LocalAPIEndpoint(c))
+	c.Reporter().Infof("kubelet restarted to use the local proxy endpoint %s", phase.LocalAPIEndpoint(c))
 	return true, nil
 }
 
@@ -608,7 +608,7 @@ func kubeletSpec(spec *render.Spec) *render.Spec {
 func (p *Phase) changes(c *phase.Context, spec *render.Spec) []render.FileChange {
 	base, err := render.NewStore(c.Paths).Restore()
 	if err != nil {
-		c.Reporter().Debugf("读取 desired 快照失败（按首次安装处理）：%v", err)
+		c.Reporter().Debugf("failed to read the desired snapshot (treating as first install): %v", err)
 		base = nil
 	}
 	if base != nil {
@@ -643,7 +643,7 @@ func (p *Phase) wait(ctx context.Context, c *phase.Context, node string, master 
 		NodeClient:   clientFn,
 	}
 	if err := kubeletpkg.WaitForBootstrap(ctx, opts); err != nil {
-		return fmt.Errorf("等待 kubelet 就绪失败: %w", err)
+		return fmt.Errorf("failed to wait for kubelet readiness: %w", err)
 	}
 	return nil
 }
@@ -660,16 +660,16 @@ func (p *Phase) reconcileServingCSRs(ctx context.Context, c *phase.Context, clie
 	report := c.Reporter()
 	enabled, err := kubeletpkg.ServerTLSBootstrapEnabled(c.Paths)
 	if err != nil {
-		report.Debugf("读取 kubelet 配置失败（%v），跳过 serving CSR 审批", err)
+		report.Debugf("failed to read kubelet configuration (%v); skipping serving CSR approval", err)
 		return
 	}
 	if !enabled {
-		report.Debugf("kubelet 未启用 serverTLSBootstrap，serving 证书保持自签")
+		report.Debugf("serverTLSBootstrap is not enabled for kubelet; serving certificate stays self-signed")
 		return
 	}
 	nc, err := clientFn(ctx)
 	if err != nil || nc == nil {
-		report.Debugf("尚未取得 Kubernetes 客户端（%v），跳过 serving CSR 审批", err)
+		report.Debugf("Kubernetes client not available yet (%v); skipping serving CSR approval", err)
 		return
 	}
 	host, _ := c.Self()
@@ -684,20 +684,20 @@ func (p *Phase) reconcileServingCSRs(ctx context.Context, c *phase.Context, clie
 		// 不要先尝试审批再等满超时（真机实测：update 被 Forbidden 后一直重试，
 		// 最后报“1m0s 内没有签发”，把权限问题伪装成了超时）。
 		p.servingAcknowledged = true
-		report.Warnf("节点已可用；kubelet serving 证书需由 master 审批（仅影响 kubectl logs/exec/port-forward）。" +
-			"请在一台 master 上执行 `kphase node repair`（会批准集群里积压的 serving CSR），" +
-			"或用 `kubectl certificate approve` 处理")
+		report.Warnf("node is available; the kubelet serving certificate must be approved by a master (only affects kubectl logs/exec/port-forward). " +
+			"Run `kphase node repair` on a master (it approves backlogged serving CSRs in the cluster), " +
+			"or use `kubectl certificate approve`")
 		return
 	}
 	// 先探测一次权限：admin 凭据被裁剪或 kubeconfig 指向错误身份时立刻告警退出，
 	// 不进入有界等待。
 	if _, err := nc.PendingServingCSRs(ctx); err != nil {
 		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
-			report.Warnf("当前凭据不能审批 kubelet serving CSR：请确认本机使用 master 的 admin.conf，" +
-				"或在一台 master 上执行 `kphase node repair`")
+			report.Warnf("current credentials cannot approve kubelet serving CSRs: verify this host uses the master's admin.conf, " +
+				"or run `kphase node repair` on a master")
 			return
 		}
-		report.Debugf("查询 serving CSR 失败（%v），跳过审批", err)
+		report.Debugf("failed to query serving CSRs (%v); skipping approval", err)
 		return
 	}
 	var lastRejected []string
@@ -708,7 +708,7 @@ func (p *Phase) reconcileServingCSRs(ctx context.Context, c *phase.Context, clie
 		}
 		lastRejected = rejected
 		if approved > 0 {
-			report.Infof("已批准 %d 个 kubelet serving CSR", approved)
+			report.Infof("approved %d kubelet serving CSRs", approved)
 		}
 		if kubeletpkg.ServingCertIssuedByCA(c.Paths) {
 			// 本机证书已签发即结束：其它节点未通过的 CSR 已在上面告警，
@@ -716,12 +716,12 @@ func (p *Phase) reconcileServingCSRs(ctx context.Context, c *phase.Context, clie
 			return true, nil
 		}
 		if len(rejected) > 0 {
-			return false, fmt.Errorf("%d 个 serving CSR 未通过校验", len(rejected))
+			return false, fmt.Errorf("%d serving CSRs failed validation", len(rejected))
 		}
-		return false, fmt.Errorf("serving CSR 尚未签发（等待 %s 出现）", kubeletpkg.ServingCertPath(c.Paths))
+		return false, fmt.Errorf("serving CSR has not been issued yet (waiting for %s to appear)", kubeletpkg.ServingCertPath(c.Paths))
 	})
 	for _, r := range lastRejected {
-		report.Warnf("kubelet serving CSR 未通过校验，未批准：%s；请核对后用 `kubectl certificate approve` 处理", r)
+		report.Warnf("kubelet serving CSR failed validation and was not approved: %s; inspect it and approve with `kubectl certificate approve`", r)
 	}
 	if err == nil {
 		return
@@ -730,8 +730,8 @@ func (p *Phase) reconcileServingCSRs(ctx context.Context, c *phase.Context, clie
 		return
 	}
 	if !kubeletpkg.ServingCertIssuedByCA(c.Paths) {
-		report.Warnf("kubelet serving 证书在 %s 内没有由集群 CA 签发（serving CSR 未审批/未签发）：%v；"+
-			"apiserver 将拒绝 kubectl logs/exec，请在一台 master 上执行 `kphase node repair` 或 `kubectl certificate approve`",
+		report.Warnf("kubelet serving certificate was not issued by the cluster CA within %s (serving CSR not approved/issued): %v; "+
+			"apiserver will reject kubectl logs/exec; run `kphase node repair` on a master or use `kubectl certificate approve`",
 			DefaultServingCSRTimeout, err)
 	}
 }
@@ -743,13 +743,13 @@ func (p *Phase) rollbackFiles(c *phase.Context, sm systemd.ServiceManager) error
 		return nil
 	}
 	if err := render.Rollback(applied); err != nil {
-		return fmt.Errorf("回滚 kubelet 文件失败: %w", err)
+		return fmt.Errorf("failed to roll back kubelet files: %w", err)
 	}
-	c.Reporter().Warnf("已把 kubelet 文件回滚到本阶段执行前的状态")
+	c.Reporter().Warnf("rolled kubelet files back to their state before this phase run")
 	if sm != nil {
 		// 回滚可能发生在 ctx 被取消之后，这里用独立上下文尽力恢复服务。
 		if err := sm.Restart(context.Background(), kubeletpkg.UnitName); err != nil {
-			c.Reporter().Warnf("回滚后重启 %s 失败：%v", kubeletpkg.UnitName, err)
+			c.Reporter().Warnf("failed to restart %s after rollback: %v", kubeletpkg.UnitName, err)
 		}
 	}
 	return nil
@@ -797,7 +797,7 @@ func (p *Phase) nodeClient(c *phase.Context) (kubeletpkg.NodeClient, error) {
 	}
 	host, ok := c.Self()
 	if !ok {
-		return nil, fmt.Errorf("无法确定本机节点身份")
+		return nil, fmt.Errorf("cannot determine this host's node identity")
 	}
 	// master 用 admin.conf（kubeconfig 阶段已直签）；worker 用 kubelet.conf
 	// （TLS Bootstrap 的产物）。两者都不能用 bootstrap 令牌身份读取 Node。
@@ -808,17 +808,17 @@ func (p *Phase) nodeClient(c *phase.Context) (kubeletpkg.NodeClient, error) {
 	conf := c.Paths.KubeconfigPath(name)
 	if !fsutil.FileExists(conf) {
 		if host.IsMaster() {
-			return nil, fmt.Errorf("缺少 %s：请先执行 `kubeconfig` phase", conf)
+			return nil, fmt.Errorf("missing %s: run the `kubeconfig` phase first", conf)
 		}
-		return nil, fmt.Errorf("缺少 %s：worker 需要先完成 TLS Bootstrap（确认引导令牌已 approved，kubectl get csr）", conf)
+		return nil, fmt.Errorf("missing %s: the worker must complete TLS Bootstrap first (confirm the bootstrap token is approved: kubectl get csr)", conf)
 	}
 	restConfig, err := clientcmd.BuildConfigFromFlags("", conf)
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s 失败: %w", conf, err)
+		return nil, fmt.Errorf("failed to read %s: %w", conf, err)
 	}
 	client, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
-		return nil, fmt.Errorf("创建 Kubernetes 客户端失败: %w", err)
+		return nil, fmt.Errorf("failed to create Kubernetes client: %w", err)
 	}
 	nc := kubeletpkg.NewNodeClient(client, kubeletVersion(c))
 	if c.Cluster != nil {

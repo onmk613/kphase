@@ -20,7 +20,7 @@ const serviceAccountKeyBits = 2048
 func GenerateServiceAccountKeyPair(pubPath, keyPath string) error {
 	key, err := rsa.GenerateKey(rand.Reader, serviceAccountKeyBits)
 	if err != nil {
-		return fmt.Errorf("生成 ServiceAccount 私钥失败: %w", err)
+		return fmt.Errorf("failed to generate ServiceAccount private key: %w", err)
 	}
 	keyPEM, err := encodeKeyPEM(key)
 	if err != nil {
@@ -49,7 +49,7 @@ func LoadServiceAccountKeyPair(pubPath, keyPath string) (crypto.Signer, error) {
 	}
 	rsaKey, ok := signer.(*rsa.PrivateKey)
 	if !ok {
-		return nil, fmt.Errorf("ServiceAccount 私钥 %s 必须是 RSA（当前为 %T）", keyPath, signer)
+		return nil, fmt.Errorf("ServiceAccount private key %s must be RSA (got %T)", keyPath, signer)
 	}
 	pubData, err := readPublicKeyFile(pubPath)
 	if err != nil {

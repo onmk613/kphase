@@ -31,11 +31,11 @@ type issueResult struct {
 }
 
 // issueLong 是 `kphase cert pki issue` 的帮助说明。
-const issueLong = `用 --ca/--ca-key 指定的 CA 签发一张叶子证书。
+const issueLong = `Issue a leaf certificate signed by the CA given with --ca/--ca-key.
 
-profile：server=ServerAuth、client=ClientAuth、peer=两者兼有；server/peer 必须
-至少一个 --san。--cn 必填，同时作为输出文件名（<cn>.crt / <cn>.key）。
-有效期自动钳制到 CA 到期时间，且拒绝覆盖已有证书/私钥。`
+profile: server=ServerAuth, client=ClientAuth, peer=both; server/peer require at least one --san.
+--cn is required and is also the output file name (<cn>.crt / <cn>.key).
+Validity is automatically clamped to the CA expiry, and existing certificates/keys are never overwritten.`
 
 // issueOptions 是 `cert pki issue` 的全部输入。
 type issueOptions struct {
@@ -53,21 +53,21 @@ func newIssueCmd(opts *options.GlobalOptions) *cobra.Command {
 	var o issueOptions
 	cmd := &cobra.Command{
 		Use:   "issue",
-		Short: "用已有的 CA 签发一张叶子证书",
+		Short: "Issue a leaf certificate signed by an existing CA",
 		Long:  issueLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runIssue(cmd, opts, &o)
 		},
 	}
-	cmd.Flags().StringVar(&o.caPath, "ca", "", "CA 证书路径（必填）")
-	cmd.Flags().StringVar(&o.caKeyPath, "ca-key", "", "CA 私钥路径（必填）")
-	cmd.Flags().StringVar(&o.profile, "profile", "server", "用途：server|client|peer")
-	cmd.Flags().StringVar(&o.cn, "cn", "", "证书 CN（必填），同时作为输出文件基名")
-	cmd.Flags().StringSliceVar(&o.sans, "san", nil, "SAN，可重复/逗号分隔；支持 DNS 与 IP")
-	cmd.Flags().StringSliceVar(&o.orgs, "organization", nil, "证书 O（可重复）")
-	cmd.Flags().IntVar(&o.days, "days", 365, "有效期天数（自动钳制到 CA 到期时间）")
-	cmd.Flags().StringVar(&o.outDir, "out-dir", ".", "输出目录")
+	cmd.Flags().StringVar(&o.caPath, "ca", "", "CA certificate path (required)")
+	cmd.Flags().StringVar(&o.caKeyPath, "ca-key", "", "CA private key path (required)")
+	cmd.Flags().StringVar(&o.profile, "profile", "server", "usage: server|client|peer")
+	cmd.Flags().StringVar(&o.cn, "cn", "", "certificate CN (required), also used as the output file base name")
+	cmd.Flags().StringSliceVar(&o.sans, "san", nil, "SAN; repeatable/comma-separated; supports DNS and IP")
+	cmd.Flags().StringSliceVar(&o.orgs, "organization", nil, "certificate O (repeatable)")
+	cmd.Flags().IntVar(&o.days, "days", 365, "validity in days (clamped to the CA expiry)")
+	cmd.Flags().StringVar(&o.outDir, "out-dir", ".", "output directory")
 	_ = cmd.MarkFlagRequired("ca")
 	_ = cmd.MarkFlagRequired("ca-key")
 	_ = cmd.MarkFlagRequired("cn")
@@ -78,7 +78,7 @@ func newIssueCmd(opts *options.GlobalOptions) *cobra.Command {
 func (o *issueOptions) validate() ([]string, []net.IP, []x509.ExtKeyUsage, error) {
 	o.profile = strings.ToLower(strings.TrimSpace(o.profile))
 	if strings.TrimSpace(o.caPath) == "" || strings.TrimSpace(o.caKeyPath) == "" {
-		return nil, nil, nil, fmt.Errorf("--ca 与 --ca-key 必须同时提供")
+		return nil, nil, nil, fmt.Errorf("--ca and --ca-key must be provided together")
 	}
 	usages, err := profileEKU(o.profile)
 	if err != nil {
@@ -89,13 +89,13 @@ func (o *issueOptions) validate() ([]string, []net.IP, []x509.ExtKeyUsage, error
 		return nil, nil, nil, err
 	}
 	if (o.profile == "server" || o.profile == "peer") && len(dns)+len(ips) == 0 {
-		return nil, nil, nil, fmt.Errorf("profile=%s 需要至少一个 --san（现代 TLS 只校验 SAN）", o.profile)
+		return nil, nil, nil, fmt.Errorf("profile=%s requires at least one --san (modern TLS validates SANs only)", o.profile)
 	}
 	if strings.ContainsAny(o.cn, "/\\") || o.cn == "." || o.cn == ".." {
-		return nil, nil, nil, fmt.Errorf("--cn 会作为输出文件名，不能包含路径分隔符：%q", o.cn)
+		return nil, nil, nil, fmt.Errorf("--cn is used as an output file name and must not contain path separators: %q", o.cn)
 	}
 	if o.days <= 0 {
-		return nil, nil, nil, fmt.Errorf("--days 必须是正整数")
+		return nil, nil, nil, fmt.Errorf("--days must be a positive integer")
 	}
 	if o.outDir == "" {
 		o.outDir = "."
@@ -111,20 +111,20 @@ func runIssue(cmd *cobra.Command, opts *options.GlobalOptions, o *issueOptions) 
 	}
 	ca, err := pkipkg.LoadCA(o.caPath, o.caKeyPath)
 	if err != nil {
-		return fmt.Errorf("加载 CA 失败: %w", err)
+		return fmt.Errorf("failed to load CA: %w", err)
 	}
 	validity, err := issueValidity(ca, o.days, o.caPath)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(o.outDir, 0o700); err != nil {
-		return fmt.Errorf("创建输出目录 %s 失败: %w", o.outDir, err)
+		return fmt.Errorf("failed to create output directory %s: %w", o.outDir, err)
 	}
 	certPath := filepath.Join(o.outDir, o.cn+".crt")
 	keyPath := filepath.Join(o.outDir, o.cn+".key")
 	for _, path := range []string{certPath, keyPath} {
 		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("%s 已存在；请先移走或换 --cn/--out-dir，本命令不覆盖已有文件", path)
+			return fmt.Errorf("%s already exists; move it away or use a different --cn/--out-dir; this command never overwrites existing files", path)
 		}
 	}
 	issued, err := ca.Issue(pkipkg.CertConfig{
@@ -136,7 +136,7 @@ func runIssue(cmd *cobra.Command, opts *options.GlobalOptions, o *issueOptions) 
 		Validity:      validity,
 	})
 	if err != nil {
-		return fmt.Errorf("签发 %s 失败: %w", o.cn, err)
+		return fmt.Errorf("failed to issue %s: %w", o.cn, err)
 	}
 	for _, warning := range issued.Warnings {
 		opts.ReporterOrDiscard().Warnf("%s", warning)
@@ -165,7 +165,7 @@ func runIssue(cmd *cobra.Command, opts *options.GlobalOptions, o *issueOptions) 
 func issueValidity(ca *pkipkg.CA, days int, caPath string) (time.Duration, error) {
 	remaining := time.Until(ca.Cert.NotAfter)
 	if remaining <= 0 {
-		return 0, fmt.Errorf("CA %s 已过期（%s）", caPath, ca.Cert.NotAfter.UTC().Format(time.RFC3339))
+		return 0, fmt.Errorf("CA %s has expired (%s)", caPath, ca.Cert.NotAfter.UTC().Format(time.RFC3339))
 	}
 	validity := time.Duration(days) * 24 * time.Hour
 	if validity > remaining {
@@ -187,7 +187,7 @@ func profileEKU(profile string) ([]x509.ExtKeyUsage, error) {
 	case "peer":
 		return pkipkg.UsageServerClient, nil
 	default:
-		return nil, fmt.Errorf("未知 profile %q（可选 server|client|peer）", profile)
+		return nil, fmt.Errorf("unknown profile %q (valid: server|client|peer)", profile)
 	}
 }
 
@@ -201,14 +201,14 @@ func parseSANs(sans []string) ([]string, []net.IP, error) {
 			continue
 		}
 		if strings.HasPrefix(s, "uri:") || strings.HasPrefix(s, "email:") {
-			return nil, nil, fmt.Errorf("暂不支持 %s SAN（只支持 DNS/IP）：%q", strings.SplitN(s, ":", 2)[0], s)
+			return nil, nil, fmt.Errorf("%s SANs are not supported yet (only DNS/IP): %q", strings.SplitN(s, ":", 2)[0], s)
 		}
 		if ip := net.ParseIP(s); ip != nil {
 			ips = append(ips, ip)
 			continue
 		}
 		if strings.ContainsAny(s, " \t") {
-			return nil, nil, fmt.Errorf("非法 SAN %q：不能包含空白", s)
+			return nil, nil, fmt.Errorf("invalid SAN %q: must not contain whitespace", s)
 		}
 		dns = append(dns, s)
 	}

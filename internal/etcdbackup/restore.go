@@ -138,7 +138,7 @@ func Restore(ctx context.Context, opts *RestoreOptions) (*RestoreResult, error) 
 	// 闸门 1：快照必须先通过校验（bolt 完整性、meta 一致性）。
 	vr, err := Verify(ctx, &VerifyOptions{File: o.File, Utl: o.Utl, Store: o.Store, Report: o.Report})
 	if err != nil {
-		return res, fmt.Errorf("快照校验未通过，拒绝恢复：%w", err)
+		return res, fmt.Errorf("snapshot validation failed, refusing to restore: %w", err)
 	}
 	res.Revision = vr.Revision
 
@@ -146,15 +146,15 @@ func Restore(ctx context.Context, opts *RestoreOptions) (*RestoreResult, error) 
 	switch {
 	case vr.Meta == nil:
 		if !o.Force {
-			return res, errors.New("拒绝恢复：快照没有 .meta.json，无法确认它来自本集群；确认无误后加 --force")
+			return res, errors.New("refusing to restore: the snapshot has no .meta.json, so it cannot be confirmed to come from this cluster; add --force once you have verified it")
 		}
-		res.Warnings = append(res.Warnings, "快照没有 .meta.json，已因 --force 跳过 clusterID 校验")
+		res.Warnings = append(res.Warnings, "the snapshot has no .meta.json; clusterID verification was skipped because of --force")
 	case vr.Meta.ClusterID == "" || vr.Meta.ClusterID != o.Local.ClusterID:
 		if !o.Force {
-			return res, fmt.Errorf("拒绝恢复：快照来自集群 %q，本机集群 ID 为 %q；别的集群的快照带着不同的 PKI，恢复后所有对象都对不上证书。确认要强制恢复请加 --force",
+			return res, fmt.Errorf("refusing to restore: the snapshot is from cluster %q, but this host's cluster ID is %q; snapshots from another cluster carry a different PKI, so objects will not match the certificates after restore. Add --force to restore anyway",
 				displayID(vr.Meta.ClusterID), o.Local.ClusterID)
 		}
-		res.Warnings = append(res.Warnings, fmt.Sprintf("快照 clusterID %q 与本机 %q 不一致，已因 --force 继续", vr.Meta.ClusterID, o.Local.ClusterID))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("snapshot clusterID %q does not match this host's %q; continuing because of --force", vr.Meta.ClusterID, o.Local.ClusterID))
 	default:
 		res.ClusterIDMatched = true
 	}
@@ -162,16 +162,16 @@ func Restore(ctx context.Context, opts *RestoreOptions) (*RestoreResult, error) 
 	// 闸门 3：多成员。恢复期间集群不可用，且每个成员必须用同一份快照依次恢复。
 	if o.Local.MemberCount > 1 {
 		if !o.Force {
-			return res, fmt.Errorf("拒绝恢复：集群配置了 %d 个堆叠 etcd 成员（%s）。多成员恢复期间集群不可用，且每个成员必须用同一份快照依次恢复（cluster ID 才一致）；确认已理解后加 --force",
+			return res, fmt.Errorf("refusing to restore: the cluster has %d stacked etcd members configured (%s). A multi-member restore takes the cluster offline, and every member must be restored sequentially from the same snapshot so the cluster ID matches; add --force once you understand this",
 				o.Local.MemberCount, strings.Join(o.Local.Provider.ConfiguredNames(), ", "))
 		}
 		if !o.ClusterQuiesced {
-			msg := "拒绝恢复：多成员 etcd 恢复前必须先在全部 master 停止 kube-apiserver（本命令只停本机），" +
-				"确认其它 apiserver 不再接收写入后加 --cluster-quiesced 重新执行；否则后续成员恢复会用旧快照覆盖已提交的数据"
+			msg := "refusing to restore: before a multi-member etcd restore, stop kube-apiserver on every master (this command only stops the local one); " +
+				"add --cluster-quiesced and rerun once you confirm the other apiservers no longer accept writes; otherwise later member restores will overwrite committed data with the old snapshot"
 			if !o.DryRun {
 				return res, errors.New(msg)
 			}
-			res.Warnings = append(res.Warnings, "dry-run："+msg+"（真实执行需要 --cluster-quiesced）")
+			res.Warnings = append(res.Warnings, "dry-run: "+msg+" (a real run requires --cluster-quiesced)")
 		}
 		res.Notes = multiMemberNotes(o, vr)
 		for _, n := range res.Notes {
@@ -181,7 +181,7 @@ func Restore(ctx context.Context, opts *RestoreOptions) (*RestoreResult, error) 
 
 	if o.DryRun {
 		res.Plan = o.plan(res)
-		o.Report.Infof("dry-run：将在 %s 上执行以下步骤（不会改动本机）", o.Local.NodeName)
+		o.Report.Infof("dry-run: would run the following steps on %s (this host will not be modified)", o.Local.NodeName)
 		for _, s := range res.Plan {
 			o.Report.Infof("  - %s", s)
 		}
@@ -205,7 +205,7 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 			// 快照恢复完。中途重启会让已恢复的 etcd 重新形成 quorum 并接收
 			// 写入，随后又被下一个成员的旧快照覆盖。由运维在全部完成后启动。
 			if st.apiStopped {
-				o.Report.Warnf("多成员恢复：保持本机 kube-apiserver 停止；所有成员恢复完成后再逐台 systemctl start kube-apiserver")
+				o.Report.Warnf("multi-member restore: keep the local kube-apiserver stopped; after all members are restored, run systemctl start kube-apiserver on each host")
 			}
 			return
 		}
@@ -219,7 +219,7 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 	ts := fsutil.Timestamp(o.Now())
 
 	// 1. 停 apiserver：恢复期间不能有任何客户端往 etcd 写入。
-	step := o.Report.Step("停止 kube-apiserver")
+	step := o.Report.Step("stop kube-apiserver")
 	active, err := o.Services.IsActive(ctx, apiUnit)
 	if err != nil {
 		step(err)
@@ -233,12 +233,12 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 	}
 	st.apiStopped = active
 	if !active {
-		o.Report.Debugf("%s 执行前未运行，恢复后不会自动启动", apiUnit)
+		o.Report.Debugf("%s was not running before the restore and will not be started automatically", apiUnit)
 	}
 	step(nil)
 
 	// 2. 停 etcd。
-	step = o.Report.Step("停止 etcd")
+	step = o.Report.Step("stop etcd")
 	etcdActive, err := o.Services.IsActive(ctx, etcdUnit)
 	if err != nil {
 		step(err)
@@ -247,12 +247,12 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 	st.etcdWasActive = etcdActive
 	if err := o.Services.Action(ctx, etcdUnit, "stop"); err != nil {
 		step(err)
-		return fmt.Errorf("%w；apiserver 会在返回前重新启动，确认 systemd 可用后重新执行", err)
+		return fmt.Errorf("%w; kube-apiserver will be restarted before returning; verify systemd is available and rerun", err)
 	}
 	step(nil)
 
 	// 3. 旧数据目录改名保留：不删除，回退只差一次 rename。
-	step = o.Report.Step("保留旧数据目录")
+	step = o.Report.Step("preserve old data directory")
 	backup := o.Local.DataDir + ".pre-restore-" + ts
 	if _, err := o.FS.Stat(o.Local.DataDir); err == nil {
 		if err := o.FS.Rename(o.Local.DataDir, backup); err != nil {
@@ -261,9 +261,9 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		}
 		st.oldDir = backup
 		res.PreviousDataDir = backup
-		o.Report.Debugf("旧数据目录已改名为 %s", backup)
+		o.Report.Debugf("old data directory renamed to %s", backup)
 	} else {
-		o.Report.Warnf("数据目录 %s 不存在：将直接恢复到该路径", o.Local.DataDir)
+		o.Report.Warnf("data directory %s does not exist: restoring directly to that path", o.Local.DataDir)
 	}
 	step(nil)
 
@@ -282,12 +282,12 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 	}
 	// etcdutl 以 root 运行，属主已是 root；权限显式收敛到 0700（etcd 的要求）。
 	if err := o.FS.Chmod(o.Local.DataDir, EtcdDirMode); err != nil {
-		o.Report.Warnf("设置 %s 权限为 0700 失败（继续）：%v", o.Local.DataDir, err)
+		o.Report.Warnf("failed to set permissions on %s to 0700 (continuing): %v", o.Local.DataDir, err)
 	}
 	step(nil)
 
 	// 5. 启动 etcd 并等待 /health。
-	step = o.Report.Step("启动 etcd 并等待健康")
+	step = o.Report.Step("start etcd and wait for health")
 	if err := o.Services.Action(ctx, etcdUnit, "start"); err != nil {
 		step(err)
 		return o.failWithRollback(ctx, st, res, ts, backup, err)
@@ -296,7 +296,7 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		if o.Local.MemberCount > 1 {
 			// 多成员：本机恢复后其余成员还没恢复就没有 quorum，等不到健康是预期；
 			// 数据本身已校验通过，不回滚。
-			res.Warnings = append(res.Warnings, fmt.Sprintf("本机 etcd 已启动，但 %s 内未健康：多成员集群需要其余成员用同一份快照恢复并启动后才有 quorum（%v）", MultiMemberHealthTimeout, err))
+			res.Warnings = append(res.Warnings, fmt.Sprintf("local etcd has started but is not healthy within %s: a multi-member cluster needs the other members restored from the same snapshot and started before quorum is available (%v)", MultiMemberHealthTimeout, err))
 			o.Report.Warnf("%s", res.Warnings[len(res.Warnings)-1])
 		} else {
 			step(err)
@@ -307,27 +307,27 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 
 	// 6. 启动 apiserver 并等待 /readyz。此时不再回滚：etcd 里的数据正是用户要的，
 	// apiserver 未就绪应排障而不是退回旧数据。
-	step = o.Report.Step("启动 kube-apiserver 并等待就绪")
+	step = o.Report.Step("start kube-apiserver and wait for readiness")
 	if o.Local.MemberCount > 1 {
 		// 多成员恢复：不能在成员尚未全部恢复时重新打开写入入口。保持停止，
 		// 由运维在最后统一启动。etcd 的并发写入由前面的 --cluster-quiesced
 		// 门禁与这条“不自动启动”共同保证。
 		res.Warnings = append(res.Warnings,
-			"多成员恢复：本命令不会自动启动 kube-apiserver；请在全部成员恢复完成后，在所有 master 上手动 systemctl start kube-apiserver")
+			"multi-member restore: this command will not start kube-apiserver automatically; after all members are restored, run systemctl start kube-apiserver manually on every master")
 		o.Report.Warnf("%s", res.Warnings[len(res.Warnings)-1])
 	} else if st.apiStopped {
 		if err := o.Services.Action(ctx, apiUnit, "start"); err != nil {
 			step(err)
-			return fmt.Errorf("%w；etcd 已恢复，请手工执行 systemctl start %s", err, apiUnit)
+			return fmt.Errorf("%w; etcd has been restored; manually run systemctl start %s", err, apiUnit)
 		}
 		st.apiStopped = false
 		if err := o.waitAPIServer(ctx); err != nil {
 			if o.Local.MemberCount > 1 {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("apiserver 已启动，但 %s 内未就绪：等待其余成员恢复形成 quorum（%v）", MultiMemberHealthTimeout, err))
+				res.Warnings = append(res.Warnings, fmt.Sprintf("kube-apiserver has started but is not ready within %s: waiting for the other members to be restored and form quorum (%v)", MultiMemberHealthTimeout, err))
 				o.Report.Warnf("%s", res.Warnings[len(res.Warnings)-1])
 			} else {
 				step(err)
-				return fmt.Errorf("%w；etcd 已恢复，apiserver 未就绪：用 journalctl -u kube-apiserver 排查；恢复前数据目录保留在 %s", err, backup)
+				return fmt.Errorf("%w; etcd has been restored but kube-apiserver is not ready: investigate with journalctl -u kube-apiserver; the pre-restore data directory is kept at %s", err, backup)
 			}
 		}
 	}
@@ -345,10 +345,10 @@ func (o *RestoreOptions) failWithRollback(ctx context.Context, st *restoreState,
 	cleanupCtx, cancel := o.cleanupContext(ctx)
 	defer cancel()
 	if rbErr := o.rollback(cleanupCtx, st, res, ts); rbErr != nil {
-		return fmt.Errorf("%v；回滚旧数据目录也失败：%v。旧数据仍保留在 %s，手工恢复：systemctl stop %s && mv %s %s && systemctl start %s；再 systemctl start %s",
+		return fmt.Errorf("%v; rolling back the old data directory also failed: %v. The old data is still at %s; recover manually: systemctl stop %s && mv %s %s && systemctl start %s; then systemctl start %s",
 			cause, rbErr, backup, o.Local.ServiceName, backup, o.Local.DataDir, o.Local.ServiceName, constants.ComponentAPIServer+".service")
 	}
-	return fmt.Errorf("%v；已回滚到恢复前的数据目录（%s 保留供回退），apiserver 将重新启动", cause, backup)
+	return fmt.Errorf("%v; rolled back to the pre-restore data directory (%s is kept for fallback); kube-apiserver will be restarted", cause, backup)
 }
 
 // cleanupContext 返回回滚/兜底启动使用的独立上下文：它保留 ctx 的值，
@@ -365,31 +365,31 @@ func (o *RestoreOptions) cleanupContext(ctx context.Context) (context.Context, c
 
 // rollback 把旧数据目录放回去并重新启动 etcd；恢复过程产生的目录不删除，改名留给排查。
 func (o *RestoreOptions) rollback(ctx context.Context, st *restoreState, res *RestoreResult, ts string) error {
-	o.Report.Warnf("回滚：把恢复前的数据目录放回 %s", o.Local.DataDir)
+	o.Report.Warnf("rollback: restore the pre-restore data directory to %s", o.Local.DataDir)
 	// etcd 可能已被 start 拉起并在新目录上 crash-loop：先停，再换目录。
 	if err := o.Services.Action(ctx, o.Local.ServiceName, "stop"); err != nil {
-		return fmt.Errorf("停止 etcd 失败，无法安全换回数据目录: %w", err)
+		return fmt.Errorf("failed to stop etcd; cannot safely switch back the data directory: %w", err)
 	}
 	// etcdutl 失败也可能留下半成品目录（WAL 已建、db 未写完），所以只要目标存在就移开。
 	if _, err := o.FS.Stat(o.Local.DataDir); err == nil {
 		failed := o.Local.DataDir + ".restored-" + ts
 		if err := o.FS.Rename(o.Local.DataDir, failed); err != nil {
-			return fmt.Errorf("移开恢复出的数据目录失败: %w", err)
+			return fmt.Errorf("failed to move the restored data directory aside: %w", err)
 		}
 		res.FailedDataDir = failed
-		o.Report.Infof("恢复出的数据目录已移到 %s（供排查）", failed)
+		o.Report.Infof("restored data directory moved to %s (for investigation)", failed)
 	}
 	if st.oldDir != "" {
 		if err := o.FS.Rename(st.oldDir, o.Local.DataDir); err != nil {
-			return fmt.Errorf("放回旧数据目录失败（旧数据仍在 %s）: %w", st.oldDir, err)
+			return fmt.Errorf("failed to move the old data directory back (old data is still at %s): %w", st.oldDir, err)
 		}
 	}
 	if st.etcdWasActive {
 		if err := o.Services.Action(ctx, o.Local.ServiceName, "start"); err != nil {
-			return fmt.Errorf("用旧数据目录重新启动 etcd 失败: %w", err)
+			return fmt.Errorf("failed to restart etcd with the old data directory: %w", err)
 		}
 		if err := o.waitEtcd(ctx); err != nil {
-			o.Report.Warnf("etcd 已用旧数据目录启动，但未在 %s 内健康：%v", o.EtcdHealthTimeout, err)
+			o.Report.Warnf("etcd started with the old data directory but is not healthy within %s: %v", o.EtcdHealthTimeout, err)
 		}
 	}
 	res.RolledBack = true
@@ -403,13 +403,13 @@ func (o *RestoreOptions) ensureAPIServer(ctx context.Context, st *restoreState) 
 	}
 	apiUnit := constants.ComponentAPIServer + ".service"
 	if err := o.Services.Action(ctx, apiUnit, "start"); err != nil {
-		o.Report.Warnf("kube-apiserver 未能自动拉起：%v；请手工执行 systemctl start %s", err, apiUnit)
+		o.Report.Warnf("failed to start kube-apiserver automatically: %v; run systemctl start %s manually", err, apiUnit)
 		return
 	}
 	st.apiStopped = false
-	o.Report.Infof("已重新启动 %s", apiUnit)
+	o.Report.Infof("restarted %s", apiUnit)
 	if err := o.waitAPIServer(ctx); err != nil {
-		o.Report.Warnf("%s 已启动但未在 %s 内就绪：%v", apiUnit, o.APIServerTimeout, err)
+		o.Report.Warnf("%s has started but is not ready within %s: %v", apiUnit, o.APIServerTimeout, err)
 	}
 }
 
@@ -446,16 +446,16 @@ func (o *RestoreOptions) waitAPIServer(ctx context.Context) error {
 }
 
 // plan 返回 dry-run 要打印的步骤清单。
-func (o *RestoreOptions) plan(res *RestoreResult) []string {
-	ts := "<时间戳>"
+func (o *RestoreOptions) plan(_ *RestoreResult) []string {
+	ts := "<timestamp>"
 	return []string{
-		"停止 " + constants.ComponentAPIServer + ".service（恢复期间不允许任何写入）",
-		"停止 " + o.Local.ServiceName,
-		"把 " + o.Local.DataDir + " 改名为 " + o.Local.DataDir + ".pre-restore-" + ts + "（保留，供回退）",
+		"stop " + constants.ComponentAPIServer + ".service (no writes are allowed during restore)",
+		"stop " + o.Local.ServiceName,
+		"rename " + o.Local.DataDir + " to " + o.Local.DataDir + ".pre-restore-" + ts + " (kept for fallback)",
 		o.Utl.Path + " snapshot restore " + o.File + " --data-dir " + o.Local.DataDir + " --name " + o.Local.NodeName +
 			" --initial-cluster " + o.Local.InitialClusterString() + " --initial-advertise-peer-urls " + o.Local.PeerURL,
-		"启动 " + o.Local.ServiceName + " 并等待 " + controlplane.ComponentHealth(controlplane.ComponentEtcd, 0).URL(),
-		"启动 " + constants.ComponentAPIServer + ".service 并等待 " + controlplane.ComponentHealth(controlplane.ComponentAPIServer, o.APIServerPort).URL(),
+		"start " + o.Local.ServiceName + " and wait for " + controlplane.ComponentHealth(controlplane.ComponentEtcd, 0).URL(),
+		"start " + constants.ComponentAPIServer + ".service and wait for " + controlplane.ComponentHealth(controlplane.ComponentAPIServer, o.APIServerPort).URL(),
 	}
 }
 
@@ -463,22 +463,22 @@ func (o *RestoreOptions) plan(res *RestoreResult) []string {
 func multiMemberNotes(o *RestoreOptions, vr *VerifyResult) []string {
 	name := o.Local.NodeName
 	return []string{
-		"多成员集群恢复指引（以下前提必须在所有 master 上完成）：",
-		"0. 先在全部 master 上 systemctl stop kube-apiserver 并确认没有写入流量，然后才可加 --cluster-quiesced；在全部成员恢复完成前不要启动任何 apiserver",
-		"1. 把同一份快照 " + o.File + "（" + vr.SHA256 + "）复制到每个 master；任一成员用了不同快照会导致 cluster ID 不一致、无法组成集群",
-		"2. 在每个 master 上依次执行 kphase etcd snapshot restore " + o.File + " --force --cluster-quiesced（本机 " + name + " 本次已完成；其余成员执行前请先在该成员上执行）",
-		"3. 前几个成员的 etcd 会等待其余成员形成 quorum；本命令不会自动启动 kube-apiserver，这是有意的停写保护",
-		"4. 全部成员恢复后，在各 master 启动 kube-apiserver，再用 kphase status 与 etcdctl endpoint health 确认集群健康",
+		"multi-member cluster restore guide (these prerequisites must be met on every master):",
+		"0. On every master, run systemctl stop kube-apiserver and confirm there is no write traffic before passing --cluster-quiesced; do not start any apiserver until all members are restored",
+		"1. Copy the same snapshot " + o.File + " (" + vr.SHA256 + ") to every master; if any member uses a different snapshot the cluster ID will not match and the cluster cannot form",
+		"2. On every master, run kphase etcd snapshot restore " + o.File + " --force --cluster-quiesced in turn (this host, " + name + ", is already done; run it on each remaining member before continuing)",
+		"3. The first etcd members will wait for the rest to form quorum; this command intentionally does not start kube-apiserver to prevent writes",
+		"4. Once all members are restored, start kube-apiserver on each master and verify cluster health with kphase status and etcdctl endpoint health",
 	}
 }
 
 // withDefaults 补齐可选依赖。
 func (o *RestoreOptions) withDefaults() (*RestoreOptions, error) {
 	if o == nil || o.File == "" {
-		return nil, errors.New("快照路径为空")
+		return nil, errors.New("snapshot path is empty")
 	}
 	if o.Local == nil {
-		return nil, errors.New("需要本机身份（Local）：请先解析 cluster.yaml 与 node.yaml")
+		return nil, errors.New("local identity (Local) is required: resolve cluster.yaml and node.yaml first")
 	}
 	if o.Store == nil {
 		o.Store = NewOSStore()
@@ -523,7 +523,7 @@ func (o *RestoreOptions) withDefaults() (*RestoreOptions, error) {
 // displayID 把空 clusterID 渲染为可见占位。
 func displayID(id string) string {
 	if strings.TrimSpace(id) == "" {
-		return "（未记录）"
+		return "(not recorded)"
 	}
 	return id
 }

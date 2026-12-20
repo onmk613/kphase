@@ -13,32 +13,32 @@ import (
 // 以及非规范的 "./x" 形式。清单与 tar 成员都用它校验，是防目录穿越的第一道闸门。
 func ValidateBundlePath(p string) error {
 	if p == "" {
-		return fmt.Errorf("空路径")
+		return fmt.Errorf("empty path")
 	}
 	if strings.ContainsRune(p, '\x00') {
-		return fmt.Errorf("路径包含 NUL 字节")
+		return fmt.Errorf("path contains a NUL byte")
 	}
 	if strings.Contains(p, `\`) {
-		return fmt.Errorf("路径不能包含反斜杠")
+		return fmt.Errorf("path must not contain backslashes")
 	}
 	if strings.HasPrefix(p, "/") {
-		return fmt.Errorf("不允许绝对路径")
+		return fmt.Errorf("absolute paths are not allowed")
 	}
 	if len(p) >= 2 && p[1] == ':' {
-		return fmt.Errorf("不允许盘符路径")
+		return fmt.Errorf("drive-letter paths are not allowed")
 	}
 	for seg := range strings.SplitSeq(p, "/") {
 		switch seg {
 		case "":
-			return fmt.Errorf("路径含空段")
+			return fmt.Errorf("path contains an empty segment")
 		case ".":
-			return fmt.Errorf("路径含 \".\" 段")
+			return fmt.Errorf("path contains a \".\" segment")
 		case "..":
-			return fmt.Errorf("路径含 \"..\" 段，存在目录穿越风险")
+			return fmt.Errorf("path contains a \"..\" segment (directory traversal risk)")
 		}
 	}
 	if cleaned := path.Clean(p); cleaned != p {
-		return fmt.Errorf("路径不是规范形式（%s）", cleaned)
+		return fmt.Errorf("path is not in canonical form (%s)", cleaned)
 	}
 	return nil
 }
@@ -50,15 +50,15 @@ func SafeJoin(root, rel string) (string, error) {
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", fmt.Errorf("artifact: 解析根目录 %s 失败: %w", root, err)
+		return "", fmt.Errorf("artifact: failed to resolve root directory %s: %w", root, err)
 	}
 	dst := filepath.Join(absRoot, filepath.FromSlash(rel))
 	absDst, err := filepath.Abs(dst)
 	if err != nil {
-		return "", fmt.Errorf("artifact: 解析目标路径 %s 失败: %w", dst, err)
+		return "", fmt.Errorf("artifact: failed to resolve target path %s: %w", dst, err)
 	}
 	if absDst != absRoot && !strings.HasPrefix(absDst, absRoot+string(os.PathSeparator)) {
-		return "", fmt.Errorf("artifact: 路径 %q 越出根目录 %s", rel, root)
+		return "", fmt.Errorf("artifact: path %q escapes root directory %s", rel, root)
 	}
 	return absDst, nil
 }

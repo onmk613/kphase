@@ -26,14 +26,14 @@ func verifyMaterials(opts *Options) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil // 手工物料/无 meta：由后续 bindir 的缺失错误给出指引
 		}
-		return fmt.Errorf("读取物料清单 %s 失败: %w", metaPath, err)
+		return fmt.Errorf("failed to read artifact manifest %s: %w", metaPath, err)
 	}
 	if meta.Release != "" && opts.Release != "" && meta.Release != opts.Release {
-		return fmt.Errorf("物料 release 是 %s，本机期望 %s：请重新执行 bundle load 或修正配置", meta.Release, opts.Release)
+		return fmt.Errorf("artifact release is %s, but this machine expects %s: rerun bundle load or fix the configuration", meta.Release, opts.Release)
 	}
 	if meta.Kubernetes != "" && opts.BOM.Kubernetes != "" && meta.Kubernetes != opts.BOM.Kubernetes {
-		return fmt.Errorf("物料 Kubernetes 版本是 %s，当前生效 BOM 是 %s：pack 与节点配置不一致，"+
-			"请按节点 cluster.yaml 重新 pack/load（或修正 kubernetesVersion）", meta.Kubernetes, opts.BOM.Kubernetes)
+		return fmt.Errorf("artifact Kubernetes version is %s, but the active BOM is %s: the pack does not match the node configuration; "+
+			"repack/load according to the node's cluster.yaml (or fix kubernetesVersion)", meta.Kubernetes, opts.BOM.Kubernetes)
 	}
 	if len(meta.Components) > 0 {
 		versions := make(map[string]string, len(meta.Components))
@@ -47,8 +47,8 @@ func verifyMaterials(opts *Options) error {
 				continue
 			}
 			if got != want {
-				return fmt.Errorf("物料组件 %s 版本是 %s，当前生效 BOM 是 %s：pack 与节点配置不一致，"+
-					"请按节点 cluster.yaml 重新 pack/load", name, got, want)
+				return fmt.Errorf("artifact component %s version is %s, but the active BOM is %s: the pack does not match the node configuration; "+
+					"repack/load according to the node's cluster.yaml", name, got, want)
 			}
 		}
 	}
@@ -59,7 +59,7 @@ func verifyMaterials(opts *Options) error {
 		}
 		for _, img := range opts.BOM.Images() {
 			if !have[img.Reference()] {
-				return fmt.Errorf("物料缺少当前生效 BOM 的镜像 %s：请用 --images 重新 pack/load", img.Reference())
+				return fmt.Errorf("artifacts are missing image %s from the active BOM: repack/load with --images", img.Reference())
 			}
 		}
 	}

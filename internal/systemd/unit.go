@@ -53,7 +53,7 @@ func (u UnitController) reporter() output.Reporter {
 // run 执行一条 systemctl 子命令（nil Runner 时拒绝，而不是落到本机 systemctl）。
 func (u UnitController) run(ctx context.Context, args ...string) ([]byte, error) {
 	if u.Runner == nil {
-		return nil, fmt.Errorf("systemd 不可用：没有配置命令执行器")
+		return nil, fmt.Errorf("systemd is unavailable: no command runner configured")
 	}
 	m := u.manager()
 	ctx, cancel := m.withTimeout(ctx)
@@ -64,7 +64,7 @@ func (u UnitController) run(ctx context.Context, args ...string) ([]byte, error)
 // DaemonReload 重新加载 unit 文件，让刚写入的 unit 生效。
 func (u UnitController) DaemonReload(ctx context.Context) error {
 	if u.Runner == nil {
-		return fmt.Errorf("systemd 不可用：没有配置命令执行器")
+		return fmt.Errorf("systemd is unavailable: no command runner configured")
 	}
 	return u.manager().DaemonReload(ctx)
 }
@@ -74,7 +74,7 @@ func (u UnitController) DaemonReload(ctx context.Context) error {
 // 只有连状态都拿不到时才认为是真正的错误。
 func (u UnitController) IsActive(ctx context.Context, unit string) (bool, error) {
 	if u.Runner == nil {
-		return false, fmt.Errorf("systemd 不可用：没有配置命令执行器")
+		return false, fmt.Errorf("systemd is unavailable: no command runner configured")
 	}
 	return u.manager().IsActive(ctx, unit)
 }
@@ -82,7 +82,7 @@ func (u UnitController) IsActive(ctx context.Context, unit string) (bool, error)
 // IsEnabled 报告 unit 是否开机自启。
 func (u UnitController) IsEnabled(ctx context.Context, unit string) (bool, error) {
 	if u.Runner == nil {
-		return false, fmt.Errorf("systemd 不可用：没有配置命令执行器")
+		return false, fmt.Errorf("systemd is unavailable: no command runner configured")
 	}
 	return u.manager().IsEnabled(ctx, unit)
 }
@@ -90,21 +90,21 @@ func (u UnitController) IsEnabled(ctx context.Context, unit string) (bool, error
 // Stop 停止 unit（幂等）：原本未运行时只记录，不执行 systemctl stop。
 func (u UnitController) Stop(ctx context.Context, unit string) error {
 	if u.DryRun {
-		u.reporter().Infof("将停止 %s（dry-run）", unit)
+		u.reporter().Infof("stopping %s (dry-run)", unit)
 		return nil
 	}
 	active, err := u.IsActive(ctx, unit)
 	switch {
 	case err != nil:
-		u.reporter().Warnf("查询 %s 状态失败（%v），直接尝试停止", unit, err)
+		u.reporter().Warnf("failed to query the state of %s (%v); attempting to stop it anyway", unit, err)
 	case !active:
-		u.reporter().Infof("%s 原本未运行，跳过停止", unit)
+		u.reporter().Infof("%s was not running; skipping stop", unit)
 		return nil
 	}
 	if _, err := u.run(ctx, "stop", unit); err != nil {
-		return fmt.Errorf("停止 %s 失败: %w。请执行 systemctl status %s 查看原因", unit, err, unit)
+		return fmt.Errorf("failed to stop %s: %w; run systemctl status %s for details", unit, err, unit)
 	}
-	u.reporter().Infof("已停止 %s", unit)
+	u.reporter().Infof("stopped %s", unit)
 	return nil
 }
 
@@ -114,48 +114,48 @@ func (u UnitController) Stop(ctx context.Context, unit string) error {
 // 的英文输出；查询失败则照常执行 disable，让它以真实错误失败。
 func (u UnitController) Disable(ctx context.Context, unit string) error {
 	if u.DryRun {
-		u.reporter().Infof("将禁用 %s（dry-run）", unit)
+		u.reporter().Infof("disabling %s (dry-run)", unit)
 		return nil
 	}
 	if u.Runner != nil {
 		props, err := u.manager().Show(ctx, unit, "LoadState")
 		if err == nil && props["LoadState"] == "not-found" {
-			u.reporter().Infof("%s 不存在，跳过禁用", unit)
+			u.reporter().Infof("%s does not exist; skipping disable", unit)
 			return nil
 		}
 	}
 	if _, err := u.run(ctx, "disable", unit); err != nil {
-		return fmt.Errorf("禁用 %s 失败: %w。请执行 systemctl status %s 查看原因", unit, err, unit)
+		return fmt.Errorf("failed to disable %s: %w; run systemctl status %s for details", unit, err, unit)
 	}
-	u.reporter().Infof("已禁用 %s", unit)
+	u.reporter().Infof("disabled %s", unit)
 	return nil
 }
 
 // Enable 让 unit 开机自启：先 daemon-reload 再 enable。
 func (u UnitController) Enable(ctx context.Context, unit string) error {
 	if u.DryRun {
-		u.reporter().Infof("将启用 %s（dry-run）", unit)
+		u.reporter().Infof("enabling %s (dry-run)", unit)
 		return nil
 	}
 	if err := u.DaemonReload(ctx); err != nil {
 		return err
 	}
 	if _, err := u.run(ctx, "enable", unit); err != nil {
-		return fmt.Errorf("启用 %s 失败: %w。请确认 unit 文件已写入 /etc/systemd/system，再执行 systemctl enable %s 查看原因", unit, err, unit)
+		return fmt.Errorf("failed to enable %s: %w; verify that the unit file was written to /etc/systemd/system, then run systemctl enable %s for details", unit, err, unit)
 	}
-	u.reporter().Infof("已启用 %s（开机自启）", unit)
+	u.reporter().Infof("enabled %s (starts on boot)", unit)
 	return nil
 }
 
 // Restart 启动 unit，已在运行时则重启。
 func (u UnitController) Restart(ctx context.Context, unit string) error {
 	if u.DryRun {
-		u.reporter().Infof("将重启 %s（dry-run）", unit)
+		u.reporter().Infof("restarting %s (dry-run)", unit)
 		return nil
 	}
 	if _, err := u.run(ctx, "restart", unit); err != nil {
-		return fmt.Errorf("重启 %s 失败: %w。请执行 systemctl status %s 与 journalctl -u %s 查看原因", unit, err, unit, unit)
+		return fmt.Errorf("failed to restart %s: %w; run systemctl status %s and journalctl -u %s for details", unit, err, unit, unit)
 	}
-	u.reporter().Infof("已重启 %s", unit)
+	u.reporter().Infof("restarted %s", unit)
 	return nil
 }

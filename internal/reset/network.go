@@ -70,22 +70,22 @@ type NetworkTargets struct {
 func (t NetworkTargets) Describe() []string {
 	var out []string
 	for _, target := range t.IPTables {
-		out = append(out, fmt.Sprintf("%s %s 表中所有 %s* 链", target.Family, target.Table, target.Prefix))
+		out = append(out, fmt.Sprintf("%s %s table: all %s* chains", target.Family, target.Table, target.Prefix))
 	}
 	for _, target := range t.NFTables {
-		out = append(out, fmt.Sprintf("nftables %s %s 表", target.Family, target.Name))
+		out = append(out, fmt.Sprintf("nftables %s %s table", target.Family, target.Name))
 	}
 	for _, prefix := range t.IPSetPrefixes {
 		out = append(out, "ipset "+prefix+"*")
 	}
 	for _, name := range t.Links {
-		out = append(out, "网络接口 "+name)
+		out = append(out, "network interface "+name)
 	}
 	if t.RoutesViaLinks {
-		out = append(out, "上述接口上的路由")
+		out = append(out, "routes via the interfaces above")
 	}
 	if t.IPVS {
-		out = append(out, "全部 ipvs 服务与规则（含非 kphase 创建的）")
+		out = append(out, "all ipvs services and rules (including those not created by kphase)")
 	}
 	out = append(out, t.Paths...)
 	return out

@@ -26,7 +26,7 @@ func TestVerifyWithoutMeta(t *testing.T) {
 	if res.Meta != nil || res.MetaMatch || res.IntegrityChecked || res.IntegrityOK {
 		t.Errorf("没有 meta/verify 支持时的结果 = %+v", res)
 	}
-	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "不支持 snapshot verify") {
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "does not support snapshot verify") {
 		t.Errorf("应提示 etcdutl 不支持 snapshot verify：%v", res.Warnings)
 	}
 	if res.HashHex() != "ff" || res.Revision != 5 || res.Size != 5 {
@@ -91,7 +91,7 @@ func TestVerifyRequiresExistingFile(t *testing.T) {
 	runner := newFakeRunner()
 	runner.etcdutl(SnapshotStatus{}, false)
 	_, err := Verify(context.Background(), &VerifyOptions{File: filepath.Join(t.TempDir(), "nope.db"), Utl: EtcdUtl{Path: "etcdutl", Runner: runner}, Store: newMemStore()})
-	if err == nil || !strings.Contains(err.Error(), "不存在") {
+	if err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("文件不存在应报错：%v", err)
 	}
 	if len(runner.commands()) != 0 {

@@ -65,11 +65,11 @@ func (p *Phase) Applies(c *phase.Context) bool {
 // Check 报告运行时、CNI 插件和受管配置是否就绪；未就绪返回 false。
 func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	if pending := phase.HasPendingRestart(c, restartMarkerName); pending {
-		c.Reporter().Debugf("运行时配置已写、等待重启，需要重跑")
+		c.Reporter().Debugf("runtime configuration written and awaiting restart; rerun the phase")
 		return false, nil
 	}
 	if patchUpgrade(c) {
-		c.Reporter().Debugf("release 变化（%s → %s）：运行时二进制已变化，需要重启 containerd", c.PreviousRelease, c.Release)
+		c.Reporter().Debugf("release changed (%s -> %s): runtime binary changed; restart containerd", c.PreviousRelease, c.Release)
 		return false, nil
 	}
 	spec, err := p.desiredSpec(c)
@@ -81,27 +81,27 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return false, err
 	}
 	if missing := kphaseruntime.MissingBinaries(c.Paths, p.ProviderOptions.InstallDir, kphaseruntime.Binaries(c.BOM)); len(missing) > 0 {
-		c.Reporter().Debugf("运行时未就绪：缺少二进制 %v", missing)
+		c.Reporter().Debugf("runtime not ready: missing binaries %v", missing)
 		return false, nil
 	}
 	if missing := kphaseruntime.MissingCNIPlugins(c.Paths, c.BOM); len(missing) > 0 {
-		c.Reporter().Debugf("运行时未就绪：缺少 CNI 插件 %v", missing)
+		c.Reporter().Debugf("runtime not ready: missing CNI plugins %v", missing)
 		return false, nil
 	}
 	// 与 control-plane/etcd 一致：只有 bundle load 产生的物料（带 meta）才
 	// 能做来源摘要校验；手工布局无 sha，不伪造一个“与物料不一致”的结论。
 	if meta, err := artifact.LoadMetaOptional(c.Paths.ArtifactDir(c.Release)); err != nil {
-		c.Reporter().Debugf("读取运行时物料清单失败：%v", err)
+		c.Reporter().Debugf("failed to read runtime artifact manifest: %v", err)
 		return false, nil
 	} else if meta != nil {
 		if drift := kphaseruntime.InstalledBinaryDrift(c.Paths, p.ProviderOptions.InstallDir, c.BOM, c.Release); len(drift) > 0 {
-			c.Reporter().Debugf("运行时二进制与物料不一致（需要重装）：%v", drift)
+			c.Reporter().Debugf("runtime binaries do not match the artifacts (reinstall required): %v", drift)
 			return false, nil
 		}
 	}
 	st, err := prov.Status(ctx)
 	if err != nil {
-		c.Reporter().Debugf("运行时未就绪：%v", err)
+		c.Reporter().Debugf("runtime not ready: %v", err)
 		return false, nil
 	}
 	if !st.Running {
@@ -117,7 +117,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	}
 	got, err := os.ReadFile(unitPath)
 	if err != nil || string(got) != string(want) {
-		c.Reporter().Debugf("containerd.service 内容与期望不一致或缺失，需要重写")
+		c.Reporter().Debugf("containerd.service content is missing or does not match the expected content; rewrite required")
 		return false, nil
 	}
 	if ec, ok := p.services().(interface {
@@ -128,16 +128,16 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 			return false, err
 		}
 		if !enabled {
-			c.Reporter().Debugf("containerd.service 未设置开机自启，需要重跑")
+			c.Reporter().Debugf("containerd.service is not enabled at boot; rerun the phase")
 			return false, nil
 		}
 	}
 	if want := kphaseruntime.DesiredConfigHash(spec); want != "" && st.ConfigHash != want {
-		c.Reporter().Debugf("运行时配置与期望不一致（实际 %s，期望 %s）", st.ConfigHash, want)
+		c.Reporter().Debugf("runtime configuration does not match the desired state (actual %s, expected %s)", st.ConfigHash, want)
 		return false, nil
 	}
 	if !p.imagesImported(c) {
-		c.Reporter().Debugf("物料镜像尚未导入运行时")
+		c.Reporter().Debugf("artifact images have not been imported into the runtime yet")
 		return false, nil
 	}
 	return true, nil
@@ -249,25 +249,25 @@ func (p *Phase) importBundleImages(ctx context.Context, c *phase.Context) error 
 	// 非默认布局下也不会导到另一个 daemon 里。
 	importer := kphaseruntime.CTRImageImporter{Address: kphaseruntime.DefaultCRISocket}
 	if p.imagesImported(c) {
-		c.Reporter().Debugf("物料镜像已按当前归档导入过（%s）", imagesSentinel(c))
+		c.Reporter().Debugf("artifact images were already imported for the current archive (%s)", imagesSentinel(c))
 		return nil
 	}
 	refs, err := ocilayout.References(dir)
 	if err != nil {
-		return fmt.Errorf("读取物料镜像清单失败：%w", err)
+		return fmt.Errorf("failed to read artifact image list: %w", err)
 	}
 	if len(refs) == 0 {
-		c.Reporter().Debugf("物料 OCI layout 中没有镜像，跳过导入")
+		c.Reporter().Debugf("artifact OCI layout contains no images; skipping import")
 		return writeImagesState(c, nil)
 	}
-	c.Reporter().Infof("从物料导入 %d 个镜像（%s）", len(refs), dir)
+	c.Reporter().Infof("importing %d images from artifacts (%s)", len(refs), dir)
 	if err := ocilayout.LoadImages(ctx, dir, refs, "containerd", importer); err != nil {
-		return fmt.Errorf("导入物料镜像失败（kubelet/kube-proxy/haproxy/CoreDNS 将缺少镜像）：%w", err)
+		return fmt.Errorf("failed to import artifact images (kubelet/kube-proxy/haproxy/CoreDNS will be missing images): %w", err)
 	}
 	if err := writeImagesState(c, refs); err != nil {
-		return fmt.Errorf("记录镜像导入状态失败：%w", err)
+		return fmt.Errorf("failed to record image import state: %w", err)
 	}
-	c.Reporter().Infof("已导入 %d 个离线镜像", len(refs))
+	c.Reporter().Infof("imported %d offline images", len(refs))
 	return nil
 }
 
@@ -279,7 +279,7 @@ func patchUpgrade(c *phase.Context) bool {
 // DescribeDryRun 实现 phase.DryRunDescriber：只读预览将要安装的二进制、配置变更
 // 与重启判定。只用只读接口（文件系统比较），不调用 provider 的 Install/ApplyConfig，
 // 不写文件、不执行命令、不调用 systemd。
-func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string, error) {
+func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, error) {
 	spec, err := p.desiredSpec(c)
 	if err != nil {
 		return nil, err
@@ -289,33 +289,33 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 	for _, b := range kphaseruntime.Binaries(c.BOM) {
 		names = append(names, b.Name)
 	}
-	lines := []string{fmt.Sprintf("将安装运行时二进制 %v 与 %d 个 CNI 插件（release %s）",
+	lines := []string{fmt.Sprintf("will install runtime binaries %v and %d CNI plugins (release %s)",
 		names, len(kphaseruntime.CNIPlugins(c.BOM)), c.Release)}
 	if missing := kphaseruntime.MissingBinaries(c.Paths, p.ProviderOptions.InstallDir, kphaseruntime.Binaries(c.BOM)); len(missing) > 0 {
-		lines = append(lines, fmt.Sprintf("尚未安装的二进制：%v", missing))
+		lines = append(lines, fmt.Sprintf("binaries not installed yet: %v", missing))
 	}
 	changed, err := p.runtimeConfigChanged(c, spec)
 	if err != nil {
 		return nil, err
 	}
 	if changed {
-		lines = append(lines, "将写入运行时配置（config.toml 变化：restart；仅 certs.d 变化：热加载）")
+		lines = append(lines, "will write runtime configuration (config.toml changed: restart; certs.d only changed: hot reload)")
 	} else {
-		lines = append(lines, "运行时配置已是最新")
+		lines = append(lines, "runtime configuration is up to date")
 	}
 	why := ""
 	switch {
 	case phase.HasPendingRestart(c, restartMarkerName):
-		why = "上一次重启未完成"
+		why = "previous restart did not complete"
 	case patchUpgrade(c):
-		why = "release 变化：二进制已变化"
+		why = "release changed: binary changed"
 	}
 	if why != "" {
-		lines = append(lines, fmt.Sprintf("将重启 %s（%s）", service, why))
+		lines = append(lines, fmt.Sprintf("will restart %s (%s)", service, why))
 	} else {
-		lines = append(lines, fmt.Sprintf("%s 已在运行且配置未变化时不重启", service))
+		lines = append(lines, fmt.Sprintf("%s will not be restarted while running with unchanged configuration", service))
 	}
-	lines = append(lines, "将等待 CRI 就绪并导入物料镜像")
+	lines = append(lines, "will wait for CRI readiness and import artifact images")
 	return lines, nil
 }
 
@@ -331,7 +331,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 
-	finish := report.Step("安装运行时二进制")
+	finish := report.Step("Install runtime binaries")
 	installErr := prov.Install(ctx)
 	finish(installErr)
 	if installErr != nil {
@@ -352,7 +352,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	}
 	if changed || forceRestart {
 		if err := phase.WriteRestartMarker(c, restartMarkerName, []string{service},
-			"运行时配置或二进制已更新，等待 containerd 重启"); err != nil {
+			"runtime configuration or binaries updated; waiting for containerd restart"); err != nil {
 			return err
 		}
 	}
@@ -363,7 +363,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	// no-op），新 unit 永远不生效。放在 marker 之后：reload 失败时 Check 仍会
 	// 发现待重启并重试。
 	if err := services.DaemonReload(ctx); err != nil {
-		return fmt.Errorf("systemctl daemon-reload 失败：%w；确认 /etc/systemd/system 下的 unit 语法正确", err)
+		return fmt.Errorf("systemctl daemon-reload failed: %w; check that units under /etc/systemd/system have valid syntax", err)
 	}
 	plan, err := p.configure(ctx, prov, spec)
 	if err != nil {
@@ -382,7 +382,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	}
 
 	if err := services.Action(ctx, service, "enable"); err != nil {
-		return fmt.Errorf("设置 %s 开机自启失败：%w；确认 systemd 可用（systemctl enable %s）", service, err, service)
+		return fmt.Errorf("failed to enable %s at boot: %w; confirm systemd is available (systemctl enable %s)", service, err, service)
 	}
 	action := "start"
 	if p.needsRestart(c, prov, pendingBefore, plan) && (plan == nil || plan.Decision != kphaseruntime.DecisionRestart) {
@@ -391,7 +391,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		action = "restart"
 	}
 	if err := services.Action(ctx, service, action); err != nil {
-		return fmt.Errorf("%s %s 失败：%w；查看 journalctl -u %s 与 /var/lib/containerd 所在分区剩余空间", action, service, err, service)
+		return fmt.Errorf("failed to %s %s: %w; check journalctl -u %s and free space on the partition containing /var/lib/containerd", action, service, err, service)
 	}
 	if err := p.waitForRuntime(ctx, prov, c); err != nil {
 		return err
@@ -402,10 +402,10 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
 		return err
 	}
-	report.Infof("运行时 %s 已就绪（socket %s）", service, kphaseruntime.DefaultCRISocket)
+	report.Infof("runtime %s is ready (socket %s)", service, kphaseruntime.DefaultCRISocket)
 	if c.Cluster != nil {
 		if err := hostinit.RunHooks(ctx, c.Cluster.Hooks.PostRuntime, report.Infof); err != nil {
-			return fmt.Errorf("postRuntime 钩子失败: %w", err)
+			return fmt.Errorf("postRuntime hook failed: %w", err)
 		}
 	}
 	return nil
@@ -440,7 +440,7 @@ func (p *Phase) needsRestart(c *phase.Context, prov kphaseruntime.Provider, pend
 	}
 	if reporter, ok := prov.(kphaseruntime.InstallReporter); ok && reporter.InstallRewroteRuntime() {
 		if c.Reporter() != nil {
-			c.Reporter().Infof("运行时二进制或 unit 已更新：即使配置未变也重启 %s", kphaseruntime.DefaultServiceName)
+			c.Reporter().Infof("runtime binaries or unit updated: restarting %s even though configuration is unchanged", kphaseruntime.DefaultServiceName)
 		}
 		return true
 	}
@@ -464,7 +464,7 @@ func (p *Phase) waitForRuntime(ctx context.Context, prov kphaseruntime.Provider,
 			return false, err
 		}
 		if st.Running {
-			c.Reporter().Debugf("运行时就绪：%s", st.Message)
+			c.Reporter().Debugf("runtime ready: %s", st.Message)
 			return true, nil
 		}
 		lastErr = nil
@@ -479,10 +479,10 @@ func (p *Phase) waitForRuntime(ctx context.Context, prov kphaseruntime.Provider,
 
 	socket := kphaseruntime.DefaultCRISocket
 	service := kphaseruntime.DefaultServiceName
-	checks := fmt.Sprintf("确认 %s 正在监听该 socket（journalctl -u %s）、/var/lib/containerd 所在分区有足够空间", service, service)
-	msg := fmt.Sprintf("%s 未就绪：socket %s 在 %s 内没有应答；%s", service, socket, timeout, checks)
+	checks := fmt.Sprintf("confirm %s is listening on the socket (journalctl -u %s) and the partition containing /var/lib/containerd has enough free space", service, service)
+	msg := fmt.Sprintf("%s not ready: socket %s did not respond within %s; %s", service, socket, timeout, checks)
 	if lastErr != nil {
-		return fmt.Errorf("%s；最后一次错误：%v", msg, lastErr)
+		return fmt.Errorf("%s; last error: %v", msg, lastErr)
 	}
 	return errors.New(msg)
 }
@@ -491,7 +491,7 @@ func (p *Phase) waitForRuntime(ctx context.Context, prov kphaseruntime.Provider,
 func (p *Phase) desiredSpec(c *phase.Context) (*render.Spec, error) {
 	spec, err := phase.DesiredSpec(c)
 	if err != nil {
-		return nil, fmt.Errorf("渲染本机 desired 失败：%w", err)
+		return nil, fmt.Errorf("failed to render desired state: %w", err)
 	}
 	return spec, nil
 }
@@ -541,9 +541,9 @@ func (p *Phase) services() kphaseruntime.ServiceManager {
 func reportDecision(r output.Reporter, d kphaseruntime.ConfigDecision) {
 	switch d {
 	case kphaseruntime.DecisionRestart:
-		r.Infof("运行时配置已更新：config.toml 变化，containerd 需要重启")
+		r.Infof("runtime configuration updated: config.toml changed; containerd restart required")
 	case kphaseruntime.DecisionReload:
-		r.Infof("运行时配置已更新：仅 certs.d 变化，containerd 热加载，不重启")
+		r.Infof("runtime configuration updated: only certs.d changed; containerd hot reloads without restart")
 	case kphaseruntime.DecisionNone:
 	}
 }

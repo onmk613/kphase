@@ -48,7 +48,7 @@ func findReusableToken(
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("读取 bootstrap token %s/%s 失败: %w",
+			return nil, fmt.Errorf("failed to read bootstrap token %s/%s: %w",
 				constants.KubeSystemNamespace, bootstrap.SecretName(id), err)
 		}
 		if !tokenHasRole(secret, role) {
@@ -101,11 +101,11 @@ func tokenFromSecret(secret *corev1.Secret) (bootstrap.Token, bool) {
 func tokenExpiry(secret *corev1.Secret) (time.Time, error) {
 	raw := strings.TrimSpace(string(secret.Data[tokenapi.BootstrapTokenExpirationKey]))
 	if raw == "" {
-		return time.Time{}, fmt.Errorf("bootstrap token %s 没有 expiration", secret.Name)
+		return time.Time{}, fmt.Errorf("bootstrap token %s has no expiration", secret.Name)
 	}
 	expiry, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("解析 bootstrap token %s 的 expiration: %w", secret.Name, err)
+		return time.Time{}, fmt.Errorf("failed to parse expiration of bootstrap token %s: %w", secret.Name, err)
 	}
 	return expiry, nil
 }

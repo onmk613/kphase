@@ -20,7 +20,7 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 func newWithClient(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.Command {
 	return utils.Group(
 		"token",
-		"签发或撤销其他节点加入集群所需的凭证",
+		"Issue or revoke credentials for other nodes to join the cluster",
 		"kphase token create",
 		newCreate(opts, newClient),
 		newRevoke(opts, newClient),

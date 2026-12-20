@@ -23,7 +23,7 @@ var aad = []byte("kphase-certs/v1")
 func GenerateKey() ([]byte, string, error) {
 	key := make([]byte, KeySize)
 	if _, err := rand.Read(key); err != nil {
-		return nil, "", fmt.Errorf("join-certs: 生成 certificateKey 失败: %w", err)
+		return nil, "", fmt.Errorf("join-certs: failed to generate certificateKey: %w", err)
 	}
 	return key, base64.StdEncoding.EncodeToString(key), nil
 }
@@ -32,10 +32,10 @@ func GenerateKey() ([]byte, string, error) {
 func DecodeKey(encoded string) ([]byte, error) {
 	key, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, fmt.Errorf("join-certs: certificateKey 不是合法的 base64: %w", err)
+		return nil, fmt.Errorf("join-certs: certificateKey is not valid base64: %w", err)
 	}
 	if len(key) != KeySize {
-		return nil, fmt.Errorf("join-certs: certificateKey 解码后为 %d 字节，要求 %d 字节", len(key), KeySize)
+		return nil, fmt.Errorf("join-certs: certificateKey decodes to %d bytes, expected %d bytes", len(key), KeySize)
 	}
 	return key, nil
 }
@@ -53,11 +53,11 @@ func Encrypt(bundle *Bundle, key []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(key) != KeySize {
-		return nil, fmt.Errorf("join-certs: certificateKey 长度为 %d 字节，要求 %d", len(key), KeySize)
+		return nil, fmt.Errorf("join-certs: certificateKey is %d bytes, expected %d", len(key), KeySize)
 	}
 	plaintext, err := jsonx.Marshal(bundle)
 	if err != nil {
-		return nil, fmt.Errorf("join-certs: 序列化证书包失败: %w", err)
+		return nil, fmt.Errorf("join-certs: failed to serialize certificate bundle: %w", err)
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -69,7 +69,7 @@ func Encrypt(bundle *Bundle, key []byte) ([]byte, error) {
 	}
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
-		return nil, fmt.Errorf("join-certs: 生成 nonce 失败: %w", err)
+		return nil, fmt.Errorf("join-certs: failed to generate nonce: %w", err)
 	}
 	return gcm.Seal(nonce, nonce, plaintext, aad), nil
 }
@@ -77,7 +77,7 @@ func Encrypt(bundle *Bundle, key []byte) ([]byte, error) {
 // Decrypt 用 certificateKey 解密 nonce||密文。
 func Decrypt(data, key []byte) (*Bundle, error) {
 	if len(key) != KeySize {
-		return nil, fmt.Errorf("join-certs: certificateKey 长度为 %d 字节，要求 %d", len(key), KeySize)
+		return nil, fmt.Errorf("join-certs: certificateKey is %d bytes, expected %d", len(key), KeySize)
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -88,12 +88,12 @@ func Decrypt(data, key []byte) (*Bundle, error) {
 		return nil, err
 	}
 	if len(data) < gcm.NonceSize() {
-		return nil, fmt.Errorf("%w: 密文过短", errMalformed)
+		return nil, fmt.Errorf("%w: ciphertext is too short", errMalformed)
 	}
 	nonce, ciphertext := data[:gcm.NonceSize()], data[gcm.NonceSize():]
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, aad)
 	if err != nil {
-		return nil, fmt.Errorf("join-certs: 解密失败（certificateKey 不匹配或密文被篡改）: %w", err)
+		return nil, fmt.Errorf("join-certs: decryption failed (certificateKey mismatch or ciphertext tampered with): %w", err)
 	}
 	var bundle Bundle
 	if err := jsonx.Unmarshal(plaintext, &bundle); err != nil {

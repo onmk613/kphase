@@ -75,14 +75,14 @@ func (a *Applier) runWithTimeout(ctx context.Context, timeout time.Duration, nam
 func (a *Applier) WriteFile(ctx context.Context, path string, content []byte, mode os.FileMode) error {
 	_ = ctx
 	if path == "" {
-		return fmt.Errorf("hostinit: 写入路径为空")
+		return fmt.Errorf("hostinit: write path is empty")
 	}
 	changed, err := fsutil.WriteFileIfChanged(path, content, mode)
 	if err != nil {
 		return err
 	}
 	if changed {
-		a.report("已写入 %s", path)
+		a.report("wrote %s", path)
 	}
 	return nil
 }
@@ -93,14 +93,14 @@ func (a *Applier) RemoveFile(ctx context.Context, path string) error {
 	if err := fsutil.RemoveIfExists(path); err != nil {
 		return err
 	}
-	a.report("已删除 %s", path)
+	a.report("removed %s", path)
 	return nil
 }
 
 // Sysctl 实现 hostinit.Applier。
 func (a *Applier) Sysctl(ctx context.Context, key, value string) error {
 	if strings.ContainsAny(value, "\n\r\x00") {
-		return fmt.Errorf("hostinit: sysctl %s 的值不能包含换行或 NUL", key)
+		return fmt.Errorf("hostinit: sysctl %s value must not contain newline or NUL", key)
 	}
 	// 写入 /proc/sys 是原子的，避免 shell 解析带来的注入风险。
 	path, err := sysctlPath(key)
@@ -110,10 +110,10 @@ func (a *Applier) Sysctl(ctx context.Context, key, value string) error {
 	if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
 		// 回退到 sysctl(8)：某些内核参数不支持直接写。
 		if _, cmdErr := a.run(ctx, "sysctl", "-w", key+"="+value); cmdErr != nil {
-			return fmt.Errorf("设置 %s=%s 失败: %w", key, value, cmdErr)
+			return fmt.Errorf("failed to set %s=%s: %w", key, value, cmdErr)
 		}
 	}
-	a.report("已设置 sysctl %s=%s", key, value)
+	a.report("set sysctl %s=%s", key, value)
 	return nil
 }
 
@@ -126,7 +126,7 @@ func sysctlPath(key string) (string, error) {
 	}
 	clean := path.Clean("/proc/sys/" + strings.ReplaceAll(key, ".", "/"))
 	if !strings.HasPrefix(clean, "/proc/sys/") {
-		return "", fmt.Errorf("hostinit: sysctl 键 %q 解析出的路径 %q 越界", key, clean)
+		return "", fmt.Errorf("hostinit: sysctl key %q resolves to path %q outside /proc/sys", key, clean)
 	}
 	return clean, nil
 }
@@ -148,12 +148,12 @@ func (a *Applier) ReadSysctl(ctx context.Context, key string) (string, error) {
 // LoadModule 实现 hostinit.Applier。
 func (a *Applier) LoadModule(ctx context.Context, name string) error {
 	if name == "" {
-		return fmt.Errorf("hostinit: 模块名为空")
+		return fmt.Errorf("hostinit: module name is empty")
 	}
 	if _, err := a.run(ctx, "modprobe", name); err != nil {
 		return err
 	}
-	a.report("已加载内核模块 %s", name)
+	a.report("loaded kernel module %s", name)
 	return nil
 }
 
@@ -163,12 +163,12 @@ func (a *Applier) LoadModule(ctx context.Context, name string) error {
 // 日志里只写程序名：hook 命令全文可能含凭据。
 func (a *Applier) RunCommand(ctx context.Context, name string, args ...string) error {
 	if name == "" {
-		return fmt.Errorf("hostinit: 命令为空")
+		return fmt.Errorf("hostinit: command is empty")
 	}
 	if _, err := a.hookRunner().Run(ctx, name, args...); err != nil {
 		return err
 	}
-	a.report("已执行 %s", name)
+	a.report("ran %s", name)
 	return nil
 }
 
@@ -179,7 +179,7 @@ func (a *Applier) MakeDir(ctx context.Context, path string, mode os.FileMode) er
 	if err := fsutil.EnsureDir(path, mode); err != nil {
 		return err
 	}
-	a.report("已创建目录 %s", path)
+	a.report("created directory %s", path)
 	return nil
 }
 

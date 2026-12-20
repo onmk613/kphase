@@ -33,10 +33,10 @@ func RunsEtcd(c *Context) bool {
 // CommonData 返回所有组件共享的公共字段（BOM/身份守卫在组件构造器里统一做）。
 func CommonData(c *Context) (profile.CommonFlags, error) {
 	if c.Cluster == nil || c.Host == nil {
-		return profile.CommonFlags{}, fmt.Errorf("render: 缺少集群配置或节点身份")
+		return profile.CommonFlags{}, fmt.Errorf("render: missing cluster configuration or node identity")
 	}
 	if c.BOM == nil {
-		return profile.CommonFlags{}, fmt.Errorf("render: 缺少 BOM")
+		return profile.CommonFlags{}, fmt.Errorf("render: missing BOM")
 	}
 	return profile.CommonFlags{Hostname: c.NodeName()}, nil
 }
@@ -243,7 +243,7 @@ func ControlPlaneFlags(c *Context, component string) (any, error) {
 	case constants.ComponentScheduler:
 		return SchedulerFlags(c)
 	default:
-		return nil, fmt.Errorf("render: 未知控制面组件 %q", component)
+		return nil, fmt.Errorf("render: unknown control plane component %q", component)
 	}
 }
 

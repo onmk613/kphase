@@ -121,6 +121,6 @@ func warnPending(opts *options.GlobalOptions, result *install.Result) {
 	if result == nil || len(result.Summary.Pending) == 0 {
 		return
 	}
-	opts.ReporterOrDiscard().Warnf("以下 phase 执行成功但尚未收敛（下次 repair 会继续）：%s",
-		strings.Join(result.Summary.Pending, "、"))
+	opts.ReporterOrDiscard().Warnf("the following phases succeeded but have not converged yet (the next repair will continue): %s",
+		strings.Join(result.Summary.Pending, ", "))
 }

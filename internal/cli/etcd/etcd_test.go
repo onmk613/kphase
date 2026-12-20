@@ -36,7 +36,7 @@ func TestEtcdHelpRenders(t *testing.T) {
 
 // TestEtcdGroupRequiresSubcommand：命令组不带子命令时报错。
 func TestEtcdGroupRequiresSubcommand(t *testing.T) {
-	if out, err := executeEtcd(t); err == nil || !strings.Contains(err.Error(), "需要指定子命令") {
+	if out, err := executeEtcd(t); err == nil || !strings.Contains(err.Error(), "requires a subcommand") {
 		t.Fatalf("kphase etcd 应要求子命令：%v\n%s", err, out)
 	}
 	if out, err := executeEtcd(t, "snapshot"); err == nil {

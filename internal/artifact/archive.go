@@ -40,10 +40,10 @@ func ArchiveName(release, osName, arch string, images bool) string {
 // meta 里的 sha256 由调用方预计算；这里在复制时复核大小与哈希。
 func WriteArchive(w io.Writer, meta *Meta, root string) error {
 	if w == nil {
-		return fmt.Errorf("artifact: 归档输出为 nil")
+		return fmt.Errorf("artifact: archive writer is nil")
 	}
 	if meta == nil {
-		return fmt.Errorf("artifact: 物料 meta 为空")
+		return fmt.Errorf("artifact: meta is empty")
 	}
 	raw, err := MarshalMeta(meta)
 	if err != nil {
@@ -55,7 +55,7 @@ func WriteArchive(w io.Writer, meta *Meta, root string) error {
 		zstd.WithWindowSize(8<<20),
 	)
 	if err != nil {
-		return fmt.Errorf("artifact: 初始化 zstd 写入器失败: %w", err)
+		return fmt.Errorf("artifact: failed to initialize zstd writer: %w", err)
 	}
 	tw := tar.NewWriter(zw)
 	fail := func(err error) error {
@@ -73,13 +73,13 @@ func WriteArchive(w io.Writer, meta *Meta, root string) error {
 		}
 		info, err := os.Stat(src)
 		if err != nil {
-			return fail(fmt.Errorf("artifact: 读取物料 %s 失败: %w", f.Path, err))
+			return fail(fmt.Errorf("artifact: failed to read artifact file %s: %w", f.Path, err))
 		}
 		if !info.Mode().IsRegular() {
-			return fail(fmt.Errorf("artifact: 物料 %s 不是普通文件", f.Path))
+			return fail(fmt.Errorf("artifact: file %s is not a regular file", f.Path))
 		}
 		if info.Size() != f.Size {
-			return fail(fmt.Errorf("artifact: 物料 %s 大小是 %d，meta 记录 %d", f.Path, info.Size(), f.Size))
+			return fail(fmt.Errorf("artifact: file %s has size %d, but meta records %d", f.Path, info.Size(), f.Size))
 		}
 		mode, err := f.FileMode()
 		if err != nil {
@@ -87,7 +87,7 @@ func WriteArchive(w io.Writer, meta *Meta, root string) error {
 		}
 		fh, err := os.Open(src)
 		if err != nil {
-			return fail(fmt.Errorf("artifact: 打开物料 %s 失败: %w", f.Path, err))
+			return fail(fmt.Errorf("artifact: failed to open artifact file %s: %w", f.Path, err))
 		}
 		err = writeTarEntry(tw, f.Path, mode, f.Size, meta.Created, fh, f.SHA256)
 		_ = fh.Close()
@@ -97,10 +97,10 @@ func WriteArchive(w io.Writer, meta *Meta, root string) error {
 	}
 	if err := tw.Close(); err != nil {
 		_ = zw.Close()
-		return fmt.Errorf("artifact: 关闭 tar 流失败: %w", err)
+		return fmt.Errorf("artifact: failed to close tar stream: %w", err)
 	}
 	if err := zw.Close(); err != nil {
-		return fmt.Errorf("artifact: 关闭 zstd 流失败: %w", err)
+		return fmt.Errorf("artifact: failed to close zstd stream: %w", err)
 	}
 	return nil
 }
@@ -116,20 +116,20 @@ func writeTarEntry(tw *tar.Writer, name string, mode fs.FileMode, size int64, mo
 		Format:   tar.FormatPAX,
 	}
 	if err := tw.WriteHeader(hdr); err != nil {
-		return fmt.Errorf("artifact: 写入 %s 的 tar 头失败: %w", name, err)
+		return fmt.Errorf("artifact: failed to write tar header for %s: %w", name, err)
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tw, h), r)
 	if err != nil {
-		return fmt.Errorf("artifact: 写入 %s 失败: %w", name, err)
+		return fmt.Errorf("artifact: failed to write %s: %w", name, err)
 	}
 	if n != size {
-		return fmt.Errorf("artifact: %s 实际写入 %d 字节，meta 记录 %d", name, n, size)
+		return fmt.Errorf("artifact: %s wrote %d bytes, but meta records %d", name, n, size)
 	}
 	if want != "" {
 		got := "sha256:" + hex.EncodeToString(h.Sum(nil))
 		if !strings.EqualFold(got, want) {
-			return fmt.Errorf("artifact: %s 的内容与 meta 记录不一致（实际 %s，期望 %s）", name, got, want)
+			return fmt.Errorf("artifact: content of %s does not match meta (got %s, want %s)", name, got, want)
 		}
 	}
 	return nil
@@ -152,7 +152,7 @@ func openArchive(path string) (*archiveReader, error) { return openArchiveWithDi
 func openArchiveWithDigest(path string, digest bool) (*archiveReader, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 打开归档 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("artifact: failed to open archive %s: %w", path, err)
 	}
 	var (
 		raw io.Reader = f
@@ -169,7 +169,7 @@ func openArchiveWithDigest(path string, digest bool) (*archiveReader, error) {
 	)
 	if err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("artifact: 初始化 zstd 读取器失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to initialize zstd reader: %w", err)
 	}
 	return &archiveReader{f: f, raw: raw, hash: h, zr: zr, tr: tar.NewReader(zr)}, nil
 }
@@ -179,10 +179,10 @@ func openArchiveWithDigest(path string, digest bool) (*archiveReader, error) {
 // 计入摘要，否则"边读边算"得到的值与整文件哈希不一致。
 func (a *archiveReader) digest() (string, error) {
 	if a == nil || a.hash == nil {
-		return "", fmt.Errorf("artifact: 未开启归档摘要计算")
+		return "", fmt.Errorf("artifact: archive digest is not enabled")
 	}
 	if _, err := io.Copy(io.Discard, a.raw); err != nil {
-		return "", fmt.Errorf("artifact: 读取归档摘要失败: %w", err)
+		return "", fmt.Errorf("artifact: failed to read archive digest: %w", err)
 	}
 	return "sha256:" + hex.EncodeToString(a.hash.Sum(nil)), nil
 }
@@ -203,24 +203,24 @@ func (a *archiveReader) close() {
 func (a *archiveReader) readMeta() (*Meta, []byte, error) {
 	hdr, err := a.tr.Next()
 	if err != nil {
-		return nil, nil, fmt.Errorf("artifact: 读取归档失败（缺少 %s）: %w", MetaName, err)
+		return nil, nil, fmt.Errorf("artifact: failed to read archive (missing %s): %w", MetaName, err)
 	}
 	if hdr.Name != MetaName {
-		return nil, nil, fmt.Errorf("artifact: 归档的第一个条目必须是 %s，实际是 %q", MetaName, hdr.Name)
+		return nil, nil, fmt.Errorf("artifact: archive must start with %s, got %q", MetaName, hdr.Name)
 	}
 	if hdr.Typeflag != tar.TypeReg {
-		return nil, nil, fmt.Errorf("artifact: %s 不是普通文件", MetaName)
+		return nil, nil, fmt.Errorf("artifact: %s is not a regular file", MetaName)
 	}
 	if hdr.Size < 0 || hdr.Size > maxMetaSize {
-		return nil, nil, fmt.Errorf("artifact: %s 大小 %d 超过上限 %d", MetaName, hdr.Size, maxMetaSize)
+		return nil, nil, fmt.Errorf("artifact: %s size %d exceeds the limit of %d", MetaName, hdr.Size, maxMetaSize)
 	}
 	data, err := io.ReadAll(io.LimitReader(a.tr, maxMetaSize+1))
 	if err != nil {
-		return nil, nil, fmt.Errorf("artifact: 读取 %s 失败: %w", MetaName, err)
+		return nil, nil, fmt.Errorf("artifact: failed to read %s: %w", MetaName, err)
 	}
 	m, err := ParseMeta(data)
 	if err != nil {
-		return nil, nil, fmt.Errorf("artifact: 解析 %s 失败: %w", MetaName, err)
+		return nil, nil, fmt.Errorf("artifact: failed to parse %s: %w", MetaName, err)
 	}
 	return m, data, nil
 }
@@ -288,7 +288,7 @@ type Complete struct {
 // 文件都在且大小一致时直接跳过（除非 Force）。最终目录权限固定为 0755。
 func Install(ctx context.Context, archivePath, destDir string, opts InstallOptions) (*Meta, error) {
 	if strings.TrimSpace(destDir) == "" {
-		return nil, fmt.Errorf("artifact: 物料目标目录为空")
+		return nil, fmt.Errorf("artifact: destination directory is empty")
 	}
 	// 有期望摘要时以它作为"已安装"判定基准，避免为了算摘要先把大归档读一遍；
 	// 真正的校验在解包时边读边算（见 extractArchive）。没有期望摘要时仍需预读
@@ -306,22 +306,22 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 		var err error
 		digest, err = fsutil.SHA256File(archivePath)
 		if err != nil {
-			return nil, fmt.Errorf("artifact: 计算归档摘要失败: %w", err)
+			return nil, fmt.Errorf("artifact: failed to compute archive digest: %w", err)
 		}
 	}
 	if !opts.Force {
 		if meta, ok := installedOK(destDir, digest, filepath.Base(archivePath)); ok {
-			opts.Reporter.Reportf("release %s 的物料已经在 %s，跳过解包（幂等）", meta.Release, destDir)
+			opts.Reporter.Reportf("release %s artifacts are already at %s, skipping extraction (idempotent)", meta.Release, destDir)
 			return meta, nil
 		}
 	}
 	parent := filepath.Dir(destDir)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return nil, fmt.Errorf("artifact: 创建物料父目录 %s 失败: %w", parent, err)
+		return nil, fmt.Errorf("artifact: failed to create parent directory %s: %w", parent, err)
 	}
 	tmp, err := os.MkdirTemp(parent, "."+filepath.Base(destDir)+".tmp-*")
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 创建临时目录失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to create temporary directory: %w", err)
 	}
 	cleanup := true
 	defer func() {
@@ -330,52 +330,52 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 		}
 	}()
 
-	opts.Reporter.Reportf("解包 %s → %s", archivePath, destDir)
+	opts.Reporter.Reportf("extracting %s → %s", archivePath, destDir)
 	meta, actual, err := extractArchive(ctx, archivePath, tmp, opts.Reporter, opts.limits())
 	if err != nil {
 		return nil, err
 	}
 	if expected != "" && !strings.EqualFold(actual, expected) {
-		return nil, fmt.Errorf("artifact: 归档 %s 的 sha256 是 %s，期望 %s（归档损坏或已被替换）", archivePath, actual, expected)
+		return nil, fmt.Errorf("artifact: archive %s has sha256 %s, want %s (archive is corrupt or has been replaced)", archivePath, actual, expected)
 	}
 	if digest != "" && !strings.EqualFold(actual, digest) {
-		return nil, fmt.Errorf("artifact: 归档 %s 在读取期间发生变化（%s → %s）；请重试", archivePath, digest, actual)
+		return nil, fmt.Errorf("artifact: archive %s changed while being read (%s → %s); retry", archivePath, digest, actual)
 	}
 	digest = actual
 	complete := Complete{Archive: filepath.Base(archivePath), SHA256: digest, InstalledAt: time.Now().UTC()}
 	data, err := jsonx.MarshalIndent(complete)
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 序列化完成标记失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to serialize completion marker: %w", err)
 	}
 	if err := fsutil.WriteFileAtomic(filepath.Join(tmp, CompleteName), append(data, '\n'), 0o644); err != nil {
-		return nil, fmt.Errorf("artifact: 写入完成标记失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to write completion marker: %w", err)
 	}
 	// MkdirTemp 固定给 0700。物料不是秘密，而 bundle list/verify 这类查询命令
 	// 不需要 root：目录若是 0700，非 root 的运维在导入后就读不到 meta.json。
 	if err := os.Chmod(tmp, 0o755); err != nil {
-		return nil, fmt.Errorf("artifact: 设置物料目录权限失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to set artifact directory permissions: %w", err)
 	}
 
 	backup := ""
 	if _, err := os.Stat(destDir); err == nil {
 		backup = destDir + ".old"
 		if err := os.RemoveAll(backup); err != nil {
-			return nil, fmt.Errorf("artifact: 清理旧的备份目录 %s 失败: %w", backup, err)
+			return nil, fmt.Errorf("artifact: failed to clean up old backup directory %s: %w", backup, err)
 		}
 		if err := os.Rename(destDir, backup); err != nil {
-			return nil, fmt.Errorf("artifact: 备份旧物料目录 %s 失败: %w", destDir, err)
+			return nil, fmt.Errorf("artifact: failed to back up old artifact directory %s: %w", destDir, err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("artifact: 检查目标目录 %s 失败: %w", destDir, err)
+		return nil, fmt.Errorf("artifact: failed to check target directory %s: %w", destDir, err)
 	}
 	if err := os.Rename(tmp, destDir); err != nil {
-		errs := []error{fmt.Errorf("artifact: 落盘到 %s 失败: %w", destDir, err)}
+		errs := []error{fmt.Errorf("artifact: failed to install artifacts into %s: %w", destDir, err)}
 		if backup != "" {
 			// 回滚失败时旧物料仍完整地留在 .old；把它说清楚，而不是让 operator
 			// 面对一个"物料目录消失"的节点。
 			if rbErr := os.Rename(backup, destDir); rbErr != nil {
 				errs = append(errs, fmt.Errorf(
-					"artifact: 回滚旧物料失败（原物料仍完整保留在 %s，可手动改回 %s）: %w", backup, destDir, rbErr))
+					"artifact: failed to restore the old bundle (the original bundle is still intact in %s; move it back to %s manually): %w", backup, destDir, rbErr))
 			}
 		}
 		return nil, errors.Join(errs...)
@@ -384,15 +384,15 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 	// 两次 rename 之后 fsync 父目录：否则断电后可能只剩 .old 而没有新目录。
 	// 文件内容在解包时已逐个 fsync（见 extractArchive），这里只保证目录项落盘。
 	if err := syncDir(parent); err != nil {
-		return nil, fmt.Errorf("artifact: 物料目录 %s 已写入但 fsync 父目录失败: %w", destDir, err)
+		return nil, fmt.Errorf("artifact: directory %s was written but fsync of the parent directory failed: %w", destDir, err)
 	}
 	if backup != "" {
 		if err := os.RemoveAll(backup); err != nil {
-			opts.Reporter.Reportf("警告：清理旧物料备份目录 %s 失败: %v", backup, err)
+			opts.Reporter.Reportf("warning: failed to clean up old artifact backup directory %s: %v", backup, err)
 		}
 		_ = syncDir(parent)
 	}
-	opts.Reporter.Reportf("已导入 release %s 的物料到 %s（%d 个文件）", meta.Release, destDir, len(meta.Files))
+	opts.Reporter.Reportf("imported release %s artifacts into %s (%d files)", meta.Release, destDir, len(meta.Files))
 	return meta, nil
 }
 
@@ -450,12 +450,12 @@ func installedOK(destDir, digest, archiveBase string) (*Meta, bool) {
 // 用逐项累加而不是 Meta.TotalSize，既避免 int64 溢出，也能给出准确的超限项。
 func checkExtractLimits(meta *Meta, limits extractLimits) error {
 	if len(meta.Files) > limits.maxFiles {
-		return fmt.Errorf("artifact: 归档包含 %d 个文件，超过上限 %d", len(meta.Files), limits.maxFiles)
+		return fmt.Errorf("artifact: archive contains %d files, exceeding the limit of %d", len(meta.Files), limits.maxFiles)
 	}
 	var total int64
 	for _, f := range meta.Files {
 		if f.Size > limits.maxBytes-total {
-			return fmt.Errorf("artifact: 归档解压后超过 %d 字节上限（在 %s 处超限）", limits.maxBytes, f.Path)
+			return fmt.Errorf("artifact: archive expands beyond the %d-byte limit (exceeded at %s)", limits.maxBytes, f.Path)
 		}
 		total += f.Size
 	}
@@ -477,10 +477,10 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 		return nil, "", err
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return nil, "", fmt.Errorf("artifact: 创建目录 %s 失败: %w", destDir, err)
+		return nil, "", fmt.Errorf("artifact: failed to create directory %s: %w", destDir, err)
 	}
 	if err := os.WriteFile(filepath.Join(destDir, MetaName), raw, 0o644); err != nil {
-		return nil, "", fmt.Errorf("artifact: 写入 %s 失败: %w", MetaName, err)
+		return nil, "", fmt.Errorf("artifact: failed to write %s: %w", MetaName, err)
 	}
 	seen := map[string]bool{MetaName: true}
 	written := 0
@@ -493,7 +493,7 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 			break
 		}
 		if err != nil {
-			return nil, "", fmt.Errorf("artifact: 读取归档失败: %w", err)
+			return nil, "", fmt.Errorf("artifact: failed to read archive: %w", err)
 		}
 		entry, err := checkArchiveEntry(hdr, meta, seen)
 		if err != nil {
@@ -504,12 +504,12 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 			return nil, "", err
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return nil, "", fmt.Errorf("artifact: 创建目录 %s 失败: %w", filepath.Dir(dst), err)
+			return nil, "", fmt.Errorf("artifact: failed to create directory %s: %w", filepath.Dir(dst), err)
 		}
 		mode, _ := entry.FileMode()
 		f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
-			return nil, "", fmt.Errorf("artifact: 创建 %s 失败: %w", entry.Path, err)
+			return nil, "", fmt.Errorf("artifact: failed to create %s: %w", entry.Path, err)
 		}
 		h := sha256.New()
 		n, copyErr := io.Copy(io.MultiWriter(f, h), a.tr)
@@ -520,22 +520,22 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 		}
 		closeErr := f.Close()
 		if copyErr != nil {
-			return nil, "", fmt.Errorf("artifact: 写入 %s 失败: %w", entry.Path, copyErr)
+			return nil, "", fmt.Errorf("artifact: failed to write %s: %w", entry.Path, copyErr)
 		}
 		if closeErr != nil {
-			return nil, "", fmt.Errorf("artifact: 关闭 %s 失败: %w", entry.Path, closeErr)
+			return nil, "", fmt.Errorf("artifact: failed to close %s: %w", entry.Path, closeErr)
 		}
 		if n != entry.Size {
-			return nil, "", fmt.Errorf("artifact: %s 实际 %d 字节，meta 记录 %d", entry.Path, n, entry.Size)
+			return nil, "", fmt.Errorf("artifact: %s has %d bytes, but meta records %d", entry.Path, n, entry.Size)
 		}
 		if entry.SHA256 != "" {
 			got := "sha256:" + hex.EncodeToString(h.Sum(nil))
 			if !strings.EqualFold(got, entry.SHA256) {
-				return nil, "", fmt.Errorf("artifact: %s 内容与 meta 记录不一致（实际 %s，期望 %s）", entry.Path, got, entry.SHA256)
+				return nil, "", fmt.Errorf("artifact: content of %s does not match meta (got %s, want %s)", entry.Path, got, entry.SHA256)
 			}
 		}
 		if err := os.Chmod(dst, mode.Perm()); err != nil {
-			return nil, "", fmt.Errorf("artifact: 设置 %s 权限失败: %w", entry.Path, err)
+			return nil, "", fmt.Errorf("artifact: failed to set permissions on %s: %w", entry.Path, err)
 		}
 		seen[entry.Path] = true
 		written++
@@ -547,7 +547,7 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 	if err != nil {
 		return nil, "", err
 	}
-	reporter.Reportf("已解出 %d 个文件", written)
+	reporter.Reportf("extracted %d files", written)
 	return meta, digest, nil
 }
 
@@ -555,16 +555,16 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 // VerifyArchive 与解包共用这一份，避免两侧的安全规则各自漂移。
 func structuralEntryError(hdr *tar.Header, seen map[string]bool) error {
 	if hdr.Typeflag != tar.TypeReg {
-		return fmt.Errorf("artifact: 归档条目 %q 不是普通文件（type=%d）", hdr.Name, hdr.Typeflag)
+		return fmt.Errorf("artifact: archive entry %q is not a regular file (type=%d)", hdr.Name, hdr.Typeflag)
 	}
 	if err := ValidateBundlePath(hdr.Name); err != nil {
-		return fmt.Errorf("artifact: 归档条目 %q 非法: %w", hdr.Name, err)
+		return fmt.Errorf("artifact: invalid archive entry %q: %w", hdr.Name, err)
 	}
 	if IsReservedPath(hdr.Name) {
-		return fmt.Errorf("artifact: 归档条目 %q 由格式自身占用", hdr.Name)
+		return fmt.Errorf("artifact: archive entry %q is reserved by the format", hdr.Name)
 	}
 	if seen[hdr.Name] {
-		return fmt.Errorf("artifact: 归档中存在重复条目 %q", hdr.Name)
+		return fmt.Errorf("artifact: duplicate archive entry %q", hdr.Name)
 	}
 	return nil
 }
@@ -576,17 +576,17 @@ func checkArchiveEntry(hdr *tar.Header, meta *Meta, seen map[string]bool) (FileE
 	}
 	entry, ok := meta.Find(hdr.Name)
 	if !ok {
-		return FileEntry{}, fmt.Errorf("artifact: 归档中的 %q 不在 meta.json 里", hdr.Name)
+		return FileEntry{}, fmt.Errorf("artifact: archive entry %q is not listed in meta.json", hdr.Name)
 	}
 	if hdr.Size != entry.Size {
-		return FileEntry{}, fmt.Errorf("artifact: %s 的 tar 大小是 %d，meta 记录 %d", hdr.Name, hdr.Size, entry.Size)
+		return FileEntry{}, fmt.Errorf("artifact: %s has tar size %d, but meta records %d", hdr.Name, hdr.Size, entry.Size)
 	}
 	wantMode, err := entry.FileMode()
 	if err != nil {
 		return FileEntry{}, err
 	}
 	if got := fs.FileMode(hdr.Mode).Perm(); got != wantMode.Perm() {
-		return FileEntry{}, fmt.Errorf("artifact: %s 的 tar 权限是 %04o，meta 记录 %04o", hdr.Name, got, wantMode.Perm())
+		return FileEntry{}, fmt.Errorf("artifact: %s has tar permissions %04o, but meta records %04o", hdr.Name, got, wantMode.Perm())
 	}
 	return entry, nil
 }
@@ -599,7 +599,7 @@ func missingFiles(meta *Meta, seen map[string]bool) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("artifact: 归档缺少 %d 个 meta 声明的文件：%s", len(missing), strings.Join(missing, ", "))
+		return fmt.Errorf("artifact: archive is missing %d files declared in meta: %s", len(missing), strings.Join(missing, ", "))
 	}
 	return nil
 }

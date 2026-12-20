@@ -25,20 +25,20 @@ type BinaryRef struct {
 func (r BinaryRef) Verify() error {
 	info, err := os.Stat(r.Path)
 	if err != nil {
-		return fmt.Errorf("读取物料 %s 失败: %w", r.Path, err)
+		return fmt.Errorf("failed to read artifact file %s: %w", r.Path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("物料 %s 不是普通文件", r.Path)
+		return fmt.Errorf("artifact file %s is not a regular file", r.Path)
 	}
 	if r.SHA256 == "" {
 		return nil
 	}
 	sum, err := fsutil.SHA256File(r.Path)
 	if err != nil {
-		return fmt.Errorf("读取物料 %s 失败: %w", r.Path, err)
+		return fmt.Errorf("failed to read artifact file %s: %w", r.Path, err)
 	}
 	if !strings.EqualFold(sum, r.SHA256) {
-		return fmt.Errorf("物料 %s 的内容与 meta 记录不一致（实际 %s，期望 %s）：物料已损坏，请重新导入物料",
+		return fmt.Errorf("content of artifact file %s does not match meta (got %s, want %s): the artifact is corrupt; re-import it",
 			r.Path, sum, r.SHA256)
 	}
 	return nil
@@ -54,7 +54,7 @@ func LoadMetaOptional(root string) (*Meta, error) {
 	}
 	m, err := LoadMetaFile(p)
 	if err != nil {
-		return nil, fmt.Errorf("读取物料清单 %s 失败: %w", p, err)
+		return nil, fmt.Errorf("failed to read artifact manifest %s: %w", p, err)
 	}
 	return m, nil
 }
@@ -80,7 +80,7 @@ func LocateBinary(root string, m *Meta, component, name, category string) (Binar
 			return ref, nil
 		}
 	}
-	return BinaryRef{}, fmt.Errorf("物料中找不到 %s（component=%s，category=%s）：期望 %s",
+	return BinaryRef{}, fmt.Errorf("artifact does not contain %s (component=%s, category=%s): expected %s",
 		name, component, category, filepath.Join(root, DirBin, category, name))
 }
 

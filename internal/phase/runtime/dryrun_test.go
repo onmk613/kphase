@@ -21,7 +21,7 @@ func TestPhaseDryRunNeverCallsRun(t *testing.T) {
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, &recordingReporter{})
 	c.DryRun = true
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	svc := newPhaseServices()
 
 	p := &Phase{
@@ -62,7 +62,7 @@ func TestPhaseDescribeDryRunIsReadOnly(t *testing.T) {
 	installDir := filepath.Join(root, "usr", "local", "bin")
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, &recordingReporter{})
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	svc := newPhaseServices()
 	p := &Phase{
 		ProviderFactory: func(*phase.Context) (kphaseruntime.Provider, error) { return fp, nil },
@@ -74,7 +74,7 @@ func TestPhaseDescribeDryRunIsReadOnly(t *testing.T) {
 		t.Fatalf("DescribeDryRun: %v", err)
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"containerd", "CNI 插件", "运行时配置", "不重启"} {
+	for _, want := range []string{"containerd", "CNI plugins", "runtime configuration", "not be restarted"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("预览应包含 %q：%v", want, lines)
 		}
@@ -88,7 +88,7 @@ func TestPhaseDescribeDryRunIsReadOnly(t *testing.T) {
 	// release 变化时预览应说明因二进制变化而重启。
 	c.PreviousRelease = "v1.31.3-kp.1"
 	lines, _ = p.DescribeDryRun(ctx, c)
-	if !strings.Contains(strings.Join(lines, "\n"), "release 变化") {
+	if !strings.Contains(strings.Join(lines, "\n"), "release changed") {
 		t.Errorf("release 变化时预览应说明重启原因：%v", lines)
 	}
 }

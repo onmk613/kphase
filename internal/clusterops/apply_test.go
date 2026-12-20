@@ -263,13 +263,13 @@ func TestUnsupportedKind(t *testing.T) {
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
 		ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: ns},
 	})
-	if _, err := Apply(ctx, client, o); err == nil || !strings.Contains(err.Error(), "不支持的集群对象类型") {
+	if _, err := Apply(ctx, client, o); err == nil || !strings.Contains(err.Error(), "unsupported cluster object type") {
 		t.Fatalf("Apply err = %v", err)
 	}
-	if err := Delete(ctx, client, o); err == nil || !strings.Contains(err.Error(), "不支持的集群对象类型") {
+	if err := Delete(ctx, client, o); err == nil || !strings.Contains(err.Error(), "unsupported cluster object type") {
 		t.Fatalf("Delete err = %v", err)
 	}
-	if err := Exists(ctx, client, o); err == nil || !strings.Contains(err.Error(), "不支持的集群对象类型") {
+	if err := Exists(ctx, client, o); err == nil || !strings.Contains(err.Error(), "unsupported cluster object type") {
 		t.Fatalf("Exists err = %v", err)
 	}
 }
@@ -664,7 +664,7 @@ func TestCheckAll(t *testing.T) {
 		t.Fatalf("对象不存在时应报告 2 个漂移，实际 %+v", drifted)
 	}
 	for _, d := range drifted {
-		if d.Reason != "不存在" || d.Ref() == "" {
+		if d.Reason != "not found" || d.Ref() == "" {
 			t.Errorf("漂移描述不对：%s %s", d.Ref(), d.Reason)
 		}
 	}
@@ -688,7 +688,7 @@ func TestCheckAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(drifted) != 1 || drifted[0].Ref() != cmObj(nil).Ref() || drifted[0].Reason != "内容不一致" {
+	if len(drifted) != 1 || drifted[0].Ref() != cmObj(nil).Ref() || drifted[0].Reason != "content mismatch" {
 		t.Fatalf("只应报告 ConfigMap 内容不一致，实际 %+v", drifted)
 	}
 	if _, err := CheckAll(ctx, nil, objs); err != ErrNoClient {

@@ -24,7 +24,7 @@ func clusterInfoConfigMap(opts Options) (*corev1.ConfigMap, error) {
 	path := opts.Paths.CertPath(constants.CACertName)
 	caPEM, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("cluster-info 必须内嵌集群 CA，但读取 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("cluster-info must embed the cluster CA, but reading %s failed: %w", path, err)
 	}
 	server, err := clusterInfoServer(opts)
 	if err != nil {
@@ -46,11 +46,11 @@ func clusterInfoConfigMap(opts Options) (*corev1.ConfigMap, error) {
 	if opts.Cluster != nil {
 		shared, err := clusterconfig.SharedConfigDigest(opts.Cluster)
 		if err != nil {
-			return nil, fmt.Errorf("计算共享配置摘要: %w", err)
+			return nil, fmt.Errorf("failed to compute shared config digest: %w", err)
 		}
 		master, err := clusterconfig.MasterConfigDigest(opts.Cluster)
 		if err != nil {
-			return nil, fmt.Errorf("计算 master 共享配置摘要: %w", err)
+			return nil, fmt.Errorf("failed to compute master shared config digest: %w", err)
 		}
 		data[discovery.SharedConfigDigestKey] = shared
 		data[discovery.MasterConfigDigestKey] = master
@@ -69,7 +69,7 @@ func clusterInfoConfigMap(opts Options) (*corev1.ConfigMap, error) {
 // 加入方会用这个地址建立连接，因此绝不能是 127.0.0.1。
 func clusterInfoServer(opts Options) (string, error) {
 	if opts.Cluster == nil {
-		return "", fmt.Errorf("clusterinit: 缺少集群配置")
+		return "", fmt.Errorf("clusterinit: missing cluster configuration")
 	}
 	port := opts.Cluster.APIServerPort()
 	if ep, ok := opts.Cluster.ExternalEndpointsAPIEndpoint(port); ok {
@@ -77,12 +77,12 @@ func clusterInfoServer(opts Options) (string, error) {
 	}
 	masters := opts.Cluster.Cluster.Hosts.Masters()
 	if len(masters) == 0 {
-		return "", fmt.Errorf("clusterinit: 集群配置里没有 master，无法公布 apiserver 地址")
+		return "", fmt.Errorf("clusterinit: cluster configuration has no master; cannot publish the apiserver address")
 	}
 	sort.Slice(masters, func(i, j int) bool { return masters[i].Name < masters[j].Name })
 	ep, ok := clusterconfig.NormalizeEndpoint(net.JoinHostPort(masters[0].Address, strconv.Itoa(port)), port)
 	if !ok {
-		return "", fmt.Errorf("clusterinit: master %s 没有可用地址，无法公布 apiserver 地址", masters[0].Name)
+		return "", fmt.Errorf("clusterinit: master %s has no usable address; cannot publish the apiserver address", masters[0].Name)
 	}
 	return ep, nil
 }

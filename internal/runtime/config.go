@@ -130,7 +130,7 @@ func managedSpec(spec *render.Spec) *render.Spec {
 func fileMode(path string) (uint32, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return 0, fmt.Errorf("读取 %s 权限失败：%w", path, err)
+		return 0, fmt.Errorf("failed to read permissions for %s: %w", path, err)
 	}
 	return uint32(info.Mode().Perm()), nil
 }
@@ -196,7 +196,7 @@ func LiveSpec(paths constants.Paths, hosts []string) (*render.Spec, error) {
 		})
 	case os.IsNotExist(err):
 	default:
-		return nil, fmt.Errorf("读取 %s 失败：%w", cfg, err)
+		return nil, fmt.Errorf("failed to read %s: %w", cfg, err)
 	}
 
 	dir := certsDir(paths)
@@ -223,7 +223,7 @@ func LiveSpec(paths constants.Paths, hosts []string) (*render.Spec, error) {
 		return addLiveFile(spec, p)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("遍历 %s 失败：%w", dir, err)
+		return nil, fmt.Errorf("failed to walk %s: %w", dir, err)
 	}
 	spec.Sort()
 	return spec, nil

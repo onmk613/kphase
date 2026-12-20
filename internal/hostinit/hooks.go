@@ -44,9 +44,9 @@ func runHook(ctx context.Context, ap Applier, command string) error {
 	defer cancel()
 	if err := ap.RunCommand(hookCtx, "sh", "-c", command); err != nil {
 		if errors.Is(hookCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			return fmt.Errorf("钩子 %s 失败: 超过 %s 未结束: %w", hookPreview(command), HookTimeout, err)
+			return fmt.Errorf("hook %s failed: timed out after %s: %w", hookPreview(command), HookTimeout, err)
 		}
-		return fmt.Errorf("钩子 %s 失败: %w", hookPreview(command), err)
+		return fmt.Errorf("hook %s failed: %w", hookPreview(command), err)
 	}
 	return nil
 }
@@ -61,7 +61,7 @@ func RunHooks(ctx context.Context, hooks []string, report func(string, ...any)) 
 // RunHooksWith 用给定 Applier 执行钩子（显式注入或复用 phase/hostinit.Applier）。
 func RunHooksWith(ctx context.Context, hooks []string, ap Applier, report func(string, ...any)) error {
 	if ap == nil {
-		return errors.New("hostinit: Applier 不能为 nil")
+		return errors.New("hostinit: Applier is nil")
 	}
 	for i, hook := range hooks {
 		command := strings.TrimSpace(hook)
@@ -72,7 +72,7 @@ func RunHooksWith(ctx context.Context, hooks []string, ap Applier, report func(s
 			return err
 		}
 		if report != nil {
-			report("执行钩子 %d：%s", i+1, hookPreview(command))
+			report("running hook %d: %s", i+1, hookPreview(command))
 		}
 		if err := runHook(ctx, ap, command); err != nil {
 			return err
@@ -102,7 +102,7 @@ func (h *HookApplier) runner() execx.Runner {
 // RunCommand 实现 Applier。
 func (h *HookApplier) RunCommand(ctx context.Context, name string, args ...string) error {
 	if name == "" {
-		return fmt.Errorf("hostinit: 命令为空")
+		return fmt.Errorf("hostinit: command is empty")
 	}
 	// 输出已由 ProcessGroupRunner 并入错误；注入的 Runner 自行负责带上输出。
 	// 这里不再把 args 拼进错误：hook 命令全文可能含凭据，只允许预览出现。

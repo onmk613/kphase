@@ -149,7 +149,7 @@ func (r *Registry) Select(only []string) ([]Phase, error) {
 			continue
 		}
 		if !r.Has(n) {
-			return nil, fmt.Errorf("未知的 phase %q；可用 phase 见 `kphase init`/`kphase join` 的安装输出或 --only 的错误提示", n)
+			return nil, fmt.Errorf("unknown phase %q; see the install output of `kphase init`/`kphase join` or the --only error for available phases", n)
 		}
 		onlySet[n] = true
 	}

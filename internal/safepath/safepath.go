@@ -66,22 +66,22 @@ const minDepth = 2
 // 层数不足、系统目录。
 func AssertRemovable(path string) error {
 	if path == "" {
-		return fmt.Errorf("拒绝操作空路径")
+		return fmt.Errorf("refusing to operate on an empty path")
 	}
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("拒绝操作相对路径 %q", path)
+		return fmt.Errorf("refusing to operate on relative path %q", path)
 	}
 	if clean := filepath.Clean(path); clean != path {
-		return fmt.Errorf("拒绝操作非规范路径 %q（规范形式为 %q；请改用规范路径）", path, clean)
+		return fmt.Errorf("refusing to operate on non-canonical path %q (canonical form is %q; use the canonical path)", path, clean)
 	}
 	if path == string(filepath.Separator) {
-		return fmt.Errorf("拒绝操作根目录 %s", path)
+		return fmt.Errorf("refusing to operate on root directory %s", path)
 	}
 	if _, bad := systemDirs[path]; bad {
-		return fmt.Errorf("拒绝操作系统目录 %q", path)
+		return fmt.Errorf("refusing to operate on system directory %q", path)
 	}
 	if depth(path) < minDepth {
-		return fmt.Errorf("拒绝操作 %q：层级过浅，不是 kphase 受管目录", path)
+		return fmt.Errorf("refusing to operate on %q: path is too shallow to be a kphase-managed directory", path)
 	}
 	return nil
 }
@@ -95,7 +95,7 @@ func AssertKphaseHome(path string) error {
 		return err
 	}
 	if filepath.Base(path) != "kphase" && depth(path) < minDepth+1 {
-		return fmt.Errorf("--data-dir %q 过浅：请使用以 kphase 命名或至少 %d 层的目录", path, minDepth+1)
+		return fmt.Errorf("--data-dir %q is too shallow: use a directory named kphase or at least %d levels deep", path, minDepth+1)
 	}
 	return nil
 }
@@ -108,16 +108,16 @@ var unitNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.@:\\-]+\.(service|socket|
 // 它同时是 reset --purge 删除 unit 文件的路径片段，因此绝不能含 "/" 或 ".."。
 func ValidateUnitName(name string) error {
 	if name == "" {
-		return fmt.Errorf("unit 名不能为空")
+		return fmt.Errorf("unit name must not be empty")
 	}
 	if strings.ContainsAny(name, `/\ '"`) {
-		return fmt.Errorf("unit 名 %q 不能包含路径分隔符、空白或引号", name)
+		return fmt.Errorf("unit name %q must not contain path separators, whitespace, or quotes", name)
 	}
 	if !unitNamePattern.MatchString(name) {
-		return fmt.Errorf("unit 名 %q 不是合法的 systemd unit 名（形如 my-runtime.service）", name)
+		return fmt.Errorf("unit name %q is not a valid systemd unit name (e.g. my-runtime.service)", name)
 	}
 	if strings.HasPrefix(name, ".") || strings.Contains(name, "..") {
-		return fmt.Errorf("unit 名 %q 不能以 . 开头或包含 ..", name)
+		return fmt.Errorf("unit name %q must not start with . or contain ..", name)
 	}
 	return nil
 }
@@ -130,14 +130,14 @@ const unitDir = "/etc/systemd/system/"
 // 规范且仍在 unitDir 之下（挡住 "../" 穿越）。
 func AssertUnitPath(path string) error {
 	if !strings.HasPrefix(path, unitDir) {
-		return fmt.Errorf("unit 文件 %q 不在 %s 之下", path, unitDir)
+		return fmt.Errorf("unit file %q is not under %s", path, unitDir)
 	}
 	if clean := filepath.Clean(path); clean != path {
-		return fmt.Errorf("unit 文件路径 %q 不是规范形式（%q）", path, clean)
+		return fmt.Errorf("unit file path %q is not canonical (%q)", path, clean)
 	}
 	rest := strings.TrimPrefix(path, unitDir)
 	if rest == "" || strings.Contains(rest, "/") {
-		return fmt.Errorf("unit 文件 %q 必须直接位于 %s 之下", path, unitDir)
+		return fmt.Errorf("unit file %q must be directly under %s", path, unitDir)
 	}
 	return ValidateUnitName(rest)
 }

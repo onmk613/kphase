@@ -150,7 +150,7 @@ func waitHealthy(ctx context.Context, opts Options, component Component, h Healt
 	if ctx.Err() != nil {
 		return err
 	}
-	return fmt.Errorf("%s 在 %s 内未就绪: %w", component, opts.Timeout, lastErr)
+	return fmt.Errorf("%s did not become ready within %s: %w", component, opts.Timeout, lastErr)
 }
 
 // defaultHealth 返回组件文档中记录的健康端点。

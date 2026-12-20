@@ -51,7 +51,7 @@ type ociPlatform struct {
 func ReadIndex(dir string) ([]IndexEntry, error) {
 	data, err := os.ReadFile(filepath.Join(dir, indexFile))
 	if err != nil {
-		return nil, fmt.Errorf("ocilayout: 读取 %s 的 index 失败: %w", dir, err)
+		return nil, fmt.Errorf("ocilayout: failed to read index of %s: %w", dir, err)
 	}
 	var index struct {
 		Manifests []struct {
@@ -62,7 +62,7 @@ func ReadIndex(dir string) ([]IndexEntry, error) {
 		} `json:"manifests"`
 	}
 	if err := jsonx.Unmarshal(data, &index); err != nil {
-		return nil, fmt.Errorf("ocilayout: 解析 %s 的 index 失败: %w", dir, err)
+		return nil, fmt.Errorf("ocilayout: failed to parse index of %s: %w", dir, err)
 	}
 	out := make([]IndexEntry, 0, len(index.Manifests))
 	for _, d := range index.Manifests {
@@ -133,10 +133,10 @@ func platformString(p *ociPlatform) string {
 // 而不是导入一份缺镜像的 layout 后在运行时才暴露。dst 只用于错误信息。
 func LoadImages(ctx context.Context, dir string, refs []string, dst string, importer Importer) error {
 	if importer == nil {
-		return fmt.Errorf("ocilayout: 缺少 Importer")
+		return fmt.Errorf("ocilayout: missing Importer")
 	}
 	if _, err := os.Stat(filepath.Join(dir, LayoutFile)); err != nil {
-		return fmt.Errorf("ocilayout: %s 不是 OCI layout: %w", dir, err)
+		return fmt.Errorf("ocilayout: %s is not an OCI layout: %w", dir, err)
 	}
 	present, err := References(dir)
 	if err != nil {
@@ -145,13 +145,13 @@ func LoadImages(ctx context.Context, dir string, refs []string, dst string, impo
 	if len(refs) == 0 {
 		refs = present
 	} else if missing := missingReferences(present, refs); len(missing) > 0 {
-		return fmt.Errorf("ocilayout: OCI layout %s 缺少 %d 个声明的镜像：%s", dir, len(missing), strings.Join(missing, ", "))
+		return fmt.Errorf("ocilayout: OCI layout %s is missing %d declared images: %s", dir, len(missing), strings.Join(missing, ", "))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := importer.Import(ctx, dir, refs); err != nil {
-		return fmt.Errorf("ocilayout: 导入镜像到 %s 失败: %w", dst, err)
+		return fmt.Errorf("ocilayout: failed to import images into %s: %w", dst, err)
 	}
 	return nil
 }

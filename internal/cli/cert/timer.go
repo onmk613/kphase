@@ -28,19 +28,19 @@ const (
 	CertRenewUnit    = certTimerUnit
 )
 
-const timerLong = `管理可选的证书自动续期 timer（systemd timer，不是常驻守护进程）。
+const timerLong = `Manage the optional automatic certificate renewal timer (a systemd timer, not a daemon).
 
-timer 每天触发一次 ` + "`kphase cert renew`" + `：只续期进入窗口（默认 30 天）
-或已过期的本机叶子证书，并重启受影响组件。续期失败会保留待重启标记，
-下一次 timer 或人工 ` + "`kphase cert renew`" + ` 会重试。
+The timer runs ` + "`kphase cert renew`" + ` once a day: only this host's leaf certificates that are in the renewal window
+(default 30 days) or already expired are renewed, and affected components are restarted. A failed renewal keeps
+the pending-restart marker; the next timer run or a manual ` + "`kphase cert renew`" + ` retries it.
 
-只允许在已安装的 master 上安装（worker 没有 CA 私钥）。
+Only an installed master can install the timer (workers do not have the CA private key).
 `
 
 func newCertTimerCmd(opts *options.GlobalOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "timer",
-		Short: "安装/移除证书自动续期 systemd timer",
+		Short: "Install/remove the systemd certificate auto-renewal timer",
 		Long:  timerLong,
 		Args:  cobra.NoArgs,
 	}
@@ -51,7 +51,7 @@ func newCertTimerCmd(opts *options.GlobalOptions) *cobra.Command {
 func newCertTimerInstallCmd(opts *options.GlobalOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "安装并启动 kphase-cert-renew.timer",
+		Short: "Install and start kphase-cert-renew.timer",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runCertTimerInstall(cmd.Context(), opts)
@@ -63,7 +63,7 @@ func newCertTimerInstallCmd(opts *options.GlobalOptions) *cobra.Command {
 func newCertTimerRemoveCmd(opts *options.GlobalOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remove",
-		Short: "停止并删除 kphase-cert-renew.timer",
+		Short: "Stop and remove kphase-cert-renew.timer",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runCertTimerRemove(cmd.Context(), opts)
@@ -78,15 +78,15 @@ func runCertTimerInstall(ctx context.Context, opts *options.GlobalOptions) error
 		return err
 	}
 	if node == nil {
-		return fmt.Errorf("本机尚未安装：先执行 kphase init/join")
+		return fmt.Errorf("this host is not installed yet: run kphase init/join first")
 	}
 	master := slices.Contains(node.Roles, "master")
 	if !master {
-		return fmt.Errorf("证书 timer 只能安装在 master 上（worker 没有 CA 私钥）")
+		return fmt.Errorf("the certificate timer can only be installed on a master (workers do not have the CA private key)")
 	}
 	cfgPath, exists := opts.ClusterConfigPath()
 	if !exists {
-		return fmt.Errorf("本机没有 cluster.yaml（%s）：先完成安装或显式给 -f", cfgPath)
+		return fmt.Errorf("cluster.yaml is missing on this host (%s): complete the installation first or pass -f", cfgPath)
 	}
 	// systemd 的工作目录是 /，显式传相对 -f 时必须先转绝对路径。
 	cfgPath, err = filepath.Abs(cfgPath)
@@ -95,7 +95,7 @@ func runCertTimerInstall(ctx context.Context, opts *options.GlobalOptions) error
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("解析 kphase 可执行路径失败: %w", err)
+		return fmt.Errorf("failed to resolve the kphase executable path: %w", err)
 	}
 	// --data-dir 必须透传给 timer：否则自定义数据目录的节点上，timer 跑的
 	// `cert renew` 会去默认目录找 node.yaml/cluster.yaml，然后失败。
@@ -104,9 +104,9 @@ func runCertTimerInstall(ctx context.Context, opts *options.GlobalOptions) error
 	timerPath := opts.Paths().Resolve("/etc/systemd/system/" + certTimerUnit)
 
 	if opts.DryRun {
-		opts.ReporterOrDiscard().Infof("将写入 %s：\n%s", servicePath, service)
-		opts.ReporterOrDiscard().Infof("将写入 %s：\n%s", timerPath, timer)
-		opts.ReporterOrDiscard().Infof("将执行 systemctl daemon-reload && systemctl enable --now %s", certTimerUnit)
+		opts.ReporterOrDiscard().Infof("Would write %s:\n%s", servicePath, service)
+		opts.ReporterOrDiscard().Infof("Would write %s:\n%s", timerPath, timer)
+		opts.ReporterOrDiscard().Infof("Would run systemctl daemon-reload && systemctl enable --now %s", certTimerUnit)
 		return nil
 	}
 	// 两个 unit 文件作为一个单元落盘：timer 引用了 service，只写成功一个会留下
@@ -131,7 +131,7 @@ func runCertTimerInstall(ctx context.Context, opts *options.GlobalOptions) error
 	if err := runSystemctl(ctx, mgr, "enable", "--now", certTimerUnit); err != nil {
 		return err
 	}
-	opts.ReporterOrDiscard().Infof("已安装 %s：每天 03:17（±30m）执行 kphase cert renew", certTimerUnit)
+	opts.ReporterOrDiscard().Infof("Installed %s: runs kphase cert renew daily at 03:17 (±30m)", certTimerUnit)
 	return nil
 }
 
@@ -139,7 +139,7 @@ func runCertTimerRemove(ctx context.Context, opts *options.GlobalOptions) error 
 	servicePath := opts.Paths().Resolve("/etc/systemd/system/" + certTimerService)
 	timerPath := opts.Paths().Resolve("/etc/systemd/system/" + certTimerUnit)
 	if opts.DryRun {
-		opts.ReporterOrDiscard().Infof("将停止/禁用 %s 并删除 %s、%s", certTimerUnit, timerPath, servicePath)
+		opts.ReporterOrDiscard().Infof("Would stop/disable %s and remove %s, %s", certTimerUnit, timerPath, servicePath)
 		return nil
 	}
 	mgr := systemd.Manager{Timeout: 30 * time.Second}
@@ -152,13 +152,13 @@ func runCertTimerRemove(ctx context.Context, opts *options.GlobalOptions) error 
 		if err == nil {
 			return
 		}
-		opts.ReporterOrDiscard().Infof("%s %s：%v", action, certTimerUnit, err)
+		opts.ReporterOrDiscard().Infof("%s %s: %v", action, certTimerUnit, err)
 		if installed {
 			cleanup = append(cleanup, fmt.Sprintf("%s: %v", action, err))
 		}
 	}
-	record("停用", mgr.Action(ctx, certTimerUnit, "disable"))
-	record("停止", mgr.Action(ctx, certTimerUnit, "stop"))
+	record("disable", mgr.Action(ctx, certTimerUnit, "disable"))
+	record("stop", mgr.Action(ctx, certTimerUnit, "stop"))
 	if err := mgr.DaemonReload(ctx); err != nil {
 		return err
 	}
@@ -170,10 +170,10 @@ func runCertTimerRemove(ctx context.Context, opts *options.GlobalOptions) error 
 	if err := mgr.DaemonReload(ctx); err != nil {
 		return err
 	}
-	opts.ReporterOrDiscard().Infof("已移除 %s", certTimerUnit)
+	opts.ReporterOrDiscard().Infof("Removed %s", certTimerUnit)
 	if len(cleanup) > 0 {
-		return fmt.Errorf("%s 的 unit 文件已删除，但停止/禁用 timer 失败：%s；若它仍在运行请手工执行 systemctl stop %s",
-			certTimerUnit, strings.Join(cleanup, "；"), certTimerUnit)
+		return fmt.Errorf("the unit files for %s were removed, but stopping/disabling the timer failed: %s; if it is still running, run systemctl stop %s manually",
+			certTimerUnit, strings.Join(cleanup, "; "), certTimerUnit)
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func runSystemctl(ctx context.Context, mgr systemd.Manager, args ...string) erro
 	}
 	out, err := runner.Run(ctx, "systemctl", args...)
 	if err != nil {
-		return fmt.Errorf("systemctl %s 失败: %w（输出：%s）", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("systemctl %s failed: %w (output: %s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

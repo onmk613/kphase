@@ -113,10 +113,10 @@ func checkURL(u *url.URL, allowInsecure bool) error {
 			return nil
 		}
 		return fmt.Errorf(
-			"下载地址 %q 使用明文 http；只允许 https（http 仅限回环地址）。内网镜像站请配 TLS，确认风险后可加 --allow-insecure-download",
+			"download URL %q uses plaintext http; only https is allowed (http is limited to loopback addresses). Configure TLS for internal mirrors, or add --allow-insecure-download after confirming the risk",
 			redactURL(u))
 	default:
-		return fmt.Errorf("下载地址 %q 的协议 %q 不受支持（只支持 https）", redactURL(u), u.Scheme)
+		return fmt.Errorf("download URL %q has unsupported scheme %q (only https is supported)", redactURL(u), u.Scheme)
 	}
 }
 
@@ -141,10 +141,10 @@ func withRedirectPolicy(c *http.Client, allowInsecure bool) *http.Client {
 	next := c.CheckRedirect
 	out.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxRedirects {
-			return fmt.Errorf("下载重定向超过 %d 跳（从 %s 开始）", maxRedirects, redactURL(via[0].URL))
+			return fmt.Errorf("download redirected more than %d times (starting at %s)", maxRedirects, redactURL(via[0].URL))
 		}
 		if prev := via[len(via)-1]; prev.URL.Scheme == "https" && req.URL.Scheme != "https" {
-			return fmt.Errorf("拒绝 https→%s 的重定向降级：%s → %s", req.URL.Scheme, redactURL(prev.URL), redactURL(req.URL))
+			return fmt.Errorf("refusing https→%s redirect downgrade: %s → %s", req.URL.Scheme, redactURL(prev.URL), redactURL(req.URL))
 		}
 		if err := checkURL(req.URL, allowInsecure); err != nil {
 			return err
@@ -171,14 +171,14 @@ func (d *HTTPDownloader) DownloadWithLength(ctx context.Context, rawURL string) 
 	}
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return nil, -1, fmt.Errorf("artifact: 下载地址 %q 非法: %w", rawURL, err)
+		return nil, -1, fmt.Errorf("artifact: invalid download URL %q: %w", rawURL, err)
 	}
 	if err := checkURL(u, d.insecureAllowed()); err != nil {
 		return nil, -1, fmt.Errorf("artifact: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, -1, fmt.Errorf("artifact: 构造下载请求失败: %w", err)
+		return nil, -1, fmt.Errorf("artifact: failed to build download request: %w", err)
 	}
 	ua := "kphase"
 	if b, err := bom.Load(); err == nil {
@@ -188,7 +188,7 @@ func (d *HTTPDownloader) DownloadWithLength(ctx context.Context, rawURL string) 
 	req.Header.Set("Accept", "*/*")
 	resp, err := withRedirectPolicy(d.client(), d.insecureAllowed()).Do(req)
 	if err != nil {
-		return nil, -1, fmt.Errorf("artifact: 下载 %s 失败（网络不可达、超时或被重定向策略拒绝）: %w", redactURL(u), err)
+		return nil, -1, fmt.Errorf("artifact: failed to download %s (network unreachable, timed out, or redirect rejected by policy): %w", redactURL(u), err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		status := resp.Status
@@ -196,7 +196,7 @@ func (d *HTTPDownloader) DownloadWithLength(ctx context.Context, rawURL string) 
 			status = fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 		}
 		_ = resp.Body.Close()
-		return nil, -1, fmt.Errorf("artifact: 下载 %s 返回 HTTP %s（期望 200）", redactURL(u), status)
+		return nil, -1, fmt.Errorf("artifact: download of %s returned HTTP %s (expected 200)", redactURL(u), status)
 	}
 	return resp.Body, resp.ContentLength, nil
 }
@@ -210,7 +210,7 @@ func (d *HTTPDownloader) maxBytes() int64 {
 }
 
 // ErrDownloadTooLarge 在响应体超过上限时返回（DownloadToFile 会包装它）。
-var ErrDownloadTooLarge = errors.New("artifact: 下载内容超过大小上限")
+var ErrDownloadTooLarge = errors.New("artifact: download exceeds the size limit")
 
 // DownloadProgress 是长下载期间的一次进度快照。
 // Total 为 -1 表示服务器没有给出可信的 Content-Length。
@@ -262,10 +262,10 @@ func DownloadToFile(ctx context.Context, d Downloader, rawURL, dest string) (str
 // 的间隔回调 onProgress，结束（含失败）时再回调一次最终值。
 func DownloadToFileWithProgress(ctx context.Context, d Downloader, rawURL, dest string, onProgress DownloadProgressFunc) (string, int64, error) {
 	if d == nil {
-		return "", 0, fmt.Errorf("artifact: 缺少 Downloader，无法下载 %s", rawURL)
+		return "", 0, fmt.Errorf("artifact: no Downloader configured; cannot download %s", rawURL)
 	}
 	if strings.TrimSpace(dest) == "" {
-		return "", 0, fmt.Errorf("artifact: 下载目标路径为空")
+		return "", 0, fmt.Errorf("artifact: download destination path is empty")
 	}
 	rc, total, err := openDownload(ctx, d, rawURL)
 	if err != nil {
@@ -295,10 +295,10 @@ func DownloadToFileWithProgress(ctx context.Context, d Downloader, rawURL, dest 
 		var err error
 		n, err = io.Copy(io.MultiWriter(w, h), reader)
 		if err != nil {
-			return fmt.Errorf("artifact: 下载 %s 失败: %w", rawURL, err)
+			return fmt.Errorf("artifact: failed to download %s: %w", rawURL, err)
 		}
 		if n > limit {
-			return fmt.Errorf("%w（%s，上限 %d 字节）", ErrDownloadTooLarge, rawURL, limit)
+			return fmt.Errorf("%w (%s, limit %d bytes)", ErrDownloadTooLarge, rawURL, limit)
 		}
 		return nil
 	}); err != nil {

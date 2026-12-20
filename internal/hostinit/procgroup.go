@@ -10,7 +10,7 @@ import (
 )
 
 // ErrCommandNotFound 表示可执行文件不存在。
-var ErrCommandNotFound = errors.New("hostinit: 命令不存在")
+var ErrCommandNotFound = errors.New("hostinit: command not found")
 
 // hookWaitDelay 是进程被杀后等待其 stdout/stderr 关闭的上限：
 // 进程组已被 SIGKILL，管道里残留的子进程（若有）不应让 Run 永远阻塞。
@@ -27,7 +27,7 @@ type ProcessGroupRunner struct{}
 // Run 实现 execx.Runner。
 func (ProcessGroupRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	if name == "" {
-		return nil, errors.New("hostinit: 命令名为空")
+		return nil, errors.New("hostinit: command name is empty")
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = processGroupAttr()
@@ -39,11 +39,11 @@ func (ProcessGroupRunner) Run(ctx context.Context, name string, args ...string) 
 			return out, fmt.Errorf("%w: %s", ErrCommandNotFound, name)
 		}
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			return out, fmt.Errorf("执行 %s 被取消: %w（输出：%s）",
+			return out, fmt.Errorf("running %s was canceled: %w (output: %s)",
 				name, ctx.Err(), strings.TrimSpace(string(out)))
 		}
 		// 不把 args 拼进错误：hook 命令全文可能含凭据，调用方只展示预览。
-		return out, fmt.Errorf("执行 %s 失败: %w（输出：%s）",
+		return out, fmt.Errorf("failed to run %s: %w (output: %s)",
 			name, err, strings.TrimSpace(string(out)))
 	}
 	return out, nil

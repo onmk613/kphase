@@ -32,7 +32,7 @@ func TestPhaseRestartsWhenRuntimeRewritten(t *testing.T) {
 			installDir := filepath.Join(root, "usr", "local", "bin")
 			cluster := testCluster(t)
 			c := testPhaseContext(t, cluster, root, output.Discard())
-			fp := newFakeProvider(cluster, root, installDir)
+			fp := newFakeProvider(root, installDir)
 			fp.decision = tc.decision
 			fp.rewrote = tc.rewrote
 			svc := newPhaseServices()
@@ -71,7 +71,7 @@ func TestRuntimeDaemonReloadBeforeApplyConfig(t *testing.T) {
 	installDir := filepath.Join(root, "usr", "local", "bin")
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, output.Discard())
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	fp.decision = kphaseruntime.DecisionRestart
 	svc := newPhaseServices()
 	var atApply []string
@@ -98,7 +98,7 @@ func TestPhaseRestartsOnPatchUpgrade(t *testing.T) {
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, output.Discard())
 	c.PreviousRelease = "v1.31.3-kp.1"
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	fp.decision = kphaseruntime.DecisionNone
 	svc := newPhaseServices()
 	p := &Phase{
@@ -122,7 +122,7 @@ func TestRuntimeRunRetriesPendingRestart(t *testing.T) {
 	installDir := filepath.Join(root, "usr", "local", "bin")
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, output.Discard())
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	fp.decision = kphaseruntime.DecisionNone
 	svc := newPhaseServices()
 	svc.active["containerd"] = true

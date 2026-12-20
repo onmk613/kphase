@@ -80,7 +80,7 @@ func ServerTLSBootstrapEnabled(paths constants.Paths) (bool, error) {
 		ServerTLSBootstrap bool `yaml:"serverTLSBootstrap"`
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return false, fmt.Errorf("解析 %s 失败: %w", paths.KubeletConfig(), err)
+		return false, fmt.Errorf("failed to parse %s: %w", paths.KubeletConfig(), err)
 	}
 	return cfg.ServerTLSBootstrap, nil
 }
@@ -90,7 +90,7 @@ func parsePEMCertificate(pemBytes []byte) (*x509.Certificate, error) {
 	for {
 		block, rest := pem.Decode(pemBytes)
 		if block == nil {
-			return nil, fmt.Errorf("没有找到 PEM 证书")
+			return nil, fmt.Errorf("no PEM certificate found")
 		}
 		if block.Type == "CERTIFICATE" {
 			return x509.ParseCertificate(block.Bytes)
@@ -107,13 +107,13 @@ func parsePEMCertificate(pemBytes []byte) (*x509.Certificate, error) {
 // 返回值：本次新批准的数量、仍未获批准的 CSR 描述。
 func (c *ClientNodeClient) ApproveServingCSRs(ctx context.Context) (approved int, rejected []string, err error) {
 	if c.Client == nil {
-		return 0, nil, fmt.Errorf("没有配置 Kubernetes 客户端，无法审批 kubelet serving CSR")
+		return 0, nil, fmt.Errorf("no Kubernetes client configured; cannot approve kubelet serving CSRs")
 	}
 	list, err := c.Client.CertificatesV1().CertificateSigningRequests().List(ctx, metav1.ListOptions{
 		FieldSelector: "spec.signerName=" + bootstrap.SignerKubeletServing,
 	})
 	if err != nil {
-		return 0, nil, fmt.Errorf("查询 kubelet serving CSR 失败: %w", err)
+		return 0, nil, fmt.Errorf("failed to query kubelet serving CSRs: %w", err)
 	}
 	for i := range list.Items {
 		csr := &list.Items[i]
@@ -124,7 +124,7 @@ func (c *ClientNodeClient) ApproveServingCSRs(ctx context.Context) (approved int
 			continue
 		}
 		if reason, ok := c.validateServingCSR(ctx, csr); !ok {
-			rejected = append(rejected, fmt.Sprintf("%s（%s）：%s", csr.Name, csr.Spec.Username, reason))
+			rejected = append(rejected, fmt.Sprintf("%s (%s): %s", csr.Name, csr.Spec.Username, reason))
 			continue
 		}
 		if err := approveCSR(ctx, c.Client, csr.Name); err != nil {
@@ -132,7 +132,7 @@ func (c *ClientNodeClient) ApproveServingCSRs(ctx context.Context) (approved int
 				// 运维（kubectl certificate approve）或另一次 repair 已经裁决。
 				continue
 			}
-			return approved, rejected, fmt.Errorf("审批 serving CSR %s 失败: %w", csr.Name, err)
+			return approved, rejected, fmt.Errorf("failed to approve serving CSR %s: %w", csr.Name, err)
 		}
 		approved++
 	}
@@ -175,31 +175,31 @@ func approveCSR(ctx context.Context, client kubernetes.Interface, name string) e
 func (c *ClientNodeClient) validateServingCSR(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) (string, bool) {
 	name, ok := strings.CutPrefix(csr.Spec.Username, "system:node:")
 	if !ok || name == "" {
-		return "请求者不是 system:node:<节点名>", false
+		return "requester is not system:node:<node name>", false
 	}
 	block, _ := pem.Decode(csr.Spec.Request)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
-		return "spec.request 不是 PEM CERTIFICATE REQUEST", false
+		return "spec.request is not a PEM CERTIFICATE REQUEST", false
 	}
 	req, err := x509.ParseCertificateRequest(block.Bytes)
 	if err != nil {
-		return "解析 CSR 失败: " + err.Error(), false
+		return "failed to parse CSR: " + err.Error(), false
 	}
 	if err := req.CheckSignature(); err != nil {
-		return "CSR 签名自检失败: " + err.Error(), false
+		return "CSR signature self-check failed: " + err.Error(), false
 	}
 	if req.Subject.CommonName != nodeUser(name) {
-		return fmt.Sprintf("CSR 的 CN %q 与请求者 %q 不一致", req.Subject.CommonName, csr.Spec.Username), false
+		return fmt.Sprintf("CSR CN %q does not match requester %q", req.Subject.CommonName, csr.Spec.Username), false
 	}
 	if len(req.Subject.Organization) != 1 || req.Subject.Organization[0] != constants.GroupSystemNodes {
-		return fmt.Sprintf("CSR 的 Organization %v 必须恰好是 [%s]", req.Subject.Organization, constants.GroupSystemNodes), false
+		return fmt.Sprintf("CSR Organization %v must be exactly [%s]", req.Subject.Organization, constants.GroupSystemNodes), false
 	}
 	node, err := c.Client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return fmt.Sprintf("节点 %s 尚未注册，无法核对 serving CSR", name), false
+		return fmt.Sprintf("node %s is not registered yet; cannot verify serving CSR", name), false
 	}
 	if err != nil {
-		return "读取 Node 对象失败: " + err.Error(), false
+		return "failed to read Node object: " + err.Error(), false
 	}
 
 	allowedDNS := nodeDNSNames(node)
@@ -209,13 +209,13 @@ func (c *ClientNodeClient) validateServingCSR(ctx context.Context, csr *certific
 			continue
 		}
 		if normalized == "" || strings.Contains(normalized, "*") {
-			return fmt.Sprintf("DNS SAN %q 非法：不允许 wildcard 或空名称", dns), false
+			return fmt.Sprintf("invalid DNS SAN %q: wildcard and empty names are not allowed", dns), false
 		}
 		if isClusterServiceDNSName(normalized) {
-			return fmt.Sprintf("DNS SAN %q 是 Kubernetes Service 名，不能作为 kubelet serving 证书", dns), false
+			return fmt.Sprintf("DNS SAN %q is a Kubernetes Service name and cannot be used for a kubelet serving certificate", dns), false
 		}
 		if !allowedDNS[normalized] {
-			return fmt.Sprintf("DNS SAN %q 不属于节点 %s 的名称或地址（%v）", dns, name, sortedKeys(allowedDNS)), false
+			return fmt.Sprintf("DNS SAN %q is not a name or address of node %s (%v)", dns, name, sortedKeys(allowedDNS)), false
 		}
 	}
 
@@ -223,16 +223,16 @@ func (c *ClientNodeClient) validateServingCSR(ctx context.Context, csr *certific
 	_, podCIDR, _ := net.ParseCIDR(node.Spec.PodCIDR)
 	_, serviceCIDR, err := net.ParseCIDR(c.serviceCIDR())
 	if err != nil {
-		return "serviceCIDR 配置无效: " + err.Error(), false
+		return "invalid serviceCIDR configuration: " + err.Error(), false
 	}
 	for _, ip := range req.IPAddresses {
 		if serviceCIDR != nil && serviceCIDR.Contains(ip) {
-			return fmt.Sprintf("IP SAN %s 落在 Service CIDR %s 内，不能作为 kubelet serving 证书", ip, serviceCIDR), false
+			return fmt.Sprintf("IP SAN %s falls within the Service CIDR %s and cannot be used for a kubelet serving certificate", ip, serviceCIDR), false
 		}
 		if allowed[ip.String()] || (podCIDR != nil && podCIDR.Contains(ip)) {
 			continue
 		}
-		return fmt.Sprintf("IP SAN %s 不在节点 %s 的地址 %v 或 podCIDR %q 内", ip, name, node.Status.Addresses, node.Spec.PodCIDR), false
+		return fmt.Sprintf("IP SAN %s is not among node %s addresses %v or in podCIDR %q", ip, name, node.Status.Addresses, node.Spec.PodCIDR), false
 	}
 	return "", true
 }

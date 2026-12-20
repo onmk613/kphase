@@ -36,7 +36,7 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if short && cmd.Flags().Changed("output") {
-				return fmt.Errorf("--short 与 --output 不能同时使用")
+				return fmt.Errorf("--short and --output cannot be used together")
 			}
 			b := bom.MustLoad()
 			info := Info{

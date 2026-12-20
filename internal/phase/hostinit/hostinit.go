@@ -84,18 +84,18 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 	if c.Paths.Root != "" && p.Applier == nil {
-		return fmt.Errorf("host-init 会修改真实主机，不能用路径前缀（Paths.Root）重定向执行；请改用 --dry-run 预览，或在目标主机上直接运行")
+		return fmt.Errorf("host-init modifies the real host and cannot be redirected under a path prefix (Paths.Root); use --dry-run to preview, or run directly on the target host")
 	}
 	p.preserveCorruptJournal(c)
 	applier := p.applier(report.Debugf)
 	journal := p.journal(c)
 	pending := p.pendingSteps(ctx, c, journal, steps, applier)
 	if len(pending) == 0 {
-		report.Infof("全部 %d 项主机变更已在位，无需重写", len(steps))
+		report.Infof("all %d host changes are already in place; nothing to rewrite", len(steps))
 		return nil
 	}
 	for _, st := range pending {
-		report.Debugf("主机变更 %s", st.Title)
+		report.Debugf("host change %s", st.Title)
 	}
 	if err := hostinit.ApplyWithOptions(ctx, pending, applier, journal, hostinit.ApplyOptions{
 		SkipKernelErrors: true,
@@ -104,10 +104,10 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 	if err := journal.Save(); err != nil {
-		return fmt.Errorf("保存主机初始化记录 %s: %w", journal.Path, err)
+		return fmt.Errorf("failed to save host-init record %s: %w", journal.Path, err)
 	}
-	report.Infof("已应用 %d 项主机变更（跳过 %d 项已在位），记录在 %s", len(pending), len(steps)-len(pending), journal.Path)
-	report.Result(true, "主机初始化完成（%d 项变更）", len(pending))
+	report.Infof("applied %d host changes (skipped %d already in place); record saved to %s", len(pending), len(steps)-len(pending), journal.Path)
+	report.Result(true, "host initialization complete (%d changes)", len(pending))
 	return nil
 }
 
@@ -120,7 +120,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 func (p *Phase) pendingSteps(ctx context.Context, c *phase.Context, journal *hostinit.Journal, steps []hostinit.Step, applier hostinit.Applier) []hostinit.Step {
 	pending, err := hostinit.PendingSteps(ctx, journal, steps, applier, true)
 	if err != nil {
-		c.Reporter().Warnf("主机基线校验失败，按全量应用处理：%v", err)
+		c.Reporter().Warnf("host baseline validation failed; applying all changes: %v", err)
 		return steps
 	}
 	return pending
@@ -143,20 +143,20 @@ func (p *Phase) preserveCorruptJournal(c *phase.Context) {
 	}
 	broken := path + ".corrupt-" + fsutil.Timestamp(c.Clock())
 	if renameErr := os.Rename(path, broken); renameErr != nil {
-		c.Reporter().Warnf("主机变更记录 %s 无法解析（%v），改名备份也失败（%v）；本次将重建记录，原始内容可能丢失", path, err, renameErr)
+		c.Reporter().Warnf("failed to parse host-init record %s (%v), and renaming it as a backup also failed (%v); the record will be rebuilt and the original content may be lost", path, err, renameErr)
 		return
 	}
-	c.Reporter().Warnf("主机变更记录 %s 无法解析（%v）；已备份为 %s，本次将重建记录", path, err, broken)
+	c.Reporter().Warnf("failed to parse host-init record %s (%v); backed it up to %s and will rebuild the record", path, err, broken)
 }
 
 // steps 构建本节点的计划。
-func (p *Phase) steps(ctx context.Context, c *phase.Context) ([]hostinit.Step, error) {
+func (p *Phase) steps(_ context.Context, c *phase.Context) ([]hostinit.Step, error) {
 	if c.Cluster == nil {
-		return nil, fmt.Errorf("host-init: 缺少集群配置")
+		return nil, fmt.Errorf("host-init: cluster configuration is missing")
 	}
 	host, ok := c.Self()
 	if !ok {
-		return nil, fmt.Errorf("host-init: 无法确定本机在集群配置中的条目")
+		return nil, fmt.Errorf("host-init: cannot resolve this host in the cluster configuration")
 	}
 	steps, err := hostinit.Plan(c.Cluster, host)
 	if err != nil {
@@ -224,7 +224,7 @@ func (p *Phase) journal(c *phase.Context) *hostinit.Journal {
 	}
 	if err != nil {
 		// 只读路径上只记 debug；真正的告警与改名备份在 Run 的 preserveCorruptJournal。
-		c.Reporter().Debugf("主机变更记录 %s 无法解析（%v）；本次将按空记录重建，Run 会在写入前备份原文件", path, err)
+		c.Reporter().Debugf("failed to parse host-init record %s (%v); rebuilding from an empty record, and Run will back up the original file before writing", path, err)
 	}
 	fresh := hostinit.NewMemory()
 	fresh.Path = path

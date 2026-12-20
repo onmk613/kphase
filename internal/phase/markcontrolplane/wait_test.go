@@ -30,7 +30,7 @@ func TestWaitRegisteredTimesOut(t *testing.T) {
 		Sleep: func(d time.Duration) { sleeps++; clock = clock.Add(d) },
 	}
 	_, err := p.waitRegistered(context.Background(), pc, client)
-	if err == nil || !strings.Contains(err.Error(), "m1") || !strings.Contains(err.Error(), "超时") || !strings.Contains(err.Error(), "kubectl get csr") {
+	if err == nil || !strings.Contains(err.Error(), "m1") || !strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "kubectl get csr") {
 		t.Fatalf("err = %v，期望有界的注册超时与排障提示", err)
 	}
 	if sleeps == 0 || sleeps > 5 {
@@ -47,7 +47,7 @@ func TestWaitRegisteredTimesOut(t *testing.T) {
 	sleeps = 0
 	p.WaitKnobs = phase.WaitKnobs{Timeout: time.Hour, Interval: time.Second, Clock: now, Sleep: func(time.Duration) { sleeps++ }}
 	_, err = p.waitRegistered(context.Background(), &pcForbidden, forbidden)
-	if err == nil || !strings.Contains(err.Error(), "被拒绝") {
+	if err == nil || !strings.Contains(err.Error(), "denied") {
 		t.Fatalf("权限错误应立刻失败并说明原因：%v", err)
 	}
 	if sleeps != 0 {

@@ -176,7 +176,7 @@ func validateAPIServer(res *ValidationResult, c *Cluster, p *field.Path) {
 	port := c.ControlPlane.APIServer.Port
 	if port < 1024 || port > 65535 {
 		res.Errors = append(res.Errors, field.Invalid(p.Child("port"), port,
-			fmt.Sprintf("port %d must be between 1024 and 65535: worker 本地代理容器以非 root 运行，不能绑定特权端口", port)))
+			fmt.Sprintf("port %d must be between 1024 and 65535: the worker local-proxy container runs as non-root and cannot bind a privileged port", port)))
 		return
 	}
 	if component, ok := apiServerReservedPorts[port]; ok {
@@ -315,7 +315,7 @@ func validateExtraArgs(res *ValidationResult, c *Cluster) {
 			}
 			if reason := ReservedExtraArgReason(site.Component, k); reason != "" {
 				res.Errors = append(res.Errors, field.Forbidden(site.Path.Key(k),
-					"该 flag 由 kphase 管理，不能通过 extraArgs 覆盖："+reason))
+					"this flag is managed by kphase and cannot be overridden via extraArgs: "+reason))
 			}
 			switch {
 			case v == "":

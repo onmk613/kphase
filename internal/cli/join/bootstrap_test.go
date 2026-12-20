@@ -34,7 +34,7 @@ func TestApplyJoinIdentityPreservesExistingRoles(t *testing.T) {
 func TestApplyJoinIdentityRejectsAddressMismatch(t *testing.T) {
 	c := joinTestCluster()
 	if _, err := applyJoinIdentity(c, clusterconfig.RoleWorker,
-		identityFlags{name: "w1", address: "10.0.0.99"}); err == nil || !strings.Contains(err.Error(), "不一致") {
+		identityFlags{name: "w1", address: "10.0.0.99"}); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("已有节点地址不一致必须拒绝: %v", err)
 	}
 }

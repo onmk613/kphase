@@ -43,7 +43,7 @@ func TestContainerdStatusUsesCtr(t *testing.T) {
 	if st.ConfigHash != DesiredConfigHash(spec) {
 		t.Errorf("ConfigHash = %s，期望 %s", st.ConfigHash, DesiredConfigHash(spec))
 	}
-	if !strings.Contains(st.Message, "运行中") {
+	if !strings.Contains(st.Message, "is running") {
 		t.Errorf("Message = %q，应包含运行状态", st.Message)
 	}
 	last := cmd.lastCall()
@@ -76,7 +76,7 @@ func TestContainerdStatusCtrMissingFallsBack(t *testing.T) {
 	if !st.Running {
 		t.Error("Running 应为 true")
 	}
-	if !strings.Contains(st.Message, "未找到 ctr") {
+	if !strings.Contains(st.Message, "ctr not found") {
 		t.Errorf("Message = %q", st.Message)
 	}
 }

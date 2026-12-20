@@ -346,7 +346,7 @@ func TestPackRejectsNonLinuxArch(t *testing.T) {
 	opts := options.Default()
 	opts.BasePaths = constants.Paths{Root: t.TempDir()}
 	out, err := run(t, opts, "pack", "--arch", "windows/amd64", "--offline", "--out-dir", t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "只支持") {
+	if err == nil || !strings.Contains(err.Error(), "only linux is supported") {
 		t.Fatalf("非 linux 目标必须被拒绝，got err=%v out=%s", err, out)
 	}
 }
@@ -432,7 +432,7 @@ func TestLoadSidecarMismatch(t *testing.T) {
 	opts.BasePaths = constants.Paths{Root: t.TempDir()}
 	archive, _ := testArchiveNoSidecar(t, t.TempDir())
 	writeSidecar(t, archive, "sha256:"+strings.Repeat("0", 64))
-	if _, err := run(t, opts, "load", archive, "--no-arch"); err == nil || !strings.Contains(err.Error(), "期望") {
+	if _, err := run(t, opts, "load", archive, "--no-arch"); err == nil || !strings.Contains(err.Error(), "want") {
 		t.Fatalf("摘要不符必须拒绝，got %v", err)
 	}
 }

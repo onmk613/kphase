@@ -70,7 +70,7 @@ func ValidateTTL(ttl time.Duration) (time.Duration, error) {
 		return constants.DefaultBootstrapTokenTTL, nil
 	}
 	if ttl < 0 || ttl > constants.MaxBootstrapTokenTTL {
-		return 0, fmt.Errorf("bootstrap token TTL %s 超出范围：必须大于 0 且不超过 %s",
+		return 0, fmt.Errorf("bootstrap token TTL %s is out of range: must be greater than 0 and at most %s",
 			ttl, constants.MaxBootstrapTokenTTL)
 	}
 	return ttl, nil

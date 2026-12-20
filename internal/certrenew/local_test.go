@@ -258,7 +258,7 @@ func TestLocalWithoutRestarterDocumentsManualSteps(t *testing.T) {
 	if len(report.Restarted) != 0 {
 		t.Fatalf("no restarter was injected: %+v", report.Restarted)
 	}
-	if !strings.Contains(strings.Join(report.Notes, " "), "未注入 Restarter") {
+	if !strings.Contains(strings.Join(report.Notes, " "), "no Restarter configured") {
 		t.Fatalf("the report must document the manual restart: %v", report.Notes)
 	}
 }
@@ -320,11 +320,11 @@ func TestLocalExplicitMissingCertFails(t *testing.T) {
 	if report == nil || report.Failed != 1 || len(report.Results) != 1 {
 		t.Fatalf("应记录一条失败结果: %+v", report)
 	}
-	if !strings.Contains(report.Results[0].Error, "本机没有") {
+	if !strings.Contains(report.Results[0].Error, "missing on this host") {
 		t.Fatalf("错误说明 = %q", report.Results[0].Error)
 	}
 	for _, note := range report.Notes {
-		if strings.Contains(note, "无需续期") {
+		if strings.Contains(note, "nothing to renew") {
 			t.Fatalf("失败时不应给出“无需续期”提示: %v", report.Notes)
 		}
 	}
@@ -407,10 +407,10 @@ func TestLocalReportsClampedValidity(t *testing.T) {
 	if result.NewNotAfter == nil || result.NewNotAfter.After(shortCA.Cert.NotAfter) {
 		t.Fatalf("新证书有效期必须钳制到 CA 到期时间: %+v", result.NewNotAfter)
 	}
-	if len(result.Warnings) == 0 || !strings.Contains(strings.Join(result.Warnings, " "), "钳制") {
+	if len(result.Warnings) == 0 || !strings.Contains(strings.Join(result.Warnings, " "), "clamped") {
 		t.Fatalf("证书结果必须带钳制告警: %v", result.Warnings)
 	}
-	if !strings.Contains(strings.Join(report.Notes, " "), constants.APIServerCertName) || !strings.Contains(strings.Join(report.Notes, " "), "钳制") {
+	if !strings.Contains(strings.Join(report.Notes, " "), constants.APIServerCertName) || !strings.Contains(strings.Join(report.Notes, " "), "clamped") {
 		t.Fatalf("报告 Notes 必须说明哪张证书被钳制: %v", report.Notes)
 	}
 }

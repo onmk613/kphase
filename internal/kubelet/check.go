@@ -43,7 +43,7 @@ func (o CheckOptions) report(format string, args ...any) {
 // Check 报告本节点的 kubelet 是否已完整安装、正在运行并已注册。
 func Check(ctx context.Context, opts CheckOptions) (bool, error) {
 	if len(DesiredFiles(opts.Spec)) == 0 {
-		return false, fmt.Errorf("渲染结果里没有 kubelet 的文件（component=%s），无法判断 kubelet 是否就绪", constants.ComponentKubelet)
+		return false, fmt.Errorf("rendered spec has no kubelet files (component=%s); cannot determine kubelet readiness", constants.ComponentKubelet)
 	}
 	drifted, err := DesiredFilesDrifted(opts.Spec)
 	if err != nil {
@@ -51,7 +51,7 @@ func Check(ctx context.Context, opts CheckOptions) (bool, error) {
 	}
 	if len(drifted) > 0 {
 		for _, d := range drifted {
-			opts.report("kubelet 文件需要修复：%s（%s）", d.File.Path, d.State)
+			opts.report("kubelet file needs repair: %s (%s)", d.File.Path, d.State)
 		}
 		return false, nil
 	}
@@ -61,20 +61,20 @@ func Check(ctx context.Context, opts CheckOptions) (bool, error) {
 			return false, err
 		}
 		if !ok {
-			opts.report("kubelet 二进制缺失或与期望版本不一致，需要重新安装")
+			opts.report("kubelet binary is missing or does not match the expected version; reinstall required")
 			return false, nil
 		}
 	}
 	if _, hasUnit := UnitFile(opts.Spec, opts.Paths); hasUnit {
 		if opts.ServiceManager == nil {
-			return false, fmt.Errorf("渲染结果包含 %s，但没有配置 ServiceManager，无法确认服务状态", UnitName)
+			return false, fmt.Errorf("rendered spec contains %s but no ServiceManager is configured; cannot confirm service status", UnitName)
 		}
 		active, err := opts.ServiceManager.IsActive(ctx, UnitName)
 		if err != nil {
 			return false, err
 		}
 		if !active {
-			opts.report("%s 未运行，需要启动", UnitName)
+			opts.report("%s is not running; start required", UnitName)
 			return false, nil
 		}
 		if ec, ok := opts.ServiceManager.(systemd.EnabledChecker); ok {
@@ -83,26 +83,26 @@ func Check(ctx context.Context, opts CheckOptions) (bool, error) {
 				return false, err
 			}
 			if !enabled {
-				opts.report("%s 未设置开机自启，需要 enable", UnitName)
+				opts.report("%s is not enabled at boot; enable required", UnitName)
 				return false, nil
 			}
 		}
 	}
 	if opts.Node == "" {
-		return false, fmt.Errorf("节点名为空，无法确认 kubelet 是否已注册为 Node")
+		return false, fmt.Errorf("node name is empty; cannot confirm kubelet is registered as a Node")
 	}
 	if nilInterface(opts.NodeClient) {
-		opts.report("没有 Kubernetes 客户端，无法确认节点 %s 是否 Ready", opts.Node)
+		opts.report("no Kubernetes client; cannot confirm whether node %s is Ready", opts.Node)
 		return false, nil
 	}
 	ready, err := opts.NodeClient.NodeReady(ctx, opts.Node)
 	if err != nil {
 		// 临时性 API 错误不应让整个 install 失败：按“未完成”处理，Run 会重试等待。
-		opts.report("查询节点 %s 的 Ready 状态失败：%v", opts.Node, err)
+		opts.report("failed to query Ready status for node %s: %v", opts.Node, err)
 		return false, nil
 	}
 	if !ready {
-		opts.report("节点 %s 尚未 Ready（或 kubelet 版本与 BOM 不一致）", opts.Node)
+		opts.report("node %s is not Ready yet (or the kubelet version does not match the BOM)", opts.Node)
 		return false, nil
 	}
 	return true, nil

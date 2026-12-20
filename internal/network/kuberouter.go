@@ -32,7 +32,7 @@ const (
 )
 
 // errNoCluster 表示在没有集群配置的情况下尝试渲染。
-var errNoCluster = errors.New("缺少集群配置（*clusterconfig.Cluster）")
+var errNoCluster = errors.New("missing cluster configuration (*clusterconfig.Cluster)")
 
 // kubeRouter 渲染 CNI/路由/网络策略。Service 代理固定由 kube-proxy 承担，
 // kube-router 的 --run-service-proxy 永远为 false。
@@ -51,7 +51,7 @@ func (k *kubeRouter) Objects(c *render.Context) (*render.ObjectSet, error) {
 }
 
 // Health 返回 kube-router 的本机健康端点。
-func (k *kubeRouter) Health(*render.Context) []Health { return []Health{k.health()} }
+func (k *kubeRouter) Health(_ *render.Context) []Health { return []Health{k.health()} }
 
 // health 返回 kube-router 的本机健康端点。
 func (k *kubeRouter) health() Health {
@@ -111,7 +111,7 @@ func (k *kubeRouter) input(c *render.Context) (daemonSetInput, error) {
 	}
 	flags, err := p.RenderFlags(constants.ComponentKubeRouter, data)
 	if err != nil {
-		return daemonSetInput{}, fmt.Errorf("渲染 kube-router 参数失败：%w", err)
+		return daemonSetInput{}, fmt.Errorf("failed to render kube-router flags: %w", err)
 	}
 	argLine := strings.Join(flags, " ")
 	kubeconfig := string(serviceAccountKubeconfig(kubeRouterUser, daemonSetAPIServer(c)))
@@ -125,7 +125,7 @@ func (k *kubeRouter) input(c *render.Context) (daemonSetInput, error) {
 	hash := daemonSetHash(flags, cniConfTemplate, kubeconfig)
 	rendered, err := p.RenderTemplate(profile.TmplKubeRouterPodspec, data)
 	if err != nil {
-		return daemonSetInput{}, fmt.Errorf("渲染 kube-router Pod 定义失败：%w", err)
+		return daemonSetInput{}, fmt.Errorf("failed to render kube-router Pod definition: %w", err)
 	}
 	podSpec, err := parsePodSpec(rendered)
 	if err != nil {
@@ -172,7 +172,7 @@ func kubeRouterLabels() map[string]string {
 func fillKubeRouter(data *profile.KubeRouterFlags, c *render.Context, cfg clusterconfig.NetworkSpec) error {
 	image, err := c.Image(constants.ComponentKubeRouter)
 	if err != nil {
-		return fmt.Errorf("无法解析组件 %s 的镜像：%w", constants.ComponentKubeRouter, err)
+		return fmt.Errorf("cannot resolve the image for component %s: %w", constants.ComponentKubeRouter, err)
 	}
 	data.Binary = constants.ComponentKubeRouter
 	data.Image = image

@@ -86,7 +86,7 @@ const (
 func DefaultInterfaceLister() ([]Interface, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
-		return nil, fmt.Errorf("枚举本机网卡失败: %w", err)
+		return nil, fmt.Errorf("failed to enumerate local network interfaces: %w", err)
 	}
 	out := make([]Interface, 0, len(ifaces))
 	for _, iface := range ifaces {

@@ -34,17 +34,17 @@ func (realHostFS) Exists(path string) bool {
 func (realHostFS) CopyTree(ctx context.Context, src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
-		return fmt.Errorf("读取 %s 失败: %w", src, err)
+		return fmt.Errorf("failed to read %s: %w", src, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%s 不是目录，拒绝备份", src)
+		return fmt.Errorf("%s is not a directory; refusing to back it up", src)
 	}
 	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
-		return fmt.Errorf("创建备份目录 %s 失败: %w", dst, err)
+		return fmt.Errorf("failed to create backup directory %s: %w", dst, err)
 	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
-		return fmt.Errorf("读取 %s 失败: %w", src, err)
+		return fmt.Errorf("failed to read %s: %w", src, err)
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -54,7 +54,7 @@ func (realHostFS) CopyTree(ctx context.Context, src, dst string) error {
 		dstPath := filepath.Join(dst, entry.Name())
 		child, err := entry.Info()
 		if err != nil {
-			return fmt.Errorf("读取 %s 属性失败: %w", srcPath, err)
+			return fmt.Errorf("failed to read attributes of %s: %w", srcPath, err)
 		}
 		switch {
 		case entry.IsDir():
@@ -64,18 +64,18 @@ func (realHostFS) CopyTree(ctx context.Context, src, dst string) error {
 		case child.Mode()&os.ModeSymlink != 0:
 			target, err := os.Readlink(srcPath)
 			if err != nil {
-				return fmt.Errorf("读取符号链接 %s 失败: %w", srcPath, err)
+				return fmt.Errorf("failed to read symlink %s: %w", srcPath, err)
 			}
 			if err := os.Symlink(target, dstPath); err != nil && !os.IsExist(err) {
-				return fmt.Errorf("复制符号链接 %s 失败: %w", dstPath, err)
+				return fmt.Errorf("failed to copy symlink %s: %w", dstPath, err)
 			}
 		default:
 			data, err := os.ReadFile(srcPath)
 			if err != nil {
-				return fmt.Errorf("读取 %s 失败: %w", srcPath, err)
+				return fmt.Errorf("failed to read %s: %w", srcPath, err)
 			}
 			if err := fsutil.WriteFileAtomic(dstPath, data, child.Mode().Perm()); err != nil {
-				return fmt.Errorf("写入备份 %s 失败: %w", dstPath, err)
+				return fmt.Errorf("failed to write backup %s: %w", dstPath, err)
 			}
 		}
 	}
@@ -88,7 +88,7 @@ func (realHostFS) RemoveAll(_ context.Context, path string) error {
 		return err
 	}
 	if err := os.RemoveAll(path); err != nil {
-		return fmt.Errorf("删除 %s 失败: %w", path, err)
+		return fmt.Errorf("failed to remove %s: %w", path, err)
 	}
 	return nil
 }
@@ -97,7 +97,7 @@ func (realHostFS) RemoveAll(_ context.Context, path string) error {
 func (realHostFS) ListMounts(_ context.Context, prefix string) ([]string, error) {
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
-		return nil, fmt.Errorf("读取 /proc/self/mountinfo 失败: %w", err)
+		return nil, fmt.Errorf("failed to read /proc/self/mountinfo: %w", err)
 	}
 	var out []string
 	for line := range strings.SplitSeq(string(data), "\n") {
@@ -125,7 +125,7 @@ func (realHostFS) Unmount(_ context.Context, target string) error {
 		if err == syscall.EINVAL || err == syscall.ENOENT {
 			return nil
 		}
-		return fmt.Errorf("卸载 %s 失败: %w", target, err)
+		return fmt.Errorf("failed to unmount %s: %w", target, err)
 	}
 	return nil
 }

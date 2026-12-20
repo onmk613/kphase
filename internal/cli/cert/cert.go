@@ -32,21 +32,21 @@ func (r *componentRestarter) Restart(ctx context.Context, components []string) e
 	}
 	if firstSystemd != "" {
 		if r.systemctl == nil {
-			return fmt.Errorf("需要 systemctl 才能重启 %s", firstSystemd)
+			return fmt.Errorf("systemctl is required to restart %s", firstSystemd)
 		}
 		if _, err := r.systemctl.Run(ctx, "systemctl", "daemon-reload"); err != nil {
-			return fmt.Errorf("systemctl daemon-reload 失败: %w", err)
+			return fmt.Errorf("systemctl daemon-reload failed: %w", err)
 		}
 	}
 	for _, component := range components {
 		if isStaticPodComponent(component) {
 			if err := kubelet.BumpStaticPodRestart(r.paths, component, time.Now()); err != nil {
-				return fmt.Errorf("重启 %s 失败: %w", component, err)
+				return fmt.Errorf("failed to restart %s: %w", component, err)
 			}
 			continue
 		}
 		if _, err := r.systemctl.Run(ctx, "systemctl", "restart", component+".service"); err != nil {
-			return fmt.Errorf("重启 %s 失败: %w", component, err)
+			return fmt.Errorf("failed to restart %s: %w", component, err)
 		}
 		// systemctl restart 对 Type=simple 的 unit 在进程 fork 后就返回；
 		// apiserver 从启动到 /readyz 可用还有一段时间，续期命令必须等它
@@ -74,7 +74,7 @@ func waitComponentReady(ctx context.Context, component string, checker controlpl
 			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s 重启后在 %s 内未就绪（%s）：%w", component, timeout, h.URL(), lastErr)
+			return fmt.Errorf("%s did not become ready within %s after restart (%s): %w", component, timeout, h.URL(), lastErr)
 		}
 		select {
 		case <-ctx.Done():
@@ -106,7 +106,7 @@ func parseDurationFlag(value string, def time.Duration) (time.Duration, error) {
 	if before, ok := strings.CutSuffix(v, "d"); ok {
 		days, err := strconv.Atoi(before)
 		if err != nil || days <= 0 {
-			return 0, fmt.Errorf("天数必须是正整数")
+			return 0, fmt.Errorf("days must be a positive integer")
 		}
 		return time.Duration(days) * 24 * time.Hour, nil
 	}
@@ -115,13 +115,13 @@ func parseDurationFlag(value string, def time.Duration) (time.Duration, error) {
 		return 0, err
 	}
 	if d <= 0 {
-		return 0, fmt.Errorf("必须是正的时间段")
+		return 0, fmt.Errorf("duration must be positive")
 	}
 	return d, nil
 }
 
 func New(opts *options.GlobalOptions) *cobra.Command {
-	return utils.Group("cert", "证书检查、续期、自动续期 timer 与离线 PKI",
+	return utils.Group("cert", "Certificate checks, renewal, auto-renewal timer, and offline PKI",
 		"kphase cert check-expiration",
 		newCertCheckExpirationCmd(opts),
 		newCertRenewCmd(opts),

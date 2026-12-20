@@ -5,7 +5,7 @@
 
 - 命令参数的权威来源是 `kphase etcd snapshot <子命令> --help`；本文解释行为与边界。
 - external etcd 不在范围内：它由用户自己部署，请用它自己的备份机制（`etcdctl snapshot save`）。
-- 相关阅读：[运维模型](operations.md)、[命令详解](cli-reference.md)。
+- 相关阅读：[命令详解](cli-reference.md)。
 
 ---
 
@@ -193,9 +193,9 @@ sudo kphase etcd snapshot restore /mnt/usb/etcd-20261204.db -y
 
 | 现象 | 处理 |
 |---|---|
-| `找不到 etcdutl` | 执行 `kphase bundle load` 导入物料（见 [离线物料](offline-artifact.md)） |
+| `etcdutl not found` | 执行 `kphase bundle load` 导入物料（见 [离线物料](offline-artifact.md)） |
 | `本机缺少 etcd 客户端证书` | 本机不是堆叠 etcd 的 master，或 certs phase 未完成：执行 `kphase node repair` |
-| `拒绝恢复：快照来自集群 …` | 快照不是本集群的。确认后 `--force`，或换正确的快照 |
-| `拒绝恢复：集群配置了 N 个堆叠 etcd 成员` | 按 §4 在每个成员上执行并加 `--force` |
-| `已回滚到恢复前的数据目录` | 看 `journalctl -u etcd` 与 `<dataDir>.restored-<ts>`；旧数据仍在 `<dataDir>.pre-restore-<ts>`，也可手工换回：`systemctl stop etcd && mv <dataDir>.pre-restore-<ts> <dataDir> && systemctl start etcd` |
-| `etcd 已恢复，apiserver 未就绪` | etcd 数据已是快照状态，不要回滚；`journalctl -u kube-apiserver` 排查（常见：encryption config 与快照不一致） |
+| `refusing to restore: the snapshot is from cluster ...` | 快照不是本集群的。确认后 `--force`，或换正确的快照 |
+| `refusing to restore: the cluster has N stacked etcd members` | 按 §4 在每个成员上执行并加 `--force` |
+| `rolled back to the pre-restore data directory` | 看 `journalctl -u etcd` 与 `<dataDir>.restored-<ts>`；旧数据仍在 `<dataDir>.pre-restore-<ts>`，也可手工换回：`systemctl stop etcd && mv <dataDir>.pre-restore-<ts> <dataDir> && systemctl start etcd` |
+| `etcd has been restored but kube-apiserver is not ready` | etcd 数据已是快照状态，不要回滚；`journalctl -u kube-apiserver` 排查（常见：encryption config 与快照不一致） |

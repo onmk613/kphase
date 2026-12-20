@@ -83,7 +83,7 @@ func clusterEndpoint(c *phase.Context) string {
 func desiredIdentities(c *phase.Context) ([]identity, error) {
 	host, ok := c.Self()
 	if !ok {
-		return nil, fmt.Errorf("无法确定本机在集群配置中的条目")
+		return nil, fmt.Errorf("cannot resolve this host in the cluster configuration")
 	}
 	target := pki.Target{
 		IsMaster: host.IsMaster(),
@@ -129,7 +129,7 @@ func bootstrapIdentity(c *phase.Context) (identity, bool) {
 func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 	host, ok := c.Self()
 	if !ok {
-		return false, fmt.Errorf("无法确定本机在集群配置中的条目")
+		return false, fmt.Errorf("cannot resolve this host in the cluster configuration")
 	}
 	if !host.IsMaster() {
 		// worker 完成 TLS Bootstrap 后 kubelet.conf 由 kubelet 自己写入、
@@ -214,7 +214,7 @@ func kubeconfigIdentity(path string) (string, string, error) {
 		return "", "", err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return "", "", fmt.Errorf("%s: 权限 %04o 过宽，kubeconfig 必须是 0600（仅属主可读写）", path, info.Mode().Perm())
+		return "", "", fmt.Errorf("%s: permissions %04o are too broad; kubeconfig must be 0600 (readable and writable only by the owner)", path, info.Mode().Perm())
 	}
 	cfg, err := kubeconfig.Load(path)
 	if err != nil {
@@ -222,11 +222,11 @@ func kubeconfigIdentity(path string) (string, string, error) {
 	}
 	ctx, ok := cfg.Contexts[cfg.CurrentContext]
 	if !ok || ctx == nil {
-		return "", "", fmt.Errorf("%s: 缺少当前上下文", path)
+		return "", "", fmt.Errorf("%s: missing current context", path)
 	}
 	cluster, ok := cfg.Clusters[ctx.Cluster]
 	if !ok || cluster == nil {
-		return "", "", fmt.Errorf("%s: 缺少集群 %q", path, ctx.Cluster)
+		return "", "", fmt.Errorf("%s: missing cluster %q", path, ctx.Cluster)
 	}
 	// 身份名相同不代表证书身份相同：读实际的客户端证书 CN，不能只相信
 	// context.AuthInfo 这个字符串。令牌凭据无法离线得到身份名，仍用条目名。
@@ -272,7 +272,7 @@ func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 	// 需要签发证书的身份必须先有 CA；只有引导凭据（token）的节点不需要。
 	if needsCA(ids) {
 		if !fsutil.FileExists(c.Paths.CertPath(constants.CACertName)) {
-			return fmt.Errorf("缺少 CA 证书 %s：请先执行 `certs` phase（worker 的 CA 由集群发现阶段写入）",
+			return fmt.Errorf("missing CA certificate %s: run the `certs` phase first (the worker's CA is written during cluster discovery)",
 				c.Paths.CertPath(constants.CACertName))
 		}
 	}
@@ -280,7 +280,7 @@ func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 	if needsCA(ids) {
 		ca, err = pki.LoadCA(c.Paths.CertPath(constants.CACertName), c.Paths.CertPath(constants.CAKeyName))
 		if err != nil {
-			return fmt.Errorf("读取 CA 失败（master 才能签发本机凭据）: %w", err)
+			return fmt.Errorf("failed to load CA (only a master can issue local credentials): %w", err)
 		}
 	}
 
@@ -298,7 +298,7 @@ func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 		switch {
 		case id.tokenOnly:
 			if c.JoinSecret == nil || c.JoinSecret.Token == "" {
-				return fmt.Errorf("生成 %s 需要 bootstrap token：请用 --token 传入", id.conf)
+				return fmt.Errorf("generating %s requires a bootstrap token: pass it with --token", id.conf)
 			}
 			cfg.Token = c.JoinSecret.Token
 			cfg.CACertPath = c.Paths.CertPath(constants.CACertName)
@@ -310,7 +310,7 @@ func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 				return err
 			}
 			if created {
-				report.Infof("已签发客户端证书 %s（CN=%s）", certPath, id.user)
+				report.Infof("issued client certificate %s (CN=%s)", certPath, id.user)
 			}
 			cfg.CACertPath = c.Paths.CertPath(constants.CACertName)
 			cfg.ClientCertPath = certPath
@@ -320,7 +320,7 @@ func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 		if err := kubeconfig.WriteToFile(confPath, kubeconfig.Build(cfg)); err != nil {
 			return err
 		}
-		report.Infof("已写入 %s", confPath)
+		report.Infof("wrote %s", confPath)
 	}
 	if host, ok := c.Self(); ok && host.IsMaster() {
 		if err := installUserKubeconfig(c, report); err != nil {
@@ -343,7 +343,7 @@ func installUserKubeconfig(c *phase.Context, report interface {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		report.Warnf("无法确定 HOME，跳过 ~/.kube/config 软链（admin.conf 仍可用）")
+		report.Warnf("cannot determine HOME; skipping the ~/.kube/config symlink (admin.conf is still usable)")
 		return nil
 	}
 	dir := filepath.Join(home, ".kube")
@@ -353,25 +353,25 @@ func installUserKubeconfig(c *phase.Context, report interface {
 			return nil
 		}
 		if !isManagedAdminKubeconfig(target) {
-			report.Warnf("%s 已存在且指向 %s，未覆盖；如需使用 admin.conf 请手工调整", link, target)
+			report.Warnf("%s already exists and points to %s; not overwritten (adjust it manually to use admin.conf)", link, target)
 			return nil
 		}
 		// 已有的 admin.conf 软链：替换为当前集群的 admin.conf。
 		if err := os.Remove(link); err != nil {
-			return fmt.Errorf("替换 %s 失败: %w", link, err)
+			return fmt.Errorf("failed to replace %s: %w", link, err)
 		}
 	}
 	if _, err := os.Lstat(link); err == nil {
-		report.Warnf("%s 已存在，未覆盖；如需使用 admin.conf 请手工调整", link)
+		report.Warnf("%s already exists; not overwritten (adjust it manually to use admin.conf)", link)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("创建 %s 失败: %w", dir, err)
+		return fmt.Errorf("failed to create %s: %w", dir, err)
 	}
 	if err := os.Symlink(admin, link); err != nil {
-		return fmt.Errorf("创建 %s 失败: %w", link, err)
+		return fmt.Errorf("failed to create %s: %w", link, err)
 	}
-	report.Infof("已创建 %s -> %s（kubectl 可直接使用）", link, admin)
+	report.Infof("created %s -> %s (kubectl can use it directly)", link, admin)
 	return nil
 }
 
@@ -391,7 +391,7 @@ func ensureClientCert(c *phase.Context, ca *pki.CA, id identity, certPath, keyPa
 		Validity:      validity,
 	})
 	if err != nil {
-		return false, fmt.Errorf("签发 %s 的客户端证书: %w", id.user, err)
+		return false, fmt.Errorf("failed to issue client certificate for %s: %w", id.user, err)
 	}
 	if err := pki.WriteCertAndKey(certPath, keyPath, issued.Cert, issued.Key); err != nil {
 		return false, err

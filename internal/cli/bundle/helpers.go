@@ -38,7 +38,7 @@ func resolveArch(b *bom.BOM, flag string) (string, error) {
 		return "", err
 	}
 	if len(arches) != 1 {
-		return "", fmt.Errorf("一次只支持一个架构（%s）；请分别用 --arch 执行", strings.Join(arches, ", "))
+		return "", fmt.Errorf("only one architecture is supported at a time (%s); run once per --arch", strings.Join(arches, ", "))
 	}
 	arch := arches[0]
 	if b == nil || !b.SupportsArch(arch) {
@@ -46,7 +46,7 @@ func resolveArch(b *bom.BOM, flag string) (string, error) {
 		if b != nil {
 			supported = strings.Join(b.Arch, ", ")
 		}
-		return "", fmt.Errorf("架构 %q 不在 BOM 的 arch 列表里（%s）", arch, supported)
+		return "", fmt.Errorf("architecture %q is not in the BOM's arch list (%s)", arch, supported)
 	}
 	return arch, nil
 }
@@ -56,13 +56,13 @@ func resolveArch(b *bom.BOM, flag string) (string, error) {
 // release，并且最终路径确实位于 artifacts 根目录之内。
 func releaseDir(opts *options.GlobalOptions, release string) (string, error) {
 	if _, err := bom.ParseRelease(release); err != nil {
-		return "", fmt.Errorf("bundle: 非法 release %q: %w", release, err)
+		return "", fmt.Errorf("bundle: invalid release %q: %w", release, err)
 	}
 	root := opts.Paths().Artifacts()
 	dir := opts.Paths().ArtifactDir(release)
 	rel, err := filepath.Rel(root, dir)
 	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("bundle: release %q 的目标目录 %s 越出物料库 %s", release, dir, root)
+		return "", fmt.Errorf("bundle: release %q target directory %s escapes the artifact store %s", release, dir, root)
 	}
 	return dir, nil
 }
@@ -72,7 +72,7 @@ func releaseDir(opts *options.GlobalOptions, release string) (string, error) {
 func resolveRelease(opts *options.GlobalOptions, flag string) (string, error) {
 	if flag != "" {
 		if _, err := bom.ParseRelease(flag); err != nil {
-			return "", fmt.Errorf("--release 非法: %w", err)
+			return "", fmt.Errorf("invalid --release: %w", err)
 		}
 		return flag, nil
 	}
@@ -98,7 +98,7 @@ func resolveRelease(opts *options.GlobalOptions, flag string) (string, error) {
 		case 0:
 			// 落到内嵌 BOM：verify 会明确报告物料目录缺失。
 		default:
-			return "", fmt.Errorf("物料库里有多个 release（%s），请用 --release 或 -f 指定", strings.Join(names, ", "))
+			return "", fmt.Errorf("multiple releases in the artifact store (%s); specify one with --release or -f", strings.Join(names, ", "))
 		}
 	}
 	return b.Release, nil

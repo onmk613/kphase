@@ -27,7 +27,7 @@ type LocalProxy struct{}
 // NewLocalProxy 返回某个节点的本地代理渲染器。
 func NewLocalProxy(c *render.Context) (*LocalProxy, error) {
 	if c == nil || c.Cluster == nil {
-		return nil, fmt.Errorf("loadbalancer: 缺少集群配置")
+		return nil, fmt.Errorf("loadbalancer: cluster configuration is missing")
 	}
 	return &LocalProxy{}, nil
 }
@@ -110,7 +110,7 @@ func (l *LocalProxy) data(c *render.Context) (*localProxyText, error) {
 	}
 	config, err := p.RenderTemplate(profile.TmplLocalProxyConfig, data)
 	if err != nil {
-		return nil, fmt.Errorf("渲染 haproxy 配置失败：%w", err)
+		return nil, fmt.Errorf("failed to render haproxy configuration: %w", err)
 	}
 	// config-hash 是"等待生效"的判据。后端列表**和渲染后的配置内容**
 	// 都必须算进哈希：haproxy 不会监视 hostPath 里的配置文件，只改 haproxy.cfg
@@ -119,7 +119,7 @@ func (l *LocalProxy) data(c *render.Context) (*localProxyText, error) {
 	data.ConfigHash = fsutil.SHA256Bytes([]byte(l.configHashInput(data) + "\nconfig=" + config))
 	manifest, err := p.RenderTemplate(profile.TmplLocalProxyManifest, data)
 	if err != nil {
-		return nil, fmt.Errorf("渲染 haproxy 清单失败：%w", err)
+		return nil, fmt.Errorf("failed to render haproxy manifest: %w", err)
 	}
 	return &localProxyText{Config: config, Manifest: manifest}, nil
 }

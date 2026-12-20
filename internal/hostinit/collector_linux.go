@@ -13,7 +13,7 @@ import (
 func (osCollector) Run(ctx context.Context, name string, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return string(out), fmt.Errorf("执行 %s %s 失败: %w", name, strings.Join(args, " "), err)
+		return string(out), fmt.Errorf("failed to run %s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return string(out), nil
 }

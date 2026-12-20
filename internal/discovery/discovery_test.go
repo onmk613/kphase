@@ -289,7 +289,7 @@ func TestProbeRejectsPlaintextHTTP(t *testing.T) {
 	if errors.Is(err, ErrUnreachable) {
 		t.Fatalf("明文端点是配置错误，不能当作不可达重试: %v", err)
 	}
-	if !strings.Contains(err.Error(), "http://") || !strings.Contains(err.Error(), "明文") {
+	if !strings.Contains(err.Error(), "http://") || !strings.Contains(err.Error(), "cleartext") {
 		t.Fatalf("错误应说明拒绝了明文端点: %v", err)
 	}
 	if len(reader.calls) != 0 {

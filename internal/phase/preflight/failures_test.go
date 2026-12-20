@@ -42,7 +42,7 @@ func TestFailuresAreReportedWithRemediation(t *testing.T) {
 			if err == nil {
 				t.Fatalf("期望预检失败（%s）", tc.want)
 			}
-			if !strings.Contains(err.Error(), "预检失败") {
+			if !strings.Contains(err.Error(), "preflight failed") {
 				t.Fatalf("错误信息应说明预检失败: %v", err)
 			}
 		})

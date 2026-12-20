@@ -14,7 +14,7 @@ import (
 )
 
 // ErrNoClient 表示缺少集群客户端（没有 admin 凭据）。
-var ErrNoClient = errors.New("缺少集群客户端：需要 master 上的 admin kubeconfig")
+var ErrNoClient = errors.New("missing cluster client: an admin kubeconfig from a master is required")
 
 // LeaveResetFunc 执行本机重置（leave 的最后一步，见 doc.go 的步骤说明）。
 // 注入它有两个目的：调用方可以不真的清理主机；CLI 可以带上 --keep-data 等开关。
@@ -88,15 +88,15 @@ func Leave(ctx context.Context, opts *LeaveOptions) (*LeaveResult, error) {
 
 	// cordon；驱逐由运维在执行前用 kubectl drain 完成。
 	if o.DryRun {
-		o.Report.Infof("将把节点 %s 标记为不可调度（dry-run）", o.NodeName)
+		o.Report.Infof("marking node %s unschedulable (dry-run)", o.NodeName)
 	} else if err := cordonNode(ctx, o.Client, o.NodeName); err != nil {
 		if !o.Force {
-			return res, fmt.Errorf("cordon 节点 %s 失败（--force-leave 可跳过）：%w", o.NodeName, err)
+			return res, fmt.Errorf("failed to cordon node %s (use --force-leave to continue): %w", o.NodeName, err)
 		}
-		res.Warnings = append(res.Warnings, fmt.Sprintf("cordon 失败（--force-leave 继续）：%v", err))
-		o.Report.Warnf("cordon 失败（--force-leave 继续）：%v", err)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("failed to cordon node (continuing with --force-leave): %v", err))
+		o.Report.Warnf("failed to cordon node (continuing with --force-leave): %v", err)
 	} else {
-		o.Report.Infof("已把节点 %s 标记为不可调度", o.NodeName)
+		o.Report.Infof("marked node %s unschedulable", o.NodeName)
 		warnPodsOnNode(ctx, o, o.NodeName)
 	}
 
@@ -113,9 +113,9 @@ func Leave(ctx context.Context, opts *LeaveOptions) (*LeaveResult, error) {
 	// removeFromCluster 依次删除 Node、写配置、移除 etcd 成员。
 	if !o.DryRun && o.StopKubelet != nil {
 		if err := o.StopKubelet(ctx); err != nil {
-			return res, fmt.Errorf("停止 kubelet 失败，已中止退群: %w", err)
+			return res, fmt.Errorf("failed to stop kubelet; cluster leave aborted: %w", err)
 		}
-		o.Report.Infof("已停止 kubelet（避免 Node 重新注册）")
+		o.Report.Infof("stopped kubelet (to prevent the Node from re-registering)")
 	}
 
 	// Node 对象 → 配置提示 → etcd 成员移除（member 已在前置检查里算好）。
@@ -139,19 +139,19 @@ func Leave(ctx context.Context, opts *LeaveOptions) (*LeaveResult, error) {
 func removeFromCluster(ctx context.Context, o *LeaveOptions, res *LeaveResult, member *etcd.Member) error {
 	// Node 对象。
 	if o.DryRun {
-		o.Report.Infof("将删除 Node 对象 %s（dry-run）", o.NodeName)
+		o.Report.Infof("deleting Node object %s (dry-run)", o.NodeName)
 	} else if err := deleteNodeObject(ctx, o.Client, o.NodeName); err != nil {
 		return err
 	} else {
 		res.NodeDeleted = true
-		o.Report.Infof("已删除 Node 对象 %s", o.NodeName)
+		o.Report.Infof("deleted Node object %s", o.NodeName)
 	}
 
 	// 提示运维从 cluster.yaml 删除节点条目：配置不是集群内副本，
 	// cordon/Node/etcd 仍是 leave 的职责，文件编辑留给持有配置文件的人。
 	res.Skipped = append(res.Skipped,
-		fmt.Sprintf("集群配置是本地文件：请从 cluster.yaml 删除主机 %s 的条目", o.NodeName))
-	o.Report.Infof("请从 cluster.yaml 删除主机 %s 的条目；kphase 不维护集群内配置副本", o.NodeName)
+		fmt.Sprintf("the cluster configuration is a local file: remove the entry for host %s from cluster.yaml", o.NodeName))
+	o.Report.Infof("remove the entry for host %s from cluster.yaml; kphase does not keep a copy of the configuration in the cluster", o.NodeName)
 
 	// etcd 成员移除；member 为 nil 表示成员不存在、单成员 --force 跳过或 dry-run。
 	if o.RemoveEtcdMember {
@@ -163,9 +163,9 @@ func removeFromCluster(ctx context.Context, o *LeaveOptions, res *LeaveResult, m
 		}
 		res.EtcdMemberRemoved = true
 		res.EtcdMemberID = member.ID
-		o.Report.Infof("已移除 etcd 成员 %s（ID=%d）", member.Name, member.ID)
+		o.Report.Infof("removed etcd member %s (ID=%d)", member.Name, member.ID)
 	} else {
-		res.Skipped = append(res.Skipped, "本节点不是 etcd 成员，跳过 etcd 成员移除")
+		res.Skipped = append(res.Skipped, "this node is not an etcd member; skipping etcd member removal")
 	}
 	return nil
 }
@@ -175,7 +175,7 @@ func removeFromCluster(ctx context.Context, o *LeaveOptions, res *LeaveResult, m
 // 它不改动集群，因此可以在停 kubelet 之前安全执行。
 func checkEtcdRemovable(ctx context.Context, o *LeaveOptions, res *LeaveResult) (*etcd.Member, error) {
 	if o.Etcd == nil {
-		return nil, errors.New("需要 etcd 成员客户端才能移除 etcd 成员：请确认本机是 etcd 成员且 PKI 可用")
+		return nil, errors.New("removing an etcd member requires an etcd member client: verify that this host is an etcd member and the PKI is available")
 	}
 	members, err := o.Etcd.List(ctx)
 	if err != nil {
@@ -189,8 +189,8 @@ func checkEtcdRemovable(ctx context.Context, o *LeaveOptions, res *LeaveResult) 
 		return nil, err
 	}
 	if !found {
-		res.Skipped = append(res.Skipped, fmt.Sprintf("etcd 成员列表中没有 %s，跳过", o.NodeName))
-		o.Report.Infof("etcd 成员列表中没有 %s，跳过成员移除", o.NodeName)
+		res.Skipped = append(res.Skipped, fmt.Sprintf("etcd member list has no entry for %s; skipping", o.NodeName))
+		o.Report.Infof("etcd member list has no entry for %s; skipping member removal", o.NodeName)
 		return nil, nil
 	}
 	// 只剩一个投票成员时无法再移除它（etcd 会拒绝 "not enough started
@@ -204,8 +204,8 @@ func checkEtcdRemovable(ctx context.Context, o *LeaveOptions, res *LeaveResult) 
 		}
 	}
 	if o.Force && voters <= 1 {
-		res.Skipped = append(res.Skipped, fmt.Sprintf("etcd 只有 %d 个投票成员，--force-leave 跳过成员移除", voters))
-		o.Report.Warnf("etcd 只有 %d 个投票成员，--force-leave 跳过成员移除，继续清理本机", voters)
+		res.Skipped = append(res.Skipped, fmt.Sprintf("etcd has only %d voting members; --force-leave skips member removal", voters))
+		o.Report.Warnf("etcd has only %d voting members; --force-leave skips member removal and continues cleaning this host", voters)
 		return nil, nil
 	}
 	if !o.Force {
@@ -221,7 +221,7 @@ func checkEtcdRemovable(ctx context.Context, o *LeaveOptions, res *LeaveResult) 
 // 没有 admin kubeconfig 就必须在改动任何东西之前失败。
 func (o *LeaveOptions) withDefaults() (*LeaveOptions, error) {
 	if o == nil {
-		return nil, errors.New("leave: LeaveOptions 为空")
+		return nil, errors.New("leave: LeaveOptions is nil")
 	}
 	if o.Client == nil {
 		return nil, ErrNoClient
@@ -247,10 +247,10 @@ func (o *LeaveOptions) withDefaults() (*LeaveOptions, error) {
 func localNodeName(paths constants.Paths) (string, error) {
 	node, err := identity.NewStore(paths.Kphase()).Load()
 	if err != nil {
-		return "", fmt.Errorf("读取本机身份 %s 失败: %w", paths.NodeConfig(), err)
+		return "", fmt.Errorf("failed to read local identity %s: %w", paths.NodeConfig(), err)
 	}
 	if node == nil || node.NodeName == "" {
-		return "", fmt.Errorf("无法确定本机节点名：%s 不存在或不含 nodeName；请显式指定节点名", paths.NodeConfig())
+		return "", fmt.Errorf("cannot determine the local node name: %s is missing or has no nodeName; specify the node name explicitly", paths.NodeConfig())
 	}
 	return node.NodeName, nil
 }

@@ -47,11 +47,13 @@ const (
 	etcdUnit      = constants.ComponentEtcd + ".service"
 )
 
-const statusLong = `只读汇总本机状态：身份解析（原 whoami 已并入）、release、desired 快照漂移、phase 最近结果、
-待重启标记、证书到期、systemd unit 与 Kubernetes Node Ready。
+const statusLong = `Read-only summary of this host's state: identity resolution (the former whoami command is now included), release,
+desired snapshot drift, latest phase results, pending restart markers, certificate expiry, systemd units,
+and Kubernetes Node readiness.
 
-不修改任何文件；仅在 --kubeconfig 或本机 admin.conf 可读时查询 Kubernetes Node。
-用于替代“翻 state/*.json + systemctl + ls 证书”的手工排障。`
+This command does not modify any files. It queries the Kubernetes Node only when --kubeconfig or the
+local admin.conf is readable. Use it instead of manually inspecting state/*.json, systemctl output,
+and certificate files.`
 
 // PhaseView 是单个 phase 的最近一次记录。
 type PhaseView struct {
@@ -120,7 +122,7 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "只读汇总本机收敛状态（身份/证书/unit/Node）",
+		Short: "Read-only summary of this host's convergence state (identity/certs/units/Node)",
 		Long:  statusLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -136,12 +138,12 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 				return err
 			}
 			if check && len(rep.Problems) > 0 {
-				return fmt.Errorf("status check failed: %s", strings.Join(rep.Problems, "；"))
+				return fmt.Errorf("status check failed: %s", strings.Join(rep.Problems, "; "))
 			}
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "健康检查模式：有问题时返回非 0（见 problems 字段）")
+	cmd.Flags().BoolVar(&check, "check", false, "health-check mode: exit non-zero when problems are found (see the problems field)")
 	return options.Add(cmd, opts,
 		options.ConfigFlag|options.NodeFlag|options.AllowAddressMismatchFlag|options.OutputFlag|
 			options.KubeconfigFlag|options.DataDirFlag)
@@ -153,7 +155,7 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 	if err != nil {
 		// status 允许在配置缺失时仍给出本机身份/证书信息。
 		rep.NodeMessage = err.Error()
-		rep.CheckErrors = append(rep.CheckErrors, "读取集群配置失败："+err.Error())
+		rep.CheckErrors = append(rep.CheckErrors, "failed to load cluster configuration: "+err.Error())
 	}
 	clusterPath, _ := opts.ClusterConfigPath()
 	rep.ClusterConfig = clusterPath
@@ -170,7 +172,7 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 	if installed, err := (&identity.Store{Dir: opts.Paths().Kphase()}).Load(); err == nil {
 		node = installed
 	} else {
-		rep.CheckErrors = append(rep.CheckErrors, "读取本机身份失败："+err.Error())
+		rep.CheckErrors = append(rep.CheckErrors, "failed to read local identity: "+err.Error())
 	}
 	rep.Installed = node != nil
 	if node != nil {
@@ -199,11 +201,11 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 		if client, err := utils.InstallClient(opts); err == nil {
 			digests, derr := clusterops.ReadConfigDigests(ctx, client)
 			if derr != nil {
-				rep.CheckErrors = append(rep.CheckErrors, "读取集群共享配置摘要失败："+derr.Error())
+				rep.CheckErrors = append(rep.CheckErrors, "failed to read the cluster shared config digest: "+derr.Error())
 			} else if digests.Shared == "" {
-				rep.CheckErrors = append(rep.CheckErrors, "集群尚未发布 sharedConfigDigest；请在 master 上执行 node repair")
+				rep.CheckErrors = append(rep.CheckErrors, "the cluster has not published sharedConfigDigest yet; run node repair on a master")
 			} else if drift, derr := clusterops.CompareConfigDigests(cluster, digests, hasRole(rep.Roles, "master")); derr != nil {
-				rep.CheckErrors = append(rep.CheckErrors, "比较共享配置摘要失败："+derr.Error())
+				rep.CheckErrors = append(rep.CheckErrors, "failed to compare shared config digests: "+derr.Error())
 			} else {
 				rep.ConfigDigestDrift = append(rep.ConfigDigestDrift, drift...)
 			}
@@ -214,10 +216,10 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 	// 当前配置差异误报成漂移；那属于 node repair --diff）。
 	snapshot, snapErr := render.NewStore(paths).Restore()
 	if snapErr != nil {
-		rep.CheckErrors = append(rep.CheckErrors, "读取 desired 快照失败："+snapErr.Error())
+		rep.CheckErrors = append(rep.CheckErrors, "failed to read the desired snapshot: "+snapErr.Error())
 	} else if snapshot == nil {
 		if rep.Installed {
-			rep.CheckErrors = append(rep.CheckErrors, "缺少 desired 快照，无法核对文件漂移")
+			rep.CheckErrors = append(rep.CheckErrors, "desired snapshot is missing; cannot check file drift")
 		}
 	} else {
 		rep.DesiredFiles = len(snapshot.Files)
@@ -294,7 +296,7 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 		sort.Strings(view.Names)
 		rep.Certs = view
 	} else {
-		rep.CheckErrors = append(rep.CheckErrors, "证书检查失败："+err.Error())
+		rep.CheckErrors = append(rep.CheckErrors, "certificate check failed: "+err.Error())
 	}
 
 	// systemd unit（只在 Linux 上查询；其它平台保留错误信息）。
@@ -340,10 +342,10 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 		case apierrors.IsNotFound(err):
 			ready := false
 			rep.NodeReady = &ready
-			rep.NodeMessage = "Node 尚未注册"
+			rep.NodeMessage = "Node is not registered yet"
 		case err != nil:
 			rep.NodeMessage = err.Error()
-			rep.CheckErrors = append(rep.CheckErrors, "查询 Kubernetes Node 失败："+err.Error())
+			rep.CheckErrors = append(rep.CheckErrors, "failed to query the Kubernetes Node: "+err.Error())
 		default:
 			ready := nodeReady(nodeObj)
 			rep.NodeReady = &ready
@@ -401,32 +403,32 @@ func (r *Report) problems() []string {
 	var out []string
 	out = append(out, r.CheckErrors...)
 	if !r.Installed {
-		out = append(out, "本机未安装（缺少 node.yaml）")
+		out = append(out, "not installed on this host (node.yaml is missing)")
 	}
 	if len(r.DesiredDrift) > 0 {
-		out = append(out, fmt.Sprintf("desired 快照有 %d 处漂移", len(r.DesiredDrift)))
+		out = append(out, fmt.Sprintf("desired snapshot has %d drifted entries", len(r.DesiredDrift)))
 	}
 	if len(r.ConfigDigestDrift) > 0 {
-		out = append(out, "cluster.yaml 的共享配置与集群发布值不一致")
+		out = append(out, "the shared configuration in cluster.yaml differs from the cluster's published value")
 	}
 	if len(r.Pending) > 0 {
-		out = append(out, fmt.Sprintf("有未完成的重启：%s", strings.Join(r.Pending, "，")))
+		out = append(out, fmt.Sprintf("pending restarts: %s", strings.Join(r.Pending, ", ")))
 	}
 	if r.Certs != nil && r.Certs.Expired > 0 {
-		out = append(out, fmt.Sprintf("有 %d 张证书已过期", r.Certs.Expired))
+		out = append(out, fmt.Sprintf("%d certificates have expired", r.Certs.Expired))
 	}
 	if r.NodeReady != nil && !*r.NodeReady {
-		out = append(out, "Kubernetes Node 未 Ready")
+		out = append(out, "Kubernetes Node is not Ready")
 	}
 	for _, u := range r.Units {
 		if u.Required && (u.Active == nil || !*u.Active) {
-			out = append(out, u.Unit+" 未运行")
+			out = append(out, u.Unit+" is not active")
 		}
 		if u.Required && (u.Enabled == nil || !*u.Enabled) {
-			out = append(out, u.Unit+" 未设置开机启用")
+			out = append(out, u.Unit+" is not enabled")
 		}
 		if u.Unit == cert.CertRenewService && u.Result == "failed" {
-			out = append(out, "证书续期 timer 上次执行失败（Result=failed）")
+			out = append(out, "certificate renewal timer last run failed (Result=failed)")
 		}
 	}
 	return out
@@ -447,7 +449,7 @@ func nodeConditionMessage(node *corev1.Node) string {
 			return fmt.Sprintf("%s: %s", c.Reason, c.Message)
 		}
 	}
-	return "Node Ready 条件缺失"
+	return "Node Ready condition is missing"
 }
 
 func writef(w io.Writer, format string, args ...any) {
@@ -474,63 +476,63 @@ func printTable(w io.Writer, rep *Report) {
 	}
 	_, _ = fmt.Fprint(w, term.KeyValuesAligned(pairs))
 	if len(rep.Warnings) > 0 {
-		writeln(w, "\n警告：")
+		writeln(w, "\nWarnings:")
 		for _, warning := range rep.Warnings {
 			writef(w, "  - %s\n", warning)
 		}
 	}
 	if len(rep.CheckErrors) > 0 {
-		writeln(w, "\n未能可靠完成的检查：")
+		writeln(w, "\nChecks that could not complete reliably:")
 		for _, message := range rep.CheckErrors {
 			writef(w, "  - %s\n", message)
 		}
 	}
 	if rep.Certs != nil {
-		writef(w, "\n证书：%d 张，%d 张进入窗口/已过期（最早到期 %s）\n",
+		writef(w, "\nCertificates: %d total, %d expiring or expired (earliest expiry: %s)\n",
 			rep.Certs.Total, rep.Certs.Expiring, valueOrDash(rep.Certs.Earliest))
 		for _, name := range rep.Certs.Names {
 			writef(w, "  - %s\n", name)
 		}
 	}
 	if rep.DesiredFiles > 0 || len(rep.DesiredDrift) > 0 {
-		writef(w, "\ndesired 快照：%d 个文件，%d 处漂移\n", rep.DesiredFiles, len(rep.DesiredDrift))
+		writef(w, "\nDesired snapshot: %d files, %d drifted\n", rep.DesiredFiles, len(rep.DesiredDrift))
 		for _, item := range rep.DesiredDrift {
 			writef(w, "  - %s\n", item)
 		}
 	}
 	if len(rep.ConfigDigestDrift) > 0 {
-		writeln(w, "\n共享配置摘要漂移：")
+		writeln(w, "\nShared config digest drift:")
 		for _, item := range rep.ConfigDigestDrift {
 			writef(w, "  - %s\n", item)
 		}
 	}
 	if len(rep.Pending) > 0 {
-		writef(w, "\n待重启：%s\n", strings.Join(rep.Pending, "，"))
+		writef(w, "\nPending restarts: %s\n", strings.Join(rep.Pending, ", "))
 	}
 	if len(rep.Problems) > 0 {
-		writeln(w, "\n问题（--check 会返回非 0）：")
+		writeln(w, "\nProblems (--check exits non-zero):")
 		for _, p := range rep.Problems {
 			writef(w, "  - %s\n", p)
 		}
 	}
 	if len(rep.Phases) > 0 {
-		writeln(w, "\nphase 最近结果：")
+		writeln(w, "\nLatest phase results:")
 		for _, p := range rep.Phases {
-			status := "未完成"
+			status := "incomplete"
 			if p.Done {
-				status = "完成"
+				status = "done"
 			}
 			if p.AlreadyDone {
-				status += "（已跳过）"
+				status += " (skipped)"
 			}
 			if p.Error != "" {
-				status = "失败: " + p.Error
+				status = "failed: " + p.Error
 			}
 			writef(w, "  %-20s %s\n", p.Name, status)
 		}
 	}
 	if len(rep.Units) > 0 {
-		writeln(w, "\nunit：")
+		writeln(w, "\nUnits:")
 		for _, u := range rep.Units {
 			req := ""
 			if u.Required {
@@ -551,9 +553,9 @@ func printTable(w io.Writer, rep *Report) {
 		}
 	}
 	if rep.NodeReady != nil {
-		writef(w, "\nNode Ready：%s %s\n", term.YesNo(*rep.NodeReady), rep.NodeMessage)
+		writef(w, "\nNode Ready: %s %s\n", term.YesNo(*rep.NodeReady), rep.NodeMessage)
 	} else if rep.NodeMessage != "" {
-		writef(w, "\nNode：%s\n", rep.NodeMessage)
+		writef(w, "\nNode: %s\n", rep.NodeMessage)
 	}
 }
 

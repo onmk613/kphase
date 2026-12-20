@@ -266,7 +266,7 @@ func (f *fakeProvider) Status(context.Context) (kphaseruntime.Status, error) {
 }
 
 // newFakeProvider 构造与集群配置匹配的假 provider。
-func newFakeProvider(cluster *clusterconfig.Cluster, root, installDir string) *fakeProvider {
+func newFakeProvider(root, installDir string) *fakeProvider {
 	return &fakeProvider{
 		paths:      constants.Paths{Root: root},
 		installDir: installDir,

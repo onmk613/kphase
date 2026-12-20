@@ -164,7 +164,7 @@ func TestWaitForBootstrapStopsOnContextCancel(t *testing.T) {
 		Paths:        constants.Paths{Root: t.TempDir()},
 		Timeout:      time.Hour,
 		PollInterval: time.Second,
-		Sleep: func(d time.Duration) {
+		Sleep: func(_ time.Duration) {
 			cancel()
 			clock.sleeps++
 		},

@@ -101,7 +101,7 @@ type Options struct {
 // 不能带着"按默认目录清理"的猜测继续。
 func (o *Options) withDefaults() (*Options, error) {
 	if o == nil {
-		return nil, fmt.Errorf("reset: Options 为空")
+		return nil, fmt.Errorf("reset: Options is nil")
 	}
 	cp := *o
 	if cp.Report == nil {
@@ -149,7 +149,7 @@ func logicalPath(paths constants.Paths, target string) (string, error) {
 	}
 	rel, err := filepath.Rel(paths.Root, target)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("路径 %q 不在根目录 %s 之下", target, paths.Root)
+		return "", fmt.Errorf("path %q is not under root directory %s", target, paths.Root)
 	}
 	return "/" + filepath.ToSlash(rel), nil
 }
@@ -216,7 +216,7 @@ func Run(ctx context.Context, opts *Options) (*Result, error) {
 	}
 	res := &Result{DryRun: o.DryRun, Purge: o.Purge, Network: DefaultNetworkTargets(o.Paths, o.CNIPlugin)}
 	if o.CNIPlugin == "" {
-		res.Warnings = append(res.Warnings, "未读取到集群配置，无法确定 network.plugin：跳过 CNI 配置清理（避免误删第三方 CNI）")
+		res.Warnings = append(res.Warnings, "cluster configuration was not loaded; cannot determine network.plugin: skipping CNI configuration cleanup (to avoid deleting third-party CNI)")
 	}
 
 	steps := []struct {
@@ -240,14 +240,14 @@ func Run(ctx context.Context, opts *Options) (*Result, error) {
 			Error: stringsx.ErrorString(err),
 		})
 		if err != nil {
-			return res, fmt.Errorf("reset 第 %d 步 %s 失败: %w", len(res.Steps), step.name, err)
+			return res, fmt.Errorf("reset step %d (%s) failed: %w", len(res.Steps), step.name, err)
 		}
 	}
 	if len(res.NetworkErrors) > 0 {
 		// 网络步骤为了不阻塞数据删除而返回 nil，但结果里必须如实标记未完成。
-		message := strings.Join(res.NetworkErrors, "；")
+		message := strings.Join(res.NetworkErrors, "; ")
 		markStepIncomplete(res, StepNetwork, message)
-		return res, fmt.Errorf("reset 已完成，但网络清理未完全成功：%s", message)
+		return res, fmt.Errorf("reset completed, but network cleanup was incomplete: %s", message)
 	}
 	return res, nil
 }
@@ -264,7 +264,7 @@ func markStepIncomplete(res *Result, step Step, message string) {
 }
 
 // stepControlPlane 让控制面停下来。
-func stepControlPlane(ctx context.Context, o *Options, res *Result) error {
+func stepControlPlane(ctx context.Context, o *Options, _ *Result) error {
 	units := systemd.UnitController{Runner: o.Deps.Runner, Report: o.Report, DryRun: o.DryRun}
 	for _, unit := range ControlPlaneUnits {
 		if err := units.Stop(ctx, unit); err != nil {
@@ -282,9 +282,9 @@ func stepControlPlane(ctx context.Context, o *Options, res *Result) error {
 // 删除落到空的父目录上，目录与挂载点都留给运维处理；这里只清空内容。
 func stepKubelet(ctx context.Context, o *Options, res *Result) error {
 	if o.DryRun {
-		o.Report.Infof("将停止 %s", constants.ComponentKubelet+".service")
-		o.Report.Infof("将用 ctr 停止 k8s.io namespace 下的全部容器")
-		o.Report.Infof("将卸载 %s 下的挂载点", o.Paths.Kubelet())
+		o.Report.Infof("stopping %s", constants.ComponentKubelet+".service")
+		o.Report.Infof("stopping all containers in the k8s.io namespace with ctr")
+		o.Report.Infof("unmounting mount points under %s", o.Paths.Kubelet())
 		return nil
 	}
 	units := systemd.UnitController{Runner: o.Deps.Runner, Report: o.Report}
@@ -299,8 +299,8 @@ func stepKubelet(ctx context.Context, o *Options, res *Result) error {
 	pods := podStopper{Runner: o.Deps.Runner, Report: o.Report}
 	if _, err := pods.StopAll(ctx); err != nil {
 		// kubelet 已停；Pod 停不干净不应该阻止后面的清理，但必须吵。
-		o.Report.Warnf("停止 Pod 未完全成功：%v", err)
-		res.Warnings = append(res.Warnings, fmt.Sprintf("停止 Pod 未完全成功：%v", err))
+		o.Report.Warnf("failed to stop all Pods: %v", err)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("failed to stop all Pods: %v", err))
 	}
 	mounts, err := o.Deps.Host.ListMounts(ctx, o.Paths.Kubelet())
 	if err != nil {
@@ -310,14 +310,14 @@ func stepKubelet(ctx context.Context, o *Options, res *Result) error {
 	for _, mount := range mounts {
 		if mount == kubeletRoot {
 			// 数据盘独立挂载：不卸载，也不删目录本身（见 stepData）。
-			o.Report.Infof("%s 是独立挂载点：不卸载、不删除目录本身，只清空其中的内容", kubeletRoot)
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%s 是独立挂载点，已保留挂载与目录本身", kubeletRoot))
+			o.Report.Infof("%s is a separate mount point: not unmounted and the directory itself is not removed; only its contents will be cleared", kubeletRoot)
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s is a separate mount point; the mount and directory were kept", kubeletRoot))
 			continue
 		}
 		if err := o.Deps.Host.Unmount(ctx, mount); err != nil {
 			return err
 		}
-		o.Report.Infof("已卸载 %s", mount)
+		o.Report.Infof("unmounted %s", mount)
 	}
 	return nil
 }
@@ -339,7 +339,7 @@ func kubeletRootMounted(ctx context.Context, o *Options) bool {
 // stepNetwork 用原生实现清理 kphase 创建的网络状态。
 func stepNetwork(ctx context.Context, o *Options, res *Result) error {
 	if o.DryRun {
-		o.Report.Infof("将清理以下网络状态（原生实现，不依赖组件二进制）：")
+		o.Report.Infof("the following network state will be cleaned up (native implementation, no component binaries required):")
 		for _, line := range res.Network.Describe() {
 			o.Report.Infof("  - %s", line)
 		}
@@ -354,34 +354,34 @@ func stepNetwork(ctx context.Context, o *Options, res *Result) error {
 	// --purge 要删运行时本身，停完不重建任何目录。
 	units := systemd.UnitController{Runner: o.Deps.Runner, Report: o.Report}
 	if err := units.Stop(ctx, RuntimeUnitName); err != nil {
-		o.Report.Warnf("停止 %s 失败，网络清理可能让它进入重启循环：%v", RuntimeUnitName, err)
-		res.Warnings = append(res.Warnings, fmt.Sprintf("停止 %s 失败：%v", RuntimeUnitName, err))
+		o.Report.Warnf("failed to stop %s; network cleanup may put it into a restart loop: %v", RuntimeUnitName, err)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("failed to stop %s: %v", RuntimeUnitName, err))
 	}
 	if o.Purge {
 		if err := units.Disable(ctx, RuntimeUnitName); err != nil {
-			o.Report.Warnf("禁用 %s 失败：%v", RuntimeUnitName, err)
-			res.Warnings = append(res.Warnings, fmt.Sprintf("禁用 %s 失败：%v", RuntimeUnitName, err))
+			o.Report.Warnf("failed to disable %s: %v", RuntimeUnitName, err)
+			res.Warnings = append(res.Warnings, fmt.Sprintf("failed to disable %s: %v", RuntimeUnitName, err))
 		}
 	}
 
 	if err := o.Deps.Network.CleanNetwork(ctx, res.Network); err != nil {
 		// 不阻塞数据删除；Run 会在最后把这段错误反映到网络步骤与返回值上。
 		res.NetworkErrors = append(res.NetworkErrors, err.Error())
-		o.Report.Warnf("网络清理未完全成功：%v", err)
+		o.Report.Warnf("network cleanup was incomplete: %v", err)
 	}
 	if o.Purge {
-		o.Report.Infof("网络清理完成")
+		o.Report.Infof("network cleanup complete")
 		return nil
 	}
 	// 保留运行时的情况下，CNI 目录必须存在：containerd 启动时会读取它，
 	// 目录被删除会直接 fatal；空目录只会让 CRI 暂时没有可用 CNI。
 	for _, dir := range []string{o.Paths.CNIConfig(), o.Paths.CNIData()} {
 		if err := fsutil.EnsureDir(dir, 0o755); err != nil {
-			o.Report.Warnf("重建 CNI 目录 %s 失败：%v", dir, err)
-			res.Warnings = append(res.Warnings, fmt.Sprintf("重建 CNI 目录 %s 失败：%v", dir, err))
+			o.Report.Warnf("failed to recreate CNI directory %s: %v", dir, err)
+			res.Warnings = append(res.Warnings, fmt.Sprintf("failed to recreate CNI directory %s: %v", dir, err))
 		}
 	}
-	o.Report.Infof("网络清理完成")
+	o.Report.Infof("network cleanup complete")
 	return nil
 }
 
@@ -402,22 +402,22 @@ func stepData(ctx context.Context, o *Options, res *Result) error {
 	// 真正删除前的最后一道守卫：清单里的每个路径都必须是 kphase 可以整体
 	// RemoveAll 的受管目录（/etc、/var/lib、含 ".." 的路径在这里被拒绝）。
 	if err := assertRemovableAll(o.Paths, targets...); err != nil {
-		return fmt.Errorf("拒绝执行删除: %w", err)
+		return fmt.Errorf("refusing to delete: %w", err)
 	}
 	for _, path := range keptDataPaths(o) {
-		res.Skipped = append(res.Skipped, "保留数据目录 "+path+"（--keep-data）")
+		res.Skipped = append(res.Skipped, "keeping data directory "+path+" (--keep-data)")
 	}
 
 	if o.DryRun {
-		o.Report.Infof("将把 %s 备份到 %s", o.Paths.PKI(), pkiBackup)
+		o.Report.Infof("backing up %s to %s", o.Paths.PKI(), pkiBackup)
 		if o.Deps.Host.Exists(encryptionDir) {
-			o.Report.Infof("将把 %s 备份到 %s", encryptionDir, encryptionBackup)
+			o.Report.Infof("backing up %s to %s", encryptionDir, encryptionBackup)
 		}
 		if o.Purge {
-			o.Report.Infof("--purge：PKI 与静态加密配置备份将随 %s 一起删除，不会保留（仅主机初始化还原失败时保留）", o.Paths.Kphase())
+			o.Report.Infof("--purge: the PKI and encryption configuration backups will be deleted with %s and will not be kept (they are kept only when the host-init revert fails)", o.Paths.Kphase())
 		}
 		res.WouldDelete = append(res.WouldDelete, targets...)
-		o.Report.Infof("将删除以下 %d 项：", len(targets))
+		o.Report.Infof("the following %d items will be deleted:", len(targets))
 		for _, path := range targets {
 			o.Report.Infof("  - %s", path)
 		}
@@ -427,32 +427,32 @@ func stepData(ctx context.Context, o *Options, res *Result) error {
 	// 备份失败绝不允许继续删除。
 	if o.Deps.Host.Exists(o.Paths.PKI()) {
 		if err := o.Deps.Host.CopyTree(ctx, o.Paths.PKI(), pkiBackup); err != nil {
-			return fmt.Errorf("备份 PKI 到 %s 失败，已中止删除: %w", pkiBackup, err)
+			return fmt.Errorf("failed to back up PKI to %s; deletion aborted: %w", pkiBackup, err)
 		}
 		res.BackupDir = backupRoot
-		o.Report.Infof("已备份 PKI 到 %s%s", pkiBackup, purgeBackupNote(o))
+		o.Report.Infof("backed up PKI to %s%s", pkiBackup, purgeBackupNote(o))
 	} else {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("PKI 目录 %s 不存在，跳过备份", o.Paths.PKI()))
-		o.Report.Warnf("PKI 目录 %s 不存在，跳过备份", o.Paths.PKI())
+		res.Warnings = append(res.Warnings, fmt.Sprintf("PKI directory %s does not exist; skipping backup", o.Paths.PKI()))
+		o.Report.Warnf("PKI directory %s does not exist; skipping backup", o.Paths.PKI())
 	}
 	if o.Deps.Host.Exists(encryptionDir) {
 		if err := o.Deps.Host.CopyTree(ctx, encryptionDir, encryptionBackup); err != nil {
-			return fmt.Errorf("备份静态加密配置到 %s 失败，已中止删除: %w", encryptionBackup, err)
+			return fmt.Errorf("failed to back up encryption configuration to %s; deletion aborted: %w", encryptionBackup, err)
 		}
 		res.BackupDir = backupRoot
-		o.Report.Infof("已备份静态加密配置到 %s%s", encryptionBackup, purgeBackupNote(o))
+		o.Report.Infof("backed up encryption configuration to %s%s", encryptionBackup, purgeBackupNote(o))
 	} else {
-		o.Report.Debugf("静态加密配置目录 %s 不存在，跳过备份", encryptionDir)
+		o.Report.Debugf("encryption configuration directory %s does not exist; skipping backup", encryptionDir)
 	}
 
 	for _, path := range targets {
 		if o.Purge && path == o.Paths.Kphase() {
 			// hostinit.json 还在里面；等第 5 步还原完主机改动再删。
-			o.Report.Debugf("%s 延迟到 host-init 还原后删除", path)
+			o.Report.Debugf("deferring deletion of %s until after host-init revert", path)
 			continue
 		}
 		if !o.Deps.Host.Exists(path) {
-			o.Report.Debugf("%s 不存在，跳过", path)
+			o.Report.Debugf("%s does not exist; skipping", path)
 			continue
 		}
 		if path == o.Paths.Kubelet() && kubeletRootMounted(ctx, o) {
@@ -461,14 +461,14 @@ func stepData(ctx context.Context, o *Options, res *Result) error {
 			if err := removeChildren(ctx, o, res, path); err != nil {
 				return err
 			}
-			o.Report.Infof("%s 是独立挂载点：已清空内容，未删除目录本身", path)
+			o.Report.Infof("%s is a separate mount point: contents cleared, directory itself kept", path)
 			continue
 		}
 		if err := o.Deps.Host.RemoveAll(ctx, path); err != nil {
 			return err
 		}
 		res.Deleted = append(res.Deleted, path)
-		o.Report.Infof("已删除 %s", path)
+		o.Report.Infof("deleted %s", path)
 	}
 	// 删除指向本机 admin.conf 的 ~/.kube/config 软链；用户自己的 kubeconfig
 	// 不会被删除。
@@ -478,21 +478,21 @@ func stepData(ctx context.Context, o *Options, res *Result) error {
 			filepath.Base(target) == constants.AdminKubeconfigName &&
 			strings.Contains(filepath.ToSlash(target), "/etc/kubernetes/") {
 			if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
-				o.Report.Warnf("删除 %s 失败：%v", link, err)
+				o.Report.Warnf("failed to delete %s: %v", link, err)
 			} else {
-				o.Report.Infof("已删除 %s（指向 admin.conf 的软链）", link)
+				o.Report.Infof("deleted %s (symlink to admin.conf)", link)
 			}
 		}
 	}
 	// 备份只保留最近若干份：退役节点/长期 reset 不应无限堆积旧 CA/加密材料。
 	if err := fsutil.PruneTimestampedDirs(o.Paths.Backup(), fsutil.DefaultBackupKeep); err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("清理旧备份失败：%v", err))
-		o.Report.Warnf("清理旧备份失败：%v", err)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("failed to prune old backups: %v", err))
+		o.Report.Warnf("failed to prune old backups: %v", err)
 	}
 	// unit 文件消失后刷新 systemd，避免残留的 failed 状态。
 	if o.Deps.Runner != nil {
 		if _, err := o.Deps.Runner.Run(ctx, "systemctl", "daemon-reload"); err != nil {
-			o.Report.Warnf("systemctl daemon-reload 失败：%v", err)
+			o.Report.Warnf("systemctl daemon-reload failed: %v", err)
 		}
 	}
 	return nil
@@ -503,7 +503,7 @@ func purgeBackupNote(o *Options) string {
 	if !o.Purge {
 		return ""
 	}
-	return fmt.Sprintf("（--purge：该备份将随 %s 一起删除，不会保留）", o.Paths.Kphase())
+	return fmt.Sprintf(" (--purge: this backup will be deleted with %s and will not be kept)", o.Paths.Kphase())
 }
 
 // removeChildren 删除 dir 下的全部内容，但保留 dir 本身（以及 keep 里的子路径）。
@@ -515,7 +515,7 @@ func removeChildren(ctx context.Context, o *Options, res *Result, dir string, ke
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("读取 %s 失败: %w", dir, err)
+		return fmt.Errorf("failed to read %s: %w", dir, err)
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -526,10 +526,10 @@ func removeChildren(ctx context.Context, o *Options, res *Result, dir string, ke
 			continue
 		}
 		if err := o.Deps.Host.RemoveAll(ctx, path); err != nil {
-			return fmt.Errorf("删除 %s 失败: %w", path, err)
+			return fmt.Errorf("failed to remove %s: %w", path, err)
 		}
 		res.Deleted = append(res.Deleted, path)
-		o.Report.Debugf("已删除 %s", path)
+		o.Report.Debugf("deleted %s", path)
 	}
 	return nil
 }
@@ -537,21 +537,21 @@ func removeChildren(ctx context.Context, o *Options, res *Result, dir string, ke
 // stepRuntime 还原主机初始化（运行时二进制默认保留）。
 func stepRuntime(ctx context.Context, o *Options, res *Result) error {
 	if o.KeepHostInit {
-		res.Skipped = append(res.Skipped, "保留主机初始化改动（--keep-hostinit）")
-		o.Report.Infof("保留主机初始化改动（--keep-hostinit）")
+		res.Skipped = append(res.Skipped, "keeping host-init changes (--keep-hostinit)")
+		o.Report.Infof("keeping host-init changes (--keep-hostinit)")
 		return nil
 	}
 	if o.DryRun {
-		o.Report.Infof("将按 %s 还原主机初始化改动", o.Paths.HostInitRecord())
+		o.Report.Infof("reverting host-init changes from %s", o.Paths.HostInitRecord())
 		return nil
 	}
 	revertErr := o.Deps.HostInit.Revert(ctx, o.Paths)
 	if revertErr != nil {
 		// 不可自动还原的项必须让运维人员看到，但不改变"文件已删除"的事实。
-		res.Warnings = append(res.Warnings, fmt.Sprintf("主机初始化还原不完整：%v", revertErr))
-		o.Report.Warnf("主机初始化还原不完整：%v", revertErr)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("host-init revert incomplete: %v", revertErr))
+		o.Report.Warnf("host-init revert incomplete: %v", revertErr)
 	} else {
-		o.Report.Infof("主机初始化改动已还原")
+		o.Report.Infof("host-init changes reverted")
 	}
 	if !o.Purge {
 		return nil
@@ -570,16 +570,16 @@ func stepRuntime(ctx context.Context, o *Options, res *Result) error {
 		if err := removeChildren(ctx, o, res, o.Paths.Kphase(), o.Paths.Backup()); err != nil {
 			return err
 		}
-		message := fmt.Sprintf("主机初始化还原不完整：已保留备份目录 %s（含本次 PKI 与静态加密配置备份），请人工确认后删除", o.Paths.Backup())
+		message := fmt.Sprintf("host-init revert incomplete: backup directory %s was kept (including this run's PKI and encryption configuration backups); review it and remove it manually", o.Paths.Backup())
 		o.Report.Warnf("%s", message)
 		res.Warnings = append(res.Warnings, message)
 		return nil
 	}
 	if err := o.Deps.Host.RemoveAll(ctx, o.Paths.Kphase()); err != nil {
-		return fmt.Errorf("删除 %s 失败: %w", o.Paths.Kphase(), err)
+		return fmt.Errorf("failed to remove %s: %w", o.Paths.Kphase(), err)
 	}
 	res.Deleted = append(res.Deleted, o.Paths.Kphase())
-	o.Report.Infof("已删除 %s", o.Paths.Kphase())
+	o.Report.Infof("deleted %s", o.Paths.Kphase())
 	return nil
 }
 

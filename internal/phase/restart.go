@@ -75,7 +75,7 @@ func WriteRestartMarker(c *Context, name string, components []string, reason str
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("创建待重启标记目录失败: %w", err)
+		return fmt.Errorf("failed to create restart marker directory: %w", err)
 	}
 	return fsutil.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
@@ -93,11 +93,11 @@ func PendingRestart(c *Context, name string) ([]string, bool, error) {
 		if os.IsNotExist(err) {
 			return nil, false, nil
 		}
-		return nil, false, fmt.Errorf("读取待重启标记 %s 失败: %w", path, err)
+		return nil, false, fmt.Errorf("failed to read restart marker %s: %w", path, err)
 	}
 	var marker RestartMarker
 	if err := jsonx.Unmarshal(data, &marker); err != nil {
-		return nil, false, fmt.Errorf("解析待重启标记 %s 失败: %w", path, err)
+		return nil, false, fmt.Errorf("failed to parse restart marker %s: %w", path, err)
 	}
 	if len(marker.Components) == 0 {
 		return nil, false, nil
@@ -124,7 +124,7 @@ func ClearRestartMarker(c *Context, name string) error {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("删除待重启标记 %s 失败: %w", path, err)
+		return fmt.Errorf("failed to remove restart marker %s: %w", path, err)
 	}
 	return nil
 }

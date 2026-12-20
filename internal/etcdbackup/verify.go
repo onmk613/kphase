@@ -47,7 +47,7 @@ type VerifyResult struct {
 }
 
 // ErrMetaMismatch 表示快照与 .meta.json 对不上。
-var ErrMetaMismatch = errors.New("快照与元数据不一致")
+var ErrMetaMismatch = errors.New("snapshot does not match its metadata")
 
 // Verify 校验一份快照：etcdutl status（bolt 完整性 + crc32）、可选的 snapshot verify、
 // 以及与 .meta.json 的一致性。任何一项不过都返回错误，restore 以它为准。
@@ -58,7 +58,7 @@ func Verify(ctx context.Context, opts *VerifyOptions) (*VerifyResult, error) {
 	}
 	res := &VerifyResult{File: o.File}
 	if !o.Store.Exists(o.File) {
-		return res, fmt.Errorf("快照文件 %s 不存在或不是普通文件", o.File)
+		return res, fmt.Errorf("snapshot file %s does not exist or is not a regular file", o.File)
 	}
 	if res.Size, err = o.Store.Size(o.File); err != nil {
 		return res, err
@@ -72,7 +72,7 @@ func Verify(ctx context.Context, opts *VerifyOptions) (*VerifyResult, error) {
 		return res, err
 	}
 	res.SnapshotStatus = st
-	o.Report.Infof("快照 %s：revision=%d keys=%d size=%s hash=%s", o.File, st.Revision, st.TotalKey, humanBytes(st.TotalSize), st.HashHex())
+	o.Report.Infof("snapshot %s: revision=%d keys=%d size=%s hash=%s", o.File, st.Revision, st.TotalKey, humanBytes(st.TotalSize), st.HashHex())
 
 	// meta 存在才比对：etcdctl snapshot save 产生的快照没有 meta，仍然可以校验。
 	meta, err := o.Store.ReadMeta(o.File)
@@ -82,7 +82,7 @@ func Verify(ctx context.Context, opts *VerifyOptions) (*VerifyResult, error) {
 	if meta != nil {
 		res.Meta = meta
 		if diff := metaDiff(meta, res); diff != "" {
-			return res, fmt.Errorf("%w：%s；文件在快照后被修改/覆盖，或 %s 属于另一份快照", ErrMetaMismatch, diff, MetaPath(o.File))
+			return res, fmt.Errorf("%w: %s; the file was modified or overwritten after the snapshot, or %s belongs to another snapshot", ErrMetaMismatch, diff, MetaPath(o.File))
 		}
 		res.MetaMatch = true
 	}
@@ -94,7 +94,7 @@ func Verify(ctx context.Context, opts *VerifyOptions) (*VerifyResult, error) {
 	}
 	res.IntegrityOK = supported
 	if !supported {
-		res.Warnings = append(res.Warnings, "当前 etcdutl 不支持 snapshot verify，只做了 snapshot status 校验")
+		res.Warnings = append(res.Warnings, "this etcdutl does not support snapshot verify; only snapshot status was checked")
 		o.Report.Warnf("%s", res.Warnings[0])
 	}
 	return res, nil
@@ -103,7 +103,7 @@ func Verify(ctx context.Context, opts *VerifyOptions) (*VerifyResult, error) {
 // withDefaults 补齐可选依赖。
 func (o *VerifyOptions) withDefaults() (*VerifyOptions, error) {
 	if o == nil || o.File == "" {
-		return nil, errors.New("快照路径为空")
+		return nil, errors.New("snapshot path is empty")
 	}
 	if o.Store == nil {
 		o.Store = NewOSStore()
@@ -126,16 +126,16 @@ func (o *VerifyOptions) withDefaults() (*VerifyOptions, error) {
 func metaDiff(meta *Meta, res *VerifyResult) string {
 	var diffs []string
 	if d := meta.Snapshot; d.SHA256 != "" && d.SHA256 != res.SHA256 {
-		diffs = append(diffs, fmt.Sprintf("sha256 记录为 %s，实际为 %s", d.SHA256, res.SHA256))
+		diffs = append(diffs, fmt.Sprintf("sha256 recorded as %s, actual %s", d.SHA256, res.SHA256))
 	}
 	if d := meta.Snapshot; d.Size != 0 && d.Size != res.Size {
-		diffs = append(diffs, fmt.Sprintf("大小记录为 %d，实际为 %d", d.Size, res.Size))
+		diffs = append(diffs, fmt.Sprintf("size recorded as %d, actual %d", d.Size, res.Size))
 	}
 	if d := meta.Snapshot; d.Hash != "" && d.Hash != res.HashHex() {
-		diffs = append(diffs, fmt.Sprintf("etcd hash 记录为 %s，实际为 %s", d.Hash, res.HashHex()))
+		diffs = append(diffs, fmt.Sprintf("etcd hash recorded as %s, actual %s", d.Hash, res.HashHex()))
 	}
 	if d := meta.Snapshot; d.Revision != 0 && d.Revision != res.Revision {
-		diffs = append(diffs, fmt.Sprintf("revision 记录为 %d，实际为 %d", d.Revision, res.Revision))
+		diffs = append(diffs, fmt.Sprintf("revision recorded as %d, actual %d", d.Revision, res.Revision))
 	}
 	switch len(diffs) {
 	case 0:
@@ -143,7 +143,7 @@ func metaDiff(meta *Meta, res *VerifyResult) string {
 	case 1:
 		return diffs[0]
 	default:
-		return fmt.Sprintf("%s（以及另外 %d 项）", diffs[0], len(diffs)-1)
+		return fmt.Sprintf("%s (and %d more)", diffs[0], len(diffs)-1)
 	}
 }
 

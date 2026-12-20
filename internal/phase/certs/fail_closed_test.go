@@ -19,7 +19,7 @@ func TestInstalledNodeRefusesToCreateMissingCA(t *testing.T) {
 	c.IsInitNode = false
 	c.Node = &clusterconfig.NodeConfig{NodeName: "m1", ClusterID: "cid-1"}
 	err := (&Phase{}).Run(context.Background(), c)
-	if err == nil || !strings.Contains(err.Error(), "不会自动生成新 CA") {
+	if err == nil || !strings.Contains(err.Error(), "do not generate a new CA automatically") {
 		t.Fatalf("CA 缺失时应拒绝重建，实际 %v", err)
 	}
 	if pki.FileExists(c.Paths.CertPath(constants.CACertName)) {
@@ -42,7 +42,7 @@ func TestInstalledNodeRefusesToRegenerateMismatchedSA(t *testing.T) {
 	c.IsInitNode = false
 	c.Node = &clusterconfig.NodeConfig{NodeName: "m1", ClusterID: "cid-1"}
 	err := (&Phase{}).Run(context.Background(), c)
-	if err == nil || !strings.Contains(err.Error(), "拒绝自动重建") {
+	if err == nil || !strings.Contains(err.Error(), "refusing to recreate") {
 		t.Fatalf("SA 缺失时应拒绝重建，实际 %v", err)
 	}
 	if pki.FileExists(c.Paths.ServiceAccountPub()) {

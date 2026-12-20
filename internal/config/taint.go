@@ -19,7 +19,7 @@ import (
 func ParseTaint(raw string) (key, value, effect string, err error) {
 	t := strings.TrimSpace(raw)
 	if t == "" {
-		return "", "", "", fmt.Errorf("taint 不能为空")
+		return "", "", "", fmt.Errorf("taint must not be empty")
 	}
 	effect = string(corev1.TaintEffectNoSchedule)
 	if i := strings.LastIndex(t, ":"); i >= 0 {
@@ -32,12 +32,12 @@ func ParseTaint(raw string) (key, value, effect string, err error) {
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return "", "", "", fmt.Errorf("taint key 不能为空")
+		return "", "", "", fmt.Errorf("taint key must not be empty")
 	}
 	switch corev1.TaintEffect(effect) {
 	case corev1.TaintEffectNoSchedule, corev1.TaintEffectPreferNoSchedule, corev1.TaintEffectNoExecute:
 	default:
-		return "", "", "", fmt.Errorf("taint effect %q 无效（可选 NoSchedule/PreferNoSchedule/NoExecute）", effect)
+		return "", "", "", fmt.Errorf("invalid taint effect %q (must be NoSchedule, PreferNoSchedule, or NoExecute)", effect)
 	}
 	return key, value, effect, nil
 }

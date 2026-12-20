@@ -59,7 +59,7 @@ func (k *kubeProxy) Objects(c *render.Context) (*render.ObjectSet, error) {
 }
 
 // Health 返回 kube-proxy 的本机健康端点。
-func (k *kubeProxy) Health(*render.Context) []Health {
+func (k *kubeProxy) Health(_ *render.Context) []Health {
 	return []Health{{
 		Component: constants.ComponentKubeProxy,
 		Scheme:    "http",
@@ -81,7 +81,7 @@ func (k *kubeProxy) input(c *render.Context) (daemonSetInput, error) {
 	}
 	flags, err := p.RenderFlags(constants.ComponentKubeProxy, data)
 	if err != nil {
-		return daemonSetInput{}, fmt.Errorf("渲染 kube-proxy 参数失败：%w", err)
+		return daemonSetInput{}, fmt.Errorf("failed to render kube-proxy flags: %w", err)
 	}
 	config, err := k.configWithData(c, data)
 	if err != nil {
@@ -92,7 +92,7 @@ func (k *kubeProxy) input(c *render.Context) (daemonSetInput, error) {
 	hash := daemonSetHash(flags, config, kubeconfig)
 	rendered, err := p.RenderTemplate(profile.TmplKubeProxyPodspec, data)
 	if err != nil {
-		return daemonSetInput{}, fmt.Errorf("渲染 kube-proxy Pod 定义失败：%w", err)
+		return daemonSetInput{}, fmt.Errorf("failed to render kube-proxy Pod definition: %w", err)
 	}
 	podSpec, err := parsePodSpec(rendered)
 	if err != nil {
@@ -134,7 +134,7 @@ func (k *kubeProxy) configWithData(c *render.Context, data *profile.KubeProxyFla
 	}
 	rendered, err := p.RenderTemplate(profile.TmplKubeProxyConfig, data)
 	if err != nil {
-		return "", fmt.Errorf("渲染 kube-proxy 配置失败：%w", err)
+		return "", fmt.Errorf("failed to render kube-proxy configuration: %w", err)
 	}
 	return rendered, nil
 }
@@ -148,7 +148,7 @@ func kubeProxyLabels() map[string]string {
 func fillKubeProxy(data *profile.KubeProxyFlags, c *render.Context, cfg clusterconfig.NetworkSpec) error {
 	image, err := c.Image(constants.ComponentKubeProxy)
 	if err != nil {
-		return fmt.Errorf("无法解析组件 %s 的镜像：%w", constants.ComponentKubeProxy, err)
+		return fmt.Errorf("cannot resolve the image for component %s: %w", constants.ComponentKubeProxy, err)
 	}
 	// 镜像里的可执行文件是 /usr/local/bin/kube-proxy；用绝对路径避免依赖 PATH。
 	data.Binary = "/usr/local/bin/" + constants.ComponentKubeProxy

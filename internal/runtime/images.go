@@ -31,7 +31,7 @@ func (c CTRImageImporter) Import(ctx context.Context, layoutDir string, _ []stri
 	// 只为给出可操作的错误提示做一次查找；真正执行统一走 execx（输出并入错误）。
 	path, err := exec.LookPath("ctr")
 	if err != nil {
-		return fmt.Errorf("找不到 ctr：请先确认 containerd 已安装并启动；%w", err)
+		return fmt.Errorf("cannot find ctr: confirm containerd is installed and running first; %w", err)
 	}
 	ns := c.Namespace
 	if ns == "" {
@@ -44,7 +44,7 @@ func (c CTRImageImporter) Import(ctx context.Context, layoutDir string, _ []stri
 	defer cleanup()
 	args := c.ctrArgs(ns, archive)
 	if _, err := execx.Default().Run(ctx, path, args...); err != nil {
-		return fmt.Errorf("ctr %s 失败: %w", strings.Join(args, " "), err)
+		return fmt.Errorf("ctr %s failed: %w", strings.Join(args, " "), err)
 	}
 	return nil
 }
@@ -66,7 +66,7 @@ func (c CTRImageImporter) ctrArgs(ns, archive string) []string {
 func PackOCILayout(dir string) (string, func(), error) {
 	f, err := os.CreateTemp("", "kphase-oci-*.tar")
 	if err != nil {
-		return "", func() {}, fmt.Errorf("创建临时归档失败: %w", err)
+		return "", func() {}, fmt.Errorf("failed to create temporary archive: %w", err)
 	}
 	cleanup := func() { _ = os.Remove(f.Name()) }
 	tw := tar.NewWriter(f)
@@ -113,7 +113,7 @@ func PackOCILayout(dir string) (string, func(), error) {
 	}
 	if walkErr != nil {
 		cleanup()
-		return "", func() {}, fmt.Errorf("打包 OCI layout %s 失败: %w", dir, walkErr)
+		return "", func() {}, fmt.Errorf("failed to pack OCI layout %s: %w", dir, walkErr)
 	}
 	return f.Name(), cleanup, nil
 }

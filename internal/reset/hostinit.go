@@ -36,7 +36,7 @@ func (r *journalHostInitReverter) Revert(ctx context.Context, paths constants.Pa
 		return err
 	}
 	if journal == nil || len(journal.Entries) == 0 {
-		r.report().Infof("没有主机初始化记录（%s），跳过还原", paths.HostInitRecord())
+		r.report().Infof("no host-init record (%s); skipping revert", paths.HostInitRecord())
 		return nil
 	}
 	return hostinit.Reset(ctx, journal, r.Applier)

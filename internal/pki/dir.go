@@ -19,13 +19,13 @@ func ensurePrivateDir(path string) error {
 	if _, err := os.Stat(dir); err == nil {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("检查私钥目录 %s: %w", dir, err)
+		return fmt.Errorf("failed to check private key directory %s: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("创建私钥目录 %s: %w", dir, err)
+		return fmt.Errorf("failed to create private key directory %s: %w", dir, err)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("设置私钥目录权限 %s: %w", dir, err)
+		return fmt.Errorf("failed to set permissions on private key directory %s: %w", dir, err)
 	}
 	return nil
 }

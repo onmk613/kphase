@@ -16,7 +16,7 @@ type platformRunner struct{}
 func (platformRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return out, fmt.Errorf("执行 %s %s 失败: %w（输出：%s）",
+		return out, fmt.Errorf("failed to run %s %s: %w (output: %s)",
 			name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return out, nil

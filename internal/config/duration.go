@@ -68,7 +68,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 	}
 	var s string
 	if err := jsonx.Unmarshal(b, &s); err != nil {
-		return fmt.Errorf("invalid duration %s: 必须是带单位的字符串（例如 87600h、30d）", string(b))
+		return fmt.Errorf("invalid duration %s: must be a string with a unit (e.g. 87600h, 30d)", string(b))
 	}
 	if s == "" {
 		*d = 0

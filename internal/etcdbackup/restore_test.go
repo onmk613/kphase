@@ -94,7 +94,7 @@ func (rf *restoreFixture) opts(force bool) *RestoreOptions {
 func TestRestoreRejectsForeignClusterSnapshot(t *testing.T) {
 	rf := newRestoreFixture(t, 1, "cid-other")
 	res, err := Restore(context.Background(), rf.opts(false))
-	if err == nil || !strings.Contains(err.Error(), "拒绝恢复") || !strings.Contains(err.Error(), "cid-other") {
+	if err == nil || !strings.Contains(err.Error(), "refusing to restore") || !strings.Contains(err.Error(), "cid-other") {
 		t.Fatalf("应拒绝外集群快照：%v", err)
 	}
 	if res.Restored || len(rf.svc.calls) != 0 || rf.runner.contains("snapshot restore") {
@@ -109,7 +109,7 @@ func TestRestoreRejectsForeignClusterSnapshot(t *testing.T) {
 func TestRestoreRejectsSnapshotWithoutMetaUnlessForced(t *testing.T) {
 	rf := newRestoreFixture(t, 1, "cid-local")
 	delete(rf.store.metas, MetaPath(rf.file))
-	if _, err := Restore(context.Background(), rf.opts(false)); err == nil || !strings.Contains(err.Error(), "没有 .meta.json") {
+	if _, err := Restore(context.Background(), rf.opts(false)); err == nil || !strings.Contains(err.Error(), "no .meta.json") {
 		t.Fatalf("无 meta 应拒绝：%v", err)
 	}
 	res, err := Restore(context.Background(), rf.opts(true))
@@ -125,7 +125,7 @@ func TestRestoreRejectsSnapshotWithoutMetaUnlessForced(t *testing.T) {
 // 但还须操作者确认所有 apiserver 已停止（--cluster-quiesced）。
 func TestRestoreRejectsMultiMemberUnlessForced(t *testing.T) {
 	rf := newRestoreFixture(t, 3, "cid-local")
-	if _, err := Restore(context.Background(), rf.opts(false)); err == nil || !strings.Contains(err.Error(), "3 个堆叠 etcd 成员") {
+	if _, err := Restore(context.Background(), rf.opts(false)); err == nil || !strings.Contains(err.Error(), "3 stacked etcd members") {
 		t.Fatalf("多成员应拒绝：%v", err)
 	}
 	if rf.runner.contains("snapshot restore") {
@@ -140,7 +140,7 @@ func TestRestoreRejectsMultiMemberUnlessForced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--force 应放行：%v", err)
 	}
-	if len(res.Notes) == 0 || !strings.Contains(strings.Join(res.Notes, "\n"), "同一份快照") {
+	if len(res.Notes) == 0 || !strings.Contains(strings.Join(res.Notes, "\n"), "same snapshot") {
 		t.Errorf("应打印多成员指引：%v", res.Notes)
 	}
 	// 多成员的 --initial-cluster 必须列出全部成员。
@@ -201,7 +201,7 @@ func TestRestoreDryRunPrintsPlanAndTouchesNothing(t *testing.T) {
 	if !res.DryRun || res.Restored || len(rf.svc.calls) != 0 || rf.runner.contains("snapshot restore") {
 		t.Errorf("dry-run 不得改动本机：res=%+v calls=%v", res, rf.svc.calls)
 	}
-	for _, want := range []string{"dry-run", "停止 kube-apiserver.service", "snapshot restore", ".pre-restore-", "启动 kube-apiserver.service"} {
+	for _, want := range []string{"dry-run", "stop kube-apiserver.service", "snapshot restore", ".pre-restore-", "start kube-apiserver.service"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("dry-run 输出缺少 %q：\n%s", want, buf.String())
 		}
@@ -214,7 +214,7 @@ func TestRestoreEtcdutlFailureRollsBackAndRestartsAPIServer(t *testing.T) {
 	rf := newRestoreFixture(t, 1, "cid-local")
 	rf.runner.failRestore = true
 	res, err := Restore(context.Background(), rf.opts(false))
-	if err == nil || !strings.Contains(err.Error(), "已回滚") {
+	if err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("etcdutl 失败应回滚并报错：%v", err)
 	}
 	if res == nil || !res.RolledBack || res.Restored {
@@ -240,7 +240,7 @@ func TestRestoreEtcdStartFailureRollsBack(t *testing.T) {
 	// 第一次 start（恢复目录）失败，回滚后用旧目录的 start 成功。
 	rf.svc.failOnce[etcdUnit+":start"] = "Job for etcd.service failed"
 	res, err := Restore(context.Background(), rf.opts(false))
-	if err == nil || !strings.Contains(err.Error(), "已回滚") {
+	if err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("etcd 启动失败应回滚：%v", err)
 	}
 	if !res.RolledBack {
@@ -262,7 +262,7 @@ func TestRestoreEtcdUnhealthyRollsBack(t *testing.T) {
 	rf := newRestoreFixture(t, 1, "cid-local")
 	rf.health = &fakeHealth{ready: false}
 	_, err := Restore(context.Background(), rf.opts(false))
-	if err == nil || !strings.Contains(err.Error(), "已回滚") {
+	if err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("/health 超时应回滚：%v", err)
 	}
 	if !fileExists(filepath.Join(rf.dataDir, "member", "snap", "db")) {
@@ -277,7 +277,7 @@ func TestRestoreAPIServerNotReadyKeepsRestoredData(t *testing.T) {
 	// 第一次探测（etcd /health）成功，之后（apiserver /readyz）失败。
 	rf.health = &seqHealth{okFirst: 1}
 	res, err := Restore(context.Background(), rf.opts(false))
-	if err == nil || !strings.Contains(err.Error(), "apiserver 未就绪") || !strings.Contains(err.Error(), res.PreviousDataDir) {
+	if err == nil || !strings.Contains(err.Error(), "kube-apiserver is not ready") || !strings.Contains(err.Error(), res.PreviousDataDir) {
 		t.Fatalf("apiserver 未就绪应报错并指出旧目录：%v", err)
 	}
 	if res.RolledBack || res.Restored {
@@ -312,10 +312,10 @@ func (h *seqHealth) Check(_ context.Context, hc controlplane.HealthCheck) error 
 // TestRestoreFailsClosedWhenSnapshotInvalid：快照本身校验不过时，连 systemctl 都不碰。
 func TestRestoreFailsClosedWhenSnapshotInvalid(t *testing.T) {
 	rf := newRestoreFixture(t, 1, "cid-local")
-	rf.runner.on("etcdutl", func(args ...string) ([]byte, error) {
+	rf.runner.on("etcdutl", func(_ ...string) ([]byte, error) {
 		return nil, errors.New("snapshot file integrity check failed")
 	})
-	if _, err := Restore(context.Background(), rf.opts(true)); err == nil || !strings.Contains(err.Error(), "拒绝恢复") {
+	if _, err := Restore(context.Background(), rf.opts(true)); err == nil || !strings.Contains(err.Error(), "refusing to restore") {
 		t.Fatalf("快照损坏应拒绝：%v", err)
 	}
 	if len(rf.svc.calls) != 0 {
@@ -403,9 +403,9 @@ type recordingReporter struct {
 	text strings.Builder
 }
 
-func (r *recordingReporter) Debugf(format string, args ...any) {}
-func (r *recordingReporter) Errorf(format string, args ...any) {}
-func (r *recordingReporter) Step(name string) func(error) {
+func (r *recordingReporter) Debugf(string, ...any) {}
+func (r *recordingReporter) Errorf(string, ...any) {}
+func (r *recordingReporter) Step(string) func(error) {
 	return func(error) {}
 }
 func (r *recordingReporter) Result(bool, string, ...any) {}

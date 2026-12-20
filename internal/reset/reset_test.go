@@ -361,7 +361,7 @@ func TestPKIBackupFailureAbortsDeletion(t *testing.T) {
 	if err == nil {
 		t.Fatal("PKI 备份失败时 Run 必须返回错误")
 	}
-	if !strings.Contains(err.Error(), "中止删除") {
+	if !strings.Contains(err.Error(), "deletion aborted") {
 		t.Fatalf("错误应说明已中止删除：%v", err)
 	}
 	if len(h.host.removed) != 0 {
@@ -445,7 +445,7 @@ func TestNetworkTargetsContent(t *testing.T) {
 		t.Fatalf("CNI 清理清单应只含 kphase 自管文件：%v，want %v", targets.Paths, wantPaths)
 	}
 	// IPVS 只能整体清空，dry-run 清单必须把这一点说清楚。
-	if desc := strings.Join(targets.Describe(), "\n"); !strings.Contains(desc, "全部 ipvs 服务") {
+	if desc := strings.Join(targets.Describe(), "\n"); !strings.Contains(desc, "all ipvs services") {
 		t.Fatalf("清单应明示会清空全部 IPVS 服务：%s", desc)
 	}
 }
@@ -912,7 +912,7 @@ func TestPurgeDeletesBackupAfterOnlyNonRevertibleItems(t *testing.T) {
 	if _, err := os.Stat(backupFile); !os.IsNotExist(err) {
 		t.Fatalf("含 CA 私钥的备份应被删除: %v", err)
 	}
-	if !strings.Contains(strings.Join(res.Warnings, "\n"), "主机初始化还原不完整") {
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), "host-init revert incomplete") {
 		t.Fatalf("不可还原项仍必须向运维告警：%v", res.Warnings)
 	}
 }
@@ -930,10 +930,10 @@ func TestPurgeSaysBackupIsNotKept(t *testing.T) {
 			t.Fatalf("Run(dryRun=%v): %v", dryRun, err)
 		}
 		joined := strings.Join(report.infos, "\n")
-		if !strings.Contains(joined, "一起删除") {
+		if !strings.Contains(joined, "deleted with") {
 			t.Fatalf("--purge 应明示备份随根目录删除，实际输出：\n%s", joined)
 		}
-		if dryRun && !report.contains("将把") {
+		if dryRun && !report.contains("backing up") {
 			t.Fatalf("dry-run 仍应列出备份动作：%s", joined)
 		}
 	}
@@ -971,7 +971,7 @@ func TestKubeletRootMountIsKept(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("根目录内容应被清空，实际 %d 项", len(entries))
 	}
-	if !slices.Contains(res.Warnings, root+" 是独立挂载点，已保留挂载与目录本身") {
+	if !slices.Contains(res.Warnings, root+" is a separate mount point; the mount and directory were kept") {
 		t.Fatalf("应给出保留提示：%v", res.Warnings)
 	}
 }

@@ -41,7 +41,7 @@ func InstallComponentChanged(ctx context.Context, paths constants.Paths, release
 	inst := &BinaryInstaller{Paths: paths, Release: release, BOM: b, Report: report}
 	_, changed, err := inst.Install(ctx, component)
 	if err != nil {
-		return false, fmt.Errorf("安装 %s 二进制失败：%w", component, err)
+		return false, fmt.Errorf("failed to install %s binary: %w", component, err)
 	}
 	return changed, nil
 }
@@ -83,7 +83,7 @@ func (b *BinaryInstaller) InstallPath(name string) string {
 // 这是“二进制换了”的唯一信号）。重复安装同一内容时是 no-op。
 func (b *BinaryInstaller) Install(ctx context.Context, component string) (dir string, changed bool, err error) {
 	if b.Release == "" {
-		return "", false, fmt.Errorf("release 为空：无法定位 release %q 的物料目录，请在 phase 上下文里设置 Release", b.Release)
+		return "", false, fmt.Errorf("release is empty: cannot locate the artifact directory for release %q; set Release in the phase context", b.Release)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", false, err
@@ -101,9 +101,9 @@ func (b *BinaryInstaller) Install(ctx context.Context, component string) (dir st
 		}
 		if copied {
 			changed = true
-			b.report("已安装 %s（来自 %s）", dst, ref.Source)
+			b.report("installed %s (from %s)", dst, ref.Source)
 		} else {
-			b.report("%s 已是期望内容，跳过复制", dst)
+			b.report("%s already matches the desired content; skipping copy", dst)
 		}
 	}
 	return dir, changed, nil
@@ -147,15 +147,15 @@ func (b *BinaryInstaller) Verify(_ context.Context, component string) (bool, err
 func (b *BinaryInstaller) refs(component string) ([]binaryRef, error) {
 	comp, ok := b.bom().Component(component)
 	if !ok {
-		return nil, fmt.Errorf("BOM 里没有组件 %s，无法定位它的二进制；请检查 internal/bom/bom.yaml", component)
+		return nil, fmt.Errorf("component %s is not in the BOM; cannot locate its binaries; check internal/bom/bom.yaml", component)
 	}
 	if len(comp.Binaries) == 0 {
-		return nil, fmt.Errorf("BOM 里组件 %s 没有声明二进制（components.%s.binaries 为空），无法安装", component, component)
+		return nil, fmt.Errorf("component %s in the BOM declares no binaries (components.%s.binaries is empty); cannot install", component, component)
 	}
 	dir := b.Paths.ArtifactDir(b.Release)
 	m, err := b.meta(dir)
 	if err != nil {
-		return nil, fmt.Errorf("release %s 的物料清单损坏：%w。请用 `kphase bundle load <archive> --overwrite` 重新导入",
+		return nil, fmt.Errorf("artifact manifest for release %s is corrupt: %w. Re-import with `kphase bundle load <archive> --overwrite`",
 			b.Release, err)
 	}
 
@@ -163,11 +163,11 @@ func (b *BinaryInstaller) refs(component string) ([]binaryRef, error) {
 	for _, name := range comp.Binaries {
 		found, err := artifact.LocateBinary(dir, m, component, name, comp.Category)
 		if err != nil {
-			return nil, fmt.Errorf("缺少组件 %s 的二进制 %s：%w。请先执行 `kphase bundle load <archive>` 导入 release %s 的物料",
+			return nil, fmt.Errorf("component %s is missing binary %s: %w. Run `kphase bundle load <archive>` first to import the artifacts for release %s",
 				component, name, err, b.Release)
 		}
 		if err := found.Verify(); err != nil {
-			return nil, fmt.Errorf("组件 %s 的二进制 %s：%w。请用 `kphase bundle load <archive> --overwrite` 重新导入",
+			return nil, fmt.Errorf("component %s binary %s: %w. Re-import with `kphase bundle load <archive> --overwrite`",
 				component, name, err)
 		}
 		out = append(out, binaryRef{Name: name, Source: found.Path, SHA256: found.SHA256})
@@ -184,11 +184,11 @@ func (b *BinaryInstaller) meta(dir string) (*artifact.Meta, error) {
 func (b *BinaryInstaller) copyIfChanged(ref binaryRef, dst string) (bool, error) {
 	srcSum, err := fsutil.SHA256File(ref.Source)
 	if err != nil {
-		return false, fmt.Errorf("读取物料 %s 失败: %w。请重新执行 `kphase bundle load <archive>`", ref.Source, err)
+		return false, fmt.Errorf("failed to read artifact %s: %w. Rerun `kphase bundle load <archive>`", ref.Source, err)
 	}
 	if ref.SHA256 != "" && !strings.EqualFold(ref.SHA256, srcSum) {
 		return false, fmt.Errorf(
-			"物料 %s 的内容与 meta 记录不一致（实际 %s，期望 %s）：物料已损坏，请重新导入物料",
+			"contents of artifact %s do not match the meta record (actual %s, expected %s): the artifact is corrupt; re-import it",
 			ref.Source, srcSum, ref.SHA256)
 	}
 	// 目标位置可能是软链；即使内容相同也必须替换成真实文件。
@@ -198,10 +198,10 @@ func (b *BinaryInstaller) copyIfChanged(ref binaryRef, dst string) (bool, error)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return false, fmt.Errorf("创建安装目录 %s 失败: %w", filepath.Dir(dst), err)
+		return false, fmt.Errorf("failed to create install directory %s: %w", filepath.Dir(dst), err)
 	}
 	if err := fsutil.CopyFileStreaming(ref.Source, dst, 0o755); err != nil {
-		return false, fmt.Errorf("安装 %s 失败: %w。请确认 %s 可写且磁盘空间充足", dst, err, filepath.Dir(dst))
+		return false, fmt.Errorf("failed to install %s: %w. Check that %s is writable and has enough free disk space", dst, err, filepath.Dir(dst))
 	}
 	return true, nil
 }

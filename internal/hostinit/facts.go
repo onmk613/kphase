@@ -12,7 +12,7 @@ import (
 // ErrUnsupported 表示当前平台不支持该操作。
 // 例如 darwin 上没有 /proc、/sys，也无法执行 systemctl。
 // 调用方可以用 errors.Is(err, ErrUnsupported) 判断“无法确定”而不是“失败”。
-var ErrUnsupported = errors.New("hostinit: 当前平台不支持该操作")
+var ErrUnsupported = errors.New("hostinit: this operation is not supported on this platform")
 
 // OS family 取值（Facts.OSFamily）。
 const (
@@ -96,7 +96,7 @@ func (f *Facts) OSMajorVersion() int {
 // 只有 Collector 为 nil 或 ctx 已取消时才返回错误。
 func Collect(ctx context.Context, c Collector) (*Facts, error) {
 	if c == nil {
-		return nil, errors.New("hostinit: Collector 不能为 nil")
+		return nil, errors.New("hostinit: Collector is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
