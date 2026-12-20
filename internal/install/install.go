@@ -144,7 +144,7 @@ type Plan struct {
 }
 
 // ErrDiffFound 表示 --diff --exit-code 发现了差异。
-var ErrDiffFound = errors.New("受管文件与期望状态存在差异")
+var ErrDiffFound = errors.New("managed files differ from the desired state")
 
 // Result 是一次 install 运行的结果。
 type Result struct {
@@ -158,29 +158,29 @@ type Result struct {
 func (p Plan) Describe() string {
 	var b strings.Builder
 	if p.ConfigName != "" && p.ConfigName != p.NodeName {
-		fmt.Fprintf(&b, "节点: %s（配置身份 %s，%s）\n", p.NodeName, p.ConfigName, p.Address)
+		fmt.Fprintf(&b, "Node: %s (config identity %s, %s)\n", p.NodeName, p.ConfigName, p.Address)
 	} else {
-		fmt.Fprintf(&b, "节点: %s（%s）\n", p.NodeName, p.Address)
+		fmt.Fprintf(&b, "Node: %s (%s)\n", p.NodeName, p.Address)
 	}
 	roles := (clusterconfig.Host{Roles: p.Roles}).RolesString()
 	if roles == "" {
 		roles = "unknown"
 	}
-	fmt.Fprintf(&b, "角色: %s\n", roles)
-	fmt.Fprintf(&b, "动作: %s\n", p.Action)
-	fmt.Fprintf(&b, "执行顺序: %s\n", strings.Join(p.Phases, " → "))
+	fmt.Fprintf(&b, "Roles: %s\n", roles)
+	fmt.Fprintf(&b, "Action: %s\n", p.Action)
+	fmt.Fprintf(&b, "Phase order: %s\n", strings.Join(p.Phases, " → "))
 	for _, r := range p.Reasons {
 		fmt.Fprintf(&b, "  - %s\n", r)
 	}
 	for _, w := range p.Warnings {
-		fmt.Fprintf(&b, "  警告: %s\n", w)
+		fmt.Fprintf(&b, "  warning: %s\n", w)
 	}
 	return b.String()
 }
 
 // Decide 解析节点身份，并为调用方显式指定的动作（init/join/sync）构造计划。
 // 不做"探测集群后自动判定"：那会让一次误跑变成对既有集群的写操作。
-func Decide(ctx context.Context, opts *Options) (*Plan, error) {
+func Decide(_ context.Context, opts *Options) (*Plan, error) {
 	plan, installedID, err := identityPlan(opts)
 	if err != nil {
 		return nil, err
@@ -189,7 +189,7 @@ func Decide(ctx context.Context, opts *Options) (*Plan, error) {
 	// "探测集群后自动决定 init/join"：该路径没有任何 CLI 入口，且会把
 	// 一次误跑变成对既有集群的写操作；需要时由运维显式选择命令。
 	if opts.ForceAction == "" {
-		return nil, fmt.Errorf("install: 缺少动作（init/join/sync）：调用方必须显式指定")
+		return nil, fmt.Errorf("install: missing action (init/join/sync): the caller must specify one explicitly")
 	}
 	return forcedPlan(opts, plan, plan.host, installedID)
 }
@@ -199,10 +199,10 @@ func Decide(ctx context.Context, opts *Options) (*Plan, error) {
 func identityPlan(opts *Options) (*Plan, string, error) {
 	opts.defaults()
 	if opts.Cluster == nil {
-		return nil, "", fmt.Errorf("install: 缺少集群配置")
+		return nil, "", fmt.Errorf("install: missing cluster configuration")
 	}
 	if opts.BOM == nil {
-		return nil, "", fmt.Errorf("install: 缺少 BOM")
+		return nil, "", fmt.Errorf("install: missing BOM")
 	}
 	resolver := opts.Resolver
 	if resolver == nil {
@@ -218,11 +218,11 @@ func identityPlan(opts *Options) (*Plan, string, error) {
 // planFromResult 把已解析的本机身份转成尚未绑定动作的计划。
 func planFromResult(res *identity.Result) (*Plan, string, error) {
 	if res == nil {
-		return nil, "", fmt.Errorf("install: 无法确定本机身份")
+		return nil, "", fmt.Errorf("install: cannot determine local identity")
 	}
 	host := res.Host
 	if host == nil {
-		return nil, "", fmt.Errorf("install: 无法确定本机在集群配置中的条目（用 --node 指定）")
+		return nil, "", fmt.Errorf("install: cannot find this machine in the cluster configuration (specify it with --node)")
 	}
 
 	plan := &Plan{
@@ -245,7 +245,7 @@ func planFromResult(res *identity.Result) (*Plan, string, error) {
 // RunPlan 执行 Decide 已经给出的计划。opts 必须已经过 Decide（defaults 已补齐）。
 func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 	if opts == nil || plan == nil {
-		return nil, fmt.Errorf("install: RunPlan 需要选项与计划")
+		return nil, fmt.Errorf("install: RunPlan requires options and a plan")
 	}
 	if opts.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -266,7 +266,7 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 		}
 		opts.ClusterID = id
 		result.ClusterID = id
-		opts.Report.Infof("生成集群身份 clusterID=%s", id)
+		opts.Report.Infof("generated cluster identity clusterID=%s", id)
 	}
 
 	pc := &phase.Context{
@@ -312,7 +312,7 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 		for _, name := range plan.Phases {
 			p, ok := reg.Get(name)
 			if ok && !p.Applies(pc) {
-				return result, fmt.Errorf("phase %q 不适用于本机（角色/etcd 形态不匹配）：请从 --only 中移除", name)
+				return result, fmt.Errorf("phase %q does not apply to this machine (role/etcd mode mismatch); remove it from --only", name)
 			}
 		}
 	}
@@ -320,7 +320,7 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 	// 加入者先取得集群密钥材料/CA，再执行本机 phase。
 	if plan.Action == ActionJoin {
 		if opts.DryRun {
-			opts.Report.Infof("将执行加入准备：%s", joinedPreparation(*plan))
+			opts.Report.Infof("will run join preparation: %s", joinedPreparation(*plan))
 		} else if err := opts.prepareJoin(ctx); err != nil {
 			return result, err
 		}
@@ -336,8 +336,8 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 	// 未实现的 phase 必须显式失败，而不是被静默跳过。
 	missing := missingPhases(opts.registry(), plan.Phases)
 	if len(missing) > 0 {
-		return result, fmt.Errorf("以下 phase 尚未注册，install 无法完成：%s（检查 main.go 的空导入是否包含对应 phase 包）",
-			strings.Join(missing, "、"))
+		return result, fmt.Errorf("the following phases are not registered; install cannot complete: %s (check that main.go's blank imports include the corresponding phase packages)",
+			strings.Join(missing, ", "))
 	}
 
 	runner := phase.NewRunner(opts.registry(), phase.NewFileStore(opts.Paths))
@@ -354,27 +354,27 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 	// “新配置已应用”；否则下一次完整 repair 会漏掉跨 release 的二进制替换。
 	if !opts.DryRun {
 		if len(opts.Only) > 0 {
-			opts.Report.Infof("部分运行（--only）：不更新 node.yaml、desired 快照与 cluster.yaml 缓存")
+			opts.Report.Infof("partial run (--only): node.yaml, the desired snapshot, and the cluster.yaml cache will not be updated")
 		} else {
 			if err := saveNodeConfig(opts, plan); err != nil {
-				return result, fmt.Errorf("写入本机身份 %s: %w", opts.Paths.NodeConfig(), err)
+				return result, fmt.Errorf("failed to write local identity %s: %w", opts.Paths.NodeConfig(), err)
 			}
 			// 写出 desired 快照（/usr/local/kphase/desired）：之后的修复以它为基线。
 			if err := writeDesired(opts, pc); err != nil {
-				return result, fmt.Errorf("写入 desired 快照: %w", err)
+				return result, fmt.Errorf("failed to write desired snapshot: %w", err)
 			}
 			// /usr/local/kphase/cluster.yaml 作为本机“已应用配置”的基线。
 			// 首次同步没有这个文件时只能以 remote 为准；
 			// 安装成功时把实际使用的配置写下来，后续 node repair 与 cert renew 可直接复用。
 			if err := writeClusterConfig(opts.Paths.ClusterConfig(), pc.Cluster); err != nil {
-				return result, fmt.Errorf("写入本机配置缓存: %w", err)
+				return result, fmt.Errorf("failed to write local config cache: %w", err)
 			}
 		}
 		// 只跑单个 phase 时不要重跑 postInstall 钩子：调用方要的是“只把
 		// local-proxy 推下去”，钩子里的业务动作不该被一次局部修复触发。
 		if len(opts.Only) == 0 {
 			if err := hostinit.RunHooks(ctx, pc.Cluster.Hooks.PostInstall, opts.Report.Infof); err != nil {
-				return result, fmt.Errorf("postInstall 钩子失败: %w", err)
+				return result, fmt.Errorf("postInstall hook failed: %w", err)
 			}
 		}
 	}
@@ -415,7 +415,7 @@ func writeDesired(opts *Options, pc *phase.Context) error {
 	if err := renderpkg.NewStore(opts.Paths).Write(spec); err != nil {
 		return err
 	}
-	opts.Report.Infof("已写入 desired 快照（%d 个文件，%s）", len(spec.Files), spec.Hash())
+	opts.Report.Infof("wrote desired snapshot (%d files, %s)", len(spec.Files), spec.Hash())
 	return nil
 }
 
@@ -453,7 +453,7 @@ func hasRegularFiles(dir string) (bool, error) {
 		if os.IsNotExist(err) {
 			return false, nil
 		}
-		return false, fmt.Errorf("检查残留数据目录 %s 失败: %w", dir, err)
+		return false, fmt.Errorf("failed to inspect residual data directory %s: %w", dir, err)
 	}
 	return found, nil
 }
@@ -461,26 +461,26 @@ func hasRegularFiles(dir string) (bool, error) {
 // forcedPlan 为显式请求的动作构造计划。
 func forcedPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID string) (*Plan, error) {
 	if len(opts.Only) > 0 && opts.ForceAction != ActionSync {
-		return nil, fmt.Errorf("--only 只支持已安装节点的 kphase node repair")
+		return nil, fmt.Errorf("--only is only supported for kphase node repair on an installed node")
 	}
 	switch opts.ForceAction {
 	case ActionInit:
 		if !host.IsMaster() {
-			return nil, fmt.Errorf("init 只能在 master 上执行：本机 %s 的角色是 %s", host.Name, host.RolesString())
+			return nil, fmt.Errorf("init can only run on a master: local host %s has roles %s", host.Name, host.RolesString())
 		}
 		if installedID != "" && !opts.ForceInit {
-			return nil, fmt.Errorf("本机已安装（node.yaml 记录 clusterID=%s）：init 会与旧身份/CA 混写；"+
-				"常规变更请用 kphase node repair，确要重建请先 reset --purge，或在明确灾难恢复时加 --force-init", installedID)
+			return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): init would mix the new state with the old identity/CA; "+
+				"use kphase node repair for normal changes, reset --purge before rebuilding, or add --force-init for explicit disaster recovery", installedID)
 		}
 		residual, err := hasRegularFiles(opts.Paths.EtcdData())
 		if err != nil {
 			return nil, err
 		}
 		if residual && !opts.ForceInit {
-			return nil, fmt.Errorf("本机存在 etcd 数据（%s）；确认要重建时使用 --force-init（仅用于灾难恢复）", opts.Paths.EtcdData())
+			return nil, fmt.Errorf("this machine has etcd data (%s); use --force-init when you really want to rebuild (disaster recovery only)", opts.Paths.EtcdData())
 		}
 		plan.Action = ActionInit
-		plan.Reasons = append(plan.Reasons, "由 kphase init 显式初始化集群")
+		plan.Reasons = append(plan.Reasons, "explicitly initialize the cluster with kphase init")
 		phases, err := phasesFor(ActionInit, host)
 		if err != nil {
 			return nil, err
@@ -489,14 +489,14 @@ func forcedPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID
 		return plan, nil
 	case ActionJoin:
 		if installedID != "" {
-			return nil, fmt.Errorf("本机已安装（node.yaml 记录 clusterID=%s）：join 会覆盖现有 CA/身份；"+
-				"请使用 kphase node repair，或先 reset 再重新加入", installedID)
+			return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): join would overwrite the existing CA/identity; "+
+				"use kphase node repair, or reset first and then join again", installedID)
 		}
 		if opts.JoinSecret == nil {
-			return nil, fmt.Errorf("join 需要 --token；如果这是第一台 master，请改用 kphase init")
+			return nil, fmt.Errorf("join requires --token; if this is the first master, use kphase init instead")
 		}
 		plan.Action = ActionJoin
-		plan.Reasons = append(plan.Reasons, "由 kphase join 显式加入集群（不等待集群探测）")
+		plan.Reasons = append(plan.Reasons, "explicitly join the cluster with kphase join (without waiting for cluster discovery)")
 		phases, err := phasesFor(ActionJoin, host)
 		if err != nil {
 			return nil, err
@@ -505,7 +505,7 @@ func forcedPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID
 		return plan, nil
 	case ActionSync:
 		if installedID == "" {
-			return nil, fmt.Errorf("本机尚未安装（缺少 %s）：请先执行 kphase init 或 kphase join", opts.Paths.NodeConfig())
+			return nil, fmt.Errorf("this machine is not installed yet (missing %s); run kphase init or kphase join first", opts.Paths.NodeConfig())
 		}
 		installed, err := (&identity.Store{Dir: opts.Paths.Kphase()}).Load()
 		if err != nil {
@@ -515,22 +515,22 @@ func forcedPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID
 			return nil, err
 		}
 		if len(opts.Only) > 0 && opts.RebindIdentity {
-			return nil, fmt.Errorf("--only 不能与 --rebind-identity 同用：部分运行不会提交 node.yaml 的节点身份/NodeName 变更")
+			return nil, fmt.Errorf("--only cannot be combined with --rebind-identity: a partial run does not commit node identity/NodeName changes to node.yaml")
 		}
 		if installed != nil && installed.Release != "" && opts.Release != "" && installed.Release != opts.Release {
 			if !opts.AllowReleaseMismatch {
-				return nil, fmt.Errorf("本机安装于 release %s，当前 kphase 是 %s：跨 release 修复可能半改节点；"+
-					"kphase 不支持原地版本升级，确认要对物料/二进制做一次性替换时加 --allow-release-mismatch", installed.Release, opts.Release)
+				return nil, fmt.Errorf("this machine was installed with release %s, but the current kphase is %s: repairing across releases may leave the node half-updated; "+
+					"kphase does not support in-place upgrades; add --allow-release-mismatch if you really want a one-time replacement of artifacts/binaries", installed.Release, opts.Release)
 			}
 			// 显式放行后仍按"二进制变了"处理：phase 侧据此重启组件，
 			// 否则修复只换了磁盘上的文件，旧进程会继续跑旧二进制。
 			opts.PreviousRelease = installed.Release
 		}
 		if opts.ClusterID != "" && opts.ClusterID != installedID {
-			return nil, fmt.Errorf("本机已加入集群 %s，与期望的 %s 不一致：拒绝修复", installedID, opts.ClusterID)
+			return nil, fmt.Errorf("this machine has joined cluster %s, which does not match the expected %s: refusing to repair", installedID, opts.ClusterID)
 		}
 		plan.Action = ActionSync
-		plan.Reasons = append(plan.Reasons, "按 kphase node repair 对已安装节点执行幂等修复")
+		plan.Reasons = append(plan.Reasons, "idempotently repair the installed node via kphase node repair")
 		phases, err := phasesFor(ActionSync, host)
 		if err != nil {
 			return nil, err
@@ -542,11 +542,11 @@ func forcedPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID
 				return nil, err
 			}
 			plan.Phases = phases
-			plan.Reasons = append(plan.Reasons, "按 --only 只执行："+strings.Join(phases, "、"))
+			plan.Reasons = append(plan.Reasons, "run only the phases selected by --only: "+strings.Join(phases, ", "))
 		}
 		return plan, nil
 	default:
-		return nil, fmt.Errorf("未知的强制动作 %q（可选 init、join、sync）", opts.ForceAction)
+		return nil, fmt.Errorf("unknown forced action %q (valid: init, join, sync)", opts.ForceAction)
 	}
 }
 
@@ -559,13 +559,13 @@ func guardInstalledIdentity(opts *Options, installed *clusterconfig.NodeConfig, 
 	if opts.Node != "" && !opts.RebindIdentity {
 		current := installed.HostName
 		if current != "" && current != opts.Node {
-			return fmt.Errorf("本机已安装为节点 %q，--node 指定了 %q：这会改写本机身份文件；"+
-				"确认是改名迁移时加 --rebind-identity", current, opts.Node)
+			return fmt.Errorf("this machine is installed as node %q, but --node specifies %q: this would rewrite the local identity file; "+
+				"add --rebind-identity if this is an intentional rename migration", current, opts.Node)
 		}
 	}
 	if installed.NodeName != "" && installed.NodeName != plan.NodeName && !opts.RebindIdentity {
-		return fmt.Errorf("本机安装时的 NodeName 是 %q，按当前配置/主机名解析为 %q："+
-			"节点改名会留下旧 Node 与旧证书；确认是改名迁移时加 --rebind-identity", installed.NodeName, plan.NodeName)
+		return fmt.Errorf("this machine was installed with NodeName %q, which resolves to %q from the current config/hostname: "+
+			"renaming a node leaves behind the old Node and old certificates; add --rebind-identity if this is an intentional rename migration", installed.NodeName, plan.NodeName)
 	}
 	return nil
 }
@@ -585,13 +585,13 @@ func selectPhases(planned, requested []string) ([]string, error) {
 			continue
 		}
 		if !allowed[name] {
-			return nil, fmt.Errorf("phase %q 不在本机修复计划中（本机可用：%s）",
-				name, strings.Join(planned, "、"))
+			return nil, fmt.Errorf("phase %q is not in this machine's repair plan (available here: %s)",
+				name, strings.Join(planned, ", "))
 		}
 		want[name] = true
 	}
 	if len(want) == 0 {
-		return nil, fmt.Errorf("--only 至少需要一个 phase 名称（本机可用：%s）", strings.Join(planned, "、"))
+		return nil, fmt.Errorf("--only requires at least one phase name (available here: %s)", strings.Join(planned, ", "))
 	}
 	out := make([]string, 0, len(want))
 	for _, name := range planned {
@@ -605,9 +605,9 @@ func selectPhases(planned, requested []string) ([]string, error) {
 // joinedPreparation 渲染加入准备的 dry-run 描述。
 func joinedPreparation(plan Plan) string {
 	if plan.IsMaster {
-		return "用 certificateKey 解密集群证书包（kube-system/kphase-certs，需要 --certificate-key）"
+		return "decrypt the cluster certificate bundle with certificateKey (kube-system/kphase-certs; --certificate-key is required)"
 	}
-	return "从 cluster-info 取得并校验集群 CA（随后由 kubelet 完成 TLS Bootstrap）"
+	return "fetch and verify the cluster CA from cluster-info (kubelet then completes TLS bootstrap)"
 }
 
 // phasesFor 返回某个动作的有序 phase 列表。
@@ -698,7 +698,7 @@ func phasesFor(action Action, host *clusterconfig.Host) ([]string, error) {
 	if phases, ok := phasePlans[phasePlanKey{action: action, master: master, worker: worker}]; ok {
 		return phase.SortCanonical(phases), nil
 	}
-	return nil, fmt.Errorf("不支持的动作/角色组合：action=%s master=%t worker=%t", action, master, worker)
+	return nil, fmt.Errorf("unsupported action/role combination: action=%s master=%t worker=%t", action, master, worker)
 }
 
 // missingPhases 报告哪些必需的 phase 尚未注册。
@@ -782,7 +782,7 @@ func (o *Options) defaults() {
 func NewClusterID() (string, error) {
 	id, err := randomHex(16)
 	if err != nil {
-		return "", fmt.Errorf("生成 clusterID 失败: %w", err)
+		return "", fmt.Errorf("failed to generate clusterID: %w", err)
 	}
 	return "kp-" + id, nil
 }

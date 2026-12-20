@@ -41,7 +41,7 @@ func validateHosts(res *ValidationResult, c *Cluster, spec *field.Path) {
 		res.Errors = append(res.Errors, field.Required(hostsPath, "at least one host must have the master role"))
 	}
 	if masters%2 == 0 && !c.ControlPlane.Etcd.IsExternal() && masters > 0 {
-		res.warnf("本地 etcd with %d masters: an even number of etcd members reduces fault tolerance", masters)
+		res.warnf("local etcd with %d masters: an even number of etcd members reduces fault tolerance", masters)
 	}
 }
 
@@ -173,7 +173,7 @@ func validateHostLabels(res *ValidationResult, h Host, hp *field.Path) {
 		}
 		for _, prefix := range reservedLabelPrefixes {
 			if strings.HasPrefix(k, prefix) {
-				res.warnf("%s: 前缀 %q 由 kphase/控制面维护，这里的值可能被覆盖", lp.String(), prefix)
+				res.warnf("%s: prefix %q is managed by kphase/control plane; values here may be overwritten", lp.String(), prefix)
 				break
 			}
 		}

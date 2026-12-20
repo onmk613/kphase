@@ -143,7 +143,7 @@ func TestApproveServingCSRsValidatesAgainstNodeObject(t *testing.T) {
 	if !csrApproved(t, client, "csr-foreign") {
 		t.Error("master 应能批准其它节点的合法 CSR")
 	}
-	if !strings.Contains(strings.Join(rejected, "\n"), "尚未注册") {
+	if !strings.Contains(strings.Join(rejected, "\n"), "not registered yet") {
 		t.Errorf("未注册节点的 CSR 应说明原因：%v", rejected)
 	}
 	// 已批准的再跑一次是 no-op。
@@ -173,7 +173,7 @@ func TestApproveServingCSRsRejectsServiceDNSAndUnregisteredNodes(t *testing.T) {
 			name: "dns-only-unregistered",
 			csr: csrObject("csr-ghost", "system:node:ghost",
 				makeServingCSRPEM(t, "system:node:ghost", []string{"system:nodes"}, []string{"ghost"}, nil)),
-			reason: "尚未注册",
+			reason: "not registered yet",
 		},
 		{
 			name: "service-name-not-node-suffix",
@@ -222,7 +222,7 @@ func TestApproveServingCSRsRejectsServiceDNSAndUnregisteredNodes(t *testing.T) {
 		t.Fatalf("approved = %d, want 0；服务名、wildcard、未注册 Node、Service IP 都必须拒绝：%v", approved, rejected)
 	}
 	joined := strings.Join(rejected, "\n")
-	for _, want := range []string{"csr-ghost", "尚未注册", "csr-svc-dns", "Service", "csr-svc-node", "csr-node-subdomain", "csr-svc-ip", "Service CIDR", "csr-wildcard", "wildcard"} {
+	for _, want := range []string{"csr-ghost", "not registered yet", "csr-svc-dns", "Service", "csr-svc-node", "csr-node-subdomain", "csr-svc-ip", "Service CIDR", "csr-wildcard", "wildcard"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("拒绝原因应包含 %q：\n%s", want, joined)
 		}

@@ -119,11 +119,11 @@ func (b *BOM) WithVersionOverrides(overrides map[string]string) (*BOM, []string,
 		}
 		changed[name] = version
 		warnings = append(warnings, fmt.Sprintf(
-			"组件 %s 固定为非默认版本 %s（默认 %s）；kphase 只保证默认版本，兼容性由操作者负责",
+			"component %s is pinned to non-default version %s (default %s); kphase only guarantees the default version, compatibility is the operator's responsibility",
 			name, version, b.Components[name].Version))
 		if c.Category == CategoryEtcd || c.Category == CategoryRuntime || c.Category == CategoryCNI {
 			warnings = append(warnings, fmt.Sprintf(
-				"组件 %s 是节点级组件，非默认版本建议用对应物料重建节点", name))
+				"component %s is a node-level component; for a non-default version, rebuild the node with the matching artifacts", name))
 		}
 	}
 	out := b
@@ -176,7 +176,7 @@ func kubernetesGroupDiffers(b *BOM, pins map[string]string) bool {
 func (b *BOM) applyKubernetesGroup(pins map[string]string) ([]string, error) {
 	group := b.kubernetesComponentNames()
 	if len(group) == 0 {
-		return nil, fmt.Errorf("bom: BOM 里没有 Kubernetes 组件，无法固定版本")
+		return nil, fmt.Errorf("bom: BOM has no Kubernetes components; cannot pin versions")
 	}
 	missing := make([]string, 0, len(group))
 	for _, name := range group {
@@ -186,7 +186,7 @@ func (b *BOM) applyKubernetesGroup(pins map[string]string) ([]string, error) {
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf(
-			"k8s 组件必须整组固定（%s）：缺少 %s；只固定其中一部分会让控制面出现版本偏差",
+			"Kubernetes components must be pinned as a group (%s): missing %s; pinning only some of them would cause control plane version skew",
 			strings.Join(group, ", "), strings.Join(missing, ", "))
 	}
 
@@ -199,7 +199,7 @@ func (b *BOM) applyKubernetesGroup(pins map[string]string) ([]string, error) {
 	}
 	if len(conflicts) > 0 {
 		sort.Strings(conflicts)
-		return nil, fmt.Errorf("k8s 组件必须整组同版本：%s=%s，与之冲突的是 %s",
+		return nil, fmt.Errorf("Kubernetes components must all use the same version: %s=%s, conflicting: %s",
 			group[0], version, strings.Join(conflicts, ", "))
 	}
 
@@ -221,7 +221,7 @@ func (b *BOM) applyKubernetesGroup(pins map[string]string) ([]string, error) {
 	b.Kubernetes = version
 	b.Release = release
 	return []string{fmt.Sprintf(
-		"Kubernetes 组件整组固定为 %s（BOM 默认 %s）；release 记为 %s，物料、meta 与节点记录都会使用该版本，kphase 只保证默认版本，兼容性由操作者负责",
+		"Kubernetes components pinned as a group to %s (BOM default %s); release recorded as %s; artifacts, meta, and node records will all use this version. kphase only guarantees the default version, compatibility is the operator's responsibility",
 		version, baseline, release)}, nil
 }
 

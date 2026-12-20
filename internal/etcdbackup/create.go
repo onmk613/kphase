@@ -116,19 +116,19 @@ func Create(ctx context.Context, opts *CreateOptions) (*CreateResult, error) {
 	}
 	if o.DryRun {
 		res.Plan = []string{
-			"检查 etcd 客户端证书 " + strings.Join([]string{cfg.TLS.CAFile, cfg.TLS.CertFile, cfg.TLS.KeyFile}, " / "),
-			"通过 " + cfg.Endpoints[0] + " 拉取快照到 " + o.File + "（临时文件 + fsync + rename，0600）",
-			"用 " + o.Utl.Path + " snapshot status 校验快照",
-			"写出 " + res.MetaFile,
+			"check etcd client certificates " + strings.Join([]string{cfg.TLS.CAFile, cfg.TLS.CertFile, cfg.TLS.KeyFile}, " / "),
+			"pull a snapshot from " + cfg.Endpoints[0] + " to " + o.File + " (temp file + fsync + rename, 0600)",
+			"validate the snapshot with " + o.Utl.Path + " snapshot status",
+			"write " + res.MetaFile,
 		}
-		o.Report.Infof("dry-run：将执行以下步骤（不会连接 etcd、不写文件）")
+		o.Report.Infof("dry-run: the following steps would run (no etcd connection, no files written)")
 		for _, s := range res.Plan {
 			o.Report.Infof("  - %s", s)
 		}
 		return res, nil
 	}
 	if o.Store.Exists(o.File) {
-		return res, fmt.Errorf("快照文件 %s 已存在：请换一个文件名，或先移走旧快照（kphase 不覆盖已有快照）", o.File)
+		return res, fmt.Errorf("snapshot file %s already exists: choose another file name, or move the old snapshot first (kphase does not overwrite existing snapshots)", o.File)
 	}
 
 	start := o.Now()
@@ -141,7 +141,7 @@ func Create(ctx context.Context, opts *CreateOptions) (*CreateResult, error) {
 	}
 
 	// 1. 连接并记录成员状态。
-	step := o.Report.Step("连接本机 etcd")
+	step := o.Report.Step("connect to the local etcd")
 	cli, err := o.NewClient(cfg)
 	if err != nil {
 		step(err)
@@ -155,15 +155,15 @@ func Create(ctx context.Context, opts *CreateOptions) (*CreateResult, error) {
 	}
 	meta.MemberID = fmt.Sprintf("%x", st.MemberID)
 	meta.EtcdVersion = st.Version
-	o.Report.Debugf("本机成员 %s（id %s），etcd %s，raftIndex=%d", o.Local.NodeName, meta.MemberID, st.Version, st.RaftIndex)
+	o.Report.Debugf("local member %s (id %s), etcd %s, raftIndex=%d", o.Local.NodeName, meta.MemberID, st.Version, st.RaftIndex)
 	if err := cli.Healthy(ctx); err != nil {
 		step(err)
-		return res, fmt.Errorf("拒绝创建快照：无法确认本机 etcd 仍能参与 quorum（少数派成员的快照可能是陈旧数据）: %w", err)
+		return res, fmt.Errorf("refusing to create a snapshot: cannot confirm the local etcd member can still participate in quorum (a minority member snapshot may contain stale data): %w", err)
 	}
 	step(nil)
 
 	// 2. 流式写快照：边写边算 sha256，避免对数 GiB 文件再读一遍。
-	step = o.Report.Step("写入快照")
+	step = o.Report.Step("write snapshot")
 	h := sha256.New()
 	var written int64
 	sctx, cancel := context.WithTimeout(ctx, o.SnapshotTimeout)
@@ -183,22 +183,22 @@ func Create(ctx context.Context, opts *CreateOptions) (*CreateResult, error) {
 	})
 	if err != nil {
 		step(err)
-		return res, fmt.Errorf("快照未完成：%w；临时文件已清理，可修正原因后重新执行", err)
+		return res, fmt.Errorf("snapshot did not complete: %w; the temporary file has been cleaned up, fix the cause and retry", err)
 	}
 	res.Size = written
 	res.SHA256 = "sha256:" + hex.EncodeToString(h.Sum(nil))
 	meta.Snapshot = SnapshotDigest{Size: written, SHA256: res.SHA256}
 	res.DurationMS = o.Now().Sub(start).Milliseconds()
-	o.Report.Debugf("已写入 %s（%s，耗时 %s）", o.File, humanBytes(written), time.Duration(res.DurationMS)*time.Millisecond)
+	o.Report.Debugf("wrote %s (%s, took %s)", o.File, humanBytes(written), time.Duration(res.DurationMS)*time.Millisecond)
 	step(nil)
 
 	// 3. 立即校验：hash/revision/totalKey 只有 etcdutl 能给；校验不过的快照
 	//    不写 meta，restore 默认不会接受它。
-	step = o.Report.Step("校验快照")
+	step = o.Report.Step("validate snapshot")
 	vr, err := Verify(ctx, &VerifyOptions{File: o.File, Utl: o.Utl, Store: o.Store, Report: o.Report})
 	if err != nil {
 		step(err)
-		return res, fmt.Errorf("快照 %s 已写入但校验失败：%w；文件已保留供排查，修复后删除它并重新执行 create", o.File, err)
+		return res, fmt.Errorf("snapshot %s was written but validation failed: %w; the file was kept for investigation, delete it after fixing the issue and rerun create", o.File, err)
 	}
 	res.SnapshotStatusFields(vr)
 	meta.Snapshot.Hash = vr.HashHex()
@@ -209,7 +209,7 @@ func Create(ctx context.Context, opts *CreateOptions) (*CreateResult, error) {
 	step(nil)
 
 	// 4. 写 meta。
-	step = o.Report.Step("写出元数据")
+	step = o.Report.Step("write metadata")
 	if err := o.Store.WriteMeta(o.File, meta); err != nil {
 		step(err)
 		return res, err
@@ -234,15 +234,15 @@ func (r *CreateResult) SnapshotStatusFields(vr *VerifyResult) {
 // withDefaults 补齐可选依赖并做前置检查。
 func (o *CreateOptions) withDefaults() (*CreateOptions, error) {
 	if o == nil || o.File == "" {
-		return nil, errors.New("快照路径为空")
+		return nil, errors.New("snapshot path is empty")
 	}
 	abs, err := filepath.Abs(o.File)
 	if err != nil {
-		return nil, fmt.Errorf("解析快照路径 %s 失败: %w", o.File, err)
+		return nil, fmt.Errorf("failed to resolve snapshot path %s: %w", o.File, err)
 	}
 	o.File = abs
 	if o.Local == nil {
-		return nil, errors.New("需要本机身份（Local）：请先解析 cluster.yaml 与 node.yaml")
+		return nil, errors.New("local identity (Local) is required: resolve cluster.yaml and node.yaml first")
 	}
 	if o.NewClient == nil {
 		o.NewClient = NewClientV3
@@ -272,10 +272,10 @@ func (o *CreateOptions) withDefaults() (*CreateOptions, error) {
 	// 快照落在 etcd 数据目录里会在 restore 改名数据目录时一起被挪走，恢复必然失败；
 	// 落在 kphase 数据目录下则会被 reset --purge 删除，至少要提醒。
 	if underDir(abs, o.Local.DataDir) {
-		return nil, fmt.Errorf("快照 %s 不能放在 etcd 数据目录 %s 内：restore 会整体改名数据目录，快照会随之消失；请放到外部存储", abs, o.Local.DataDir)
+		return nil, fmt.Errorf("snapshot %s cannot be stored inside the etcd data directory %s: restore renames the entire data directory and the snapshot would disappear with it; store it on external storage", abs, o.Local.DataDir)
 	}
 	if underDir(abs, constants.KphaseDir) {
-		o.Report.Warnf("快照 %s 位于 %s 下：kphase reset --purge 会删除该目录，请把快照放到外部存储", abs, constants.KphaseDir)
+		o.Report.Warnf("snapshot %s is under %s: kphase reset --purge deletes that directory; store the snapshot on external storage", abs, constants.KphaseDir)
 	}
 	return o, nil
 }

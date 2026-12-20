@@ -16,12 +16,12 @@ func MergeConfigPatch(rendered string, patch map[string]any) (string, error) {
 	}
 	var base map[string]any
 	if err := yaml.Unmarshal([]byte(rendered), &base); err != nil {
-		return "", fmt.Errorf("解析组件配置失败: %w", err)
+		return "", fmt.Errorf("failed to parse component configuration: %w", err)
 	}
 	mergeMaps(base, patch)
 	out, err := yaml.Marshal(base)
 	if err != nil {
-		return "", fmt.Errorf("序列化合并后的组件配置失败: %w", err)
+		return "", fmt.Errorf("failed to marshal merged component configuration: %w", err)
 	}
 	return string(out), nil
 }

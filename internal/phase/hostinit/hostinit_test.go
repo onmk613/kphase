@@ -157,7 +157,7 @@ func TestApplyFailureIsReported(t *testing.T) {
 	if err == nil {
 		t.Fatal("写入失败必须报错")
 	}
-	if !strings.Contains(err.Error(), "主机变更") && !strings.Contains(err.Error(), "应用步骤") {
+	if !strings.Contains(err.Error(), "failed to apply step") {
 		t.Fatalf("错误信息应指出失败的步骤: %v", err)
 	}
 }

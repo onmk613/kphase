@@ -85,7 +85,7 @@ type Client struct {
 func New(cfg Config) (*Client, error) {
 	cfg.applyDefaults()
 	if len(cfg.Endpoints) == 0 {
-		return nil, errors.New("etcd: endpoint 列表为空：stacked 需要 spec.hosts 里的 master，external 需要 controlPlane.etcd.external.endpoints")
+		return nil, errors.New("etcd: endpoint list is empty: stacked requires a master in spec.hosts, external requires controlPlane.etcd.external.endpoints")
 	}
 	tlsCfg, err := TLSConfig(cfg.TLS)
 	if err != nil {
@@ -97,7 +97,7 @@ func New(cfg Config) (*Client, error) {
 		TLS:         tlsCfg,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("构造 etcd 客户端失败（endpoints %v）：%w；确认 etcd 已启动、证书与端口 2379 可达", cfg.Endpoints, err)
+		return nil, fmt.Errorf("failed to build etcd client (endpoints %v): %w; verify etcd is running, the certificates are readable, and port 2379 is reachable", cfg.Endpoints, err)
 	}
 	return &Client{cfg: cfg, cli: cli}, nil
 }
@@ -140,13 +140,13 @@ func (c *Client) Members(ctx context.Context) ([]Member, error) {
 	defer cancel()
 	resp, err := c.cli.MemberList(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("读取 etcd 成员列表失败（endpoints %v）：%w；先执行 `etcdctl endpoint health` 判断集群是否可用",
+		return nil, fmt.Errorf("failed to read etcd member list (endpoints %v): %w; run `etcdctl endpoint health` first to check whether the cluster is available",
 			c.cfg.Endpoints, err)
 	}
 	out := make([]Member, 0, len(resp.Members))
 	for _, m := range resp.Members {
 		out = append(out, Member{
-			ID:         uint64(m.ID),
+			ID:         m.ID,
 			Name:       m.Name,
 			PeerURLs:   append([]string(nil), m.PeerURLs...),
 			ClientURLs: append([]string(nil), m.ClientURLs...),
@@ -163,7 +163,7 @@ func (c *Client) Status(ctx context.Context, endpoint string) (Status, error) {
 	defer cancel()
 	resp, err := c.cli.Status(ctx, endpoint)
 	if err != nil {
-		return Status{Endpoint: endpoint}, fmt.Errorf("读取 %s 的状态失败：%w", endpoint, err)
+		return Status{Endpoint: endpoint}, fmt.Errorf("failed to read status of %s: %w", endpoint, err)
 	}
 	return statusFromResponse(endpoint, resp), nil
 }
@@ -172,7 +172,7 @@ func (c *Client) Status(ctx context.Context, endpoint string) (Status, error) {
 func statusFromResponse(endpoint string, resp *clientv3.StatusResponse) Status {
 	return Status{
 		Endpoint:         endpoint,
-		MemberID:         uint64(resp.Header.GetMemberId()),
+		MemberID:         resp.Header.GetMemberId(),
 		Version:          resp.Version,
 		DBSize:           resp.DbSize,
 		Leader:           resp.Leader,
@@ -236,7 +236,7 @@ func (c *Client) probeEndpoint(ctx context.Context, endpoint string, byID map[ui
 	readCancel()
 	if readErr != nil && !isPermissionDenied(readErr) {
 		entry.Healthy = false
-		entry.Error = fmt.Sprintf("线性一致读失败：%v", readErr)
+		entry.Error = fmt.Sprintf("linearizable read failed: %v", readErr)
 	}
 	return entry
 }
@@ -264,10 +264,10 @@ func (c *Client) retryIdempotent(ctx context.Context, settled func(members []Mem
 // AddLearner 实现 API。
 func (c *Client) AddLearner(ctx context.Context, name string, peerURLs []string) (uint64, error) {
 	if name == "" {
-		return 0, errors.New("etcd: 成员名为空：请用 --node 指定本机在集群配置中的名字")
+		return 0, errors.New("etcd: member name is empty: use --node to specify this host's name in the cluster configuration")
 	}
 	if len(peerURLs) == 0 {
-		return 0, fmt.Errorf("etcd: 成员 %s 没有 peer URL：检查本机地址与端口 %d", name, constants.EtcdPeerPort)
+		return 0, fmt.Errorf("etcd: member %s has no peer URL: check the local address and port %d", name, constants.EtcdPeerPort)
 	}
 	cur, err := c.Members(ctx)
 	if err != nil {
@@ -276,7 +276,7 @@ func (c *Client) AddLearner(ctx context.Context, name string, peerURLs []string)
 	if m, ok, err := FindMember(cur, name, peerURLs); err != nil {
 		return 0, err
 	} else if ok {
-		c.cfg.Report.Infof("etcd 成员 %s（id %x）已存在，跳过 learner 加入", memberLabel(m), m.ID)
+		c.cfg.Report.Infof("etcd member %s (id %x) already exists; skipping learner add", memberLabel(m), m.ID)
 		return m.ID, nil
 	}
 	c.warnEvenMembers(cur)
@@ -296,17 +296,17 @@ func (c *Client) AddLearner(ctx context.Context, name string, peerURLs []string)
 				return ok
 			},
 			func() {
-				c.cfg.Report.Warnf("learner 加入请求返回错误但成员已存在（id %x）：按成功处理（%v）", added.ID, err)
+				c.cfg.Report.Warnf("learner add request returned an error but the member already exists (id %x): treating as success (%v)", added.ID, err)
 			},
-			fmt.Errorf("加入 learner %s（%v）失败：%w；%s",
+			fmt.Errorf("failed to add learner %s (%v): %w; %s",
 				name, peerURLs, err, learnerAddHint(cur, err)))
 		if rerr == nil {
 			return added.ID, nil
 		}
 		return 0, rerr
 	}
-	id := uint64(resp.Member.ID)
-	c.cfg.Report.Infof("已把 %s（id %x）以 learner 身份加入集群；追平后再 promote（etcd phase 会自动完成）", name, id)
+	id := resp.Member.ID
+	c.cfg.Report.Infof("added %s (id %x) to the cluster as a learner; promote it after it catches up (the etcd phase does this automatically)", name, id)
 	return id, nil
 }
 
@@ -315,16 +315,16 @@ func (c *Client) AddLearner(ctx context.Context, name string, peerURLs []string)
 // 而是上一个 learner 还没 promote；此时列出它，让操作者决定等待还是移除。
 func learnerAddHint(members []Member, err error) string {
 	if !strings.Contains(strings.ToLower(err.Error()), "too many learner") {
-		return "确认集群健康（`etcdctl endpoint health`）且 spec.hosts 中的地址就是本机地址"
+		return "confirm the cluster is healthy (`etcdctl endpoint health`) and that the address in spec.hosts is this host's address"
 	}
 	for _, m := range members {
 		if m.IsLearner {
 			return fmt.Sprintf(
-				"etcd 同一时刻只允许一个 learner，集群里已有未 promote 的 learner %s（id %x）：等它追平并 promote 后再重试，或执行 `etcdctl member remove %x` 移除后再重试",
+				"etcd allows only one learner at a time, and the cluster already has an unpromoted learner %s (id %x): wait for it to catch up and be promoted, then retry, or remove it with `etcdctl member remove %x` and retry",
 				memberLabel(m), m.ID, m.ID)
 		}
 	}
-	return "etcd 同一时刻只允许一个 learner：集群里已有未 promote 的 learner（`etcdctl member list` 查看 IsLearner），等它 promote 或 `etcdctl member remove` 后再重试"
+	return "etcd allows only one learner at a time: the cluster already has an unpromoted learner (check IsLearner with `etcdctl member list`); retry after it is promoted or removed with `etcdctl member remove`"
 }
 
 // warnEvenMembers 在成员数为偶数时给出警告。
@@ -342,11 +342,11 @@ func (c *Client) warnEvenMembers(members []Member) {
 		return
 	}
 	if voters%2 == 0 {
-		c.cfg.Report.Warnf("当前投票成员数为偶数（%d），容错为 %d；加入一个成员后会变为奇数（%d），容错提升，请确认这是一次单成员变更",
+		c.cfg.Report.Warnf("the current voter count is even (%d) and the fault tolerance is %d; adding one member makes it odd (%d) and improves fault tolerance; confirm this is a single-member change",
 			voters, voters/2-1, voters+1)
 		return
 	}
-	c.cfg.Report.Warnf("加入后投票成员数将变为偶数（%d），容错仍为 %d（偶数成员不提升容错）；如需提升容错请一次只加一个，凑成奇数（%d）",
+	c.cfg.Report.Warnf("after adding, the voter count will be even (%d) and fault tolerance stays %d (an even member count does not improve fault tolerance); add one member at a time to reach an odd count (%d) if you want more fault tolerance",
 		voters+1, voters/2, voters+2)
 }
 
@@ -357,7 +357,7 @@ func (c *Client) Promote(ctx context.Context, id uint64) error {
 		return err
 	}
 	if m, ok := MemberByID(members, id); ok && !m.IsLearner {
-		c.cfg.Report.Infof("etcd 成员 %s（id %x）已经是投票成员，无需 promote", memberLabel(m), id)
+		c.cfg.Report.Infof("etcd member %s (id %x) is already a voting member; no promote needed", memberLabel(m), id)
 		return nil
 	}
 	ctx, cancel := c.requestCtx(ctx)
@@ -369,9 +369,9 @@ func (c *Client) Promote(ctx context.Context, id uint64) error {
 				return ok && !m.IsLearner
 			},
 			func() {
-				c.cfg.Report.Warnf("promote 请求返回错误但成员已是投票成员（id %x）：按成功处理（%v）", id, err)
+				c.cfg.Report.Warnf("promote request returned an error but the member is already a voting member (id %x): treating as success (%v)", id, err)
 			},
-			fmt.Errorf("promote 成员 %x 失败：%w；learner 尚未追平时 etcd 会拒绝，请稍后重试（`etcdctl member list` 可查看 RaftIndex）", id, err))
+			fmt.Errorf("failed to promote member %x: %w; etcd rejects promotion until the learner catches up, retry later (check RaftIndex with `etcdctl member list`)", id, err))
 	}
 	return nil
 }
@@ -384,7 +384,7 @@ func (c *Client) RemoveMember(ctx context.Context, id uint64) error {
 	}
 	m, ok := MemberByID(members, id)
 	if !ok {
-		c.cfg.Report.Infof("etcd 成员 %x 已不在集群中，跳过移除", id)
+		c.cfg.Report.Infof("etcd member %x is no longer in the cluster; skipping remove", id)
 		return nil
 	}
 	ctx, cancel := c.requestCtx(ctx)
@@ -396,11 +396,11 @@ func (c *Client) RemoveMember(ctx context.Context, id uint64) error {
 				return !still
 			},
 			func() {
-				c.cfg.Report.Warnf("移除请求返回错误但成员已不在集群中（id %x）：按成功处理（%v）", id, err)
+				c.cfg.Report.Warnf("remove request returned an error but the member is no longer in the cluster (id %x): treating as success (%v)", id, err)
 			},
-			fmt.Errorf("移除成员 %s（id %x）失败：%w；先在集群上执行 `etcdctl endpoint health` 确认法定人数", memberLabel(m), id, err))
+			fmt.Errorf("failed to remove member %s (id %x): %w; first run `etcdctl endpoint health` on the cluster to confirm quorum", memberLabel(m), id, err))
 	}
-	c.cfg.Report.Infof("已移除 etcd 成员 %s（id %x）", memberLabel(m), id)
+	c.cfg.Report.Infof("removed etcd member %s (id %x)", memberLabel(m), id)
 	return nil
 }
 
@@ -456,16 +456,16 @@ func (c *Client) checkRemoval(ctx context.Context, members []Member, target Memb
 	}
 	switch {
 	case remaining < 1:
-		return errors.New("不能移除最后一个投票成员：剩余 0 个成员时集群数据将无法访问；如需下线整个集群请逐台执行 kphase reset")
+		return errors.New("cannot remove the last voting member: with zero members left the cluster data becomes inaccessible; to retire the whole cluster, run kphase reset on each host")
 	case healthyRemaining < Quorum(remaining):
-		return fmt.Errorf("移除后只剩 %d 个健康投票成员，不足新集群（%d 个投票成员）的法定人数 %d：先修复不健康成员（`etcdctl endpoint health`），再执行移除；或在 master 上手动 `etcdctl member remove` + `kubectl delete node` 处理已损坏节点",
+		return fmt.Errorf("only %d healthy voting members would remain, below the quorum for the new cluster (%d voting members require %d): fix the unhealthy members first (`etcdctl endpoint health`), then remove; or handle the failed node manually on a master with `etcdctl member remove` + `kubectl delete node`",
 			healthyRemaining, remaining, Quorum(remaining))
 	}
 	if remaining == 1 {
-		c.cfg.Report.Warnf("移除后只剩 1 个投票成员，集群没有任何容错；只建议用于单节点环境")
+		c.cfg.Report.Warnf("only one voting member would remain and the cluster would have no fault tolerance; recommended only for single-node deployments")
 	}
 	if remaining%2 == 0 {
-		c.cfg.Report.Warnf("移除后投票成员数为偶数（%d），容错降低；建议保持奇数（3 或 5），并一次只移除一个成员", remaining)
+		c.cfg.Report.Warnf("the voter count would be even (%d) after removal, reducing fault tolerance; keep an odd count (3 or 5) and remove one member at a time", remaining)
 	}
 	return nil
 }
@@ -487,7 +487,7 @@ func (c *Client) healthByMember(ctx context.Context) (map[uint64]bool, error) {
 		out[st.MemberID] = st.Healthy
 	}
 	if reachable == 0 {
-		return nil, fmt.Errorf("无法访问任何 etcd endpoint（%v）：%w；集群不可达时不能安全地变更成员", c.cfg.Endpoints, lastErr)
+		return nil, fmt.Errorf("cannot reach any etcd endpoint (%v): %w; cannot safely change membership while the cluster is unreachable", c.cfg.Endpoints, lastErr)
 	}
 	return out, nil
 }

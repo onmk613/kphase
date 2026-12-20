@@ -22,9 +22,9 @@ type checkFixture struct {
 	noClient bool
 }
 
-func newCheckFixture(t *testing.T, mode string) *checkFixture {
+func newCheckFixture(t *testing.T) *checkFixture {
 	t.Helper()
-	rc := renderContextFor(t, clusterForTest(mode), "w1")
+	rc := renderContextFor(t, clusterForTest(), "w1")
 	spec, err := render.Render(rc, render.DefaultBuilders()...)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -107,37 +107,37 @@ func TestCheckTable(t *testing.T) {
 		},
 		{
 			name: "unit 未运行",
-			mutate: func(t *testing.T, f *checkFixture) {
+			mutate: func(_ *testing.T, f *checkFixture) {
 				f.svc.Active[UnitName] = false
 			},
 			want: false,
 		},
 		{
 			name: "节点未 Ready",
-			mutate: func(t *testing.T, f *checkFixture) {
+			mutate: func(_ *testing.T, f *checkFixture) {
 				f.node.Ready["w1"] = false
 			},
 			want: false,
 		},
 		{
 			name: "没有 Kubernetes 客户端",
-			mutate: func(t *testing.T, f *checkFixture) {
+			mutate: func(_ *testing.T, f *checkFixture) {
 				f.noClient = true
 			},
 			want: false,
 		},
 		{
 			name: "节点名为空",
-			mutate: func(t *testing.T, f *checkFixture) {
+			mutate: func(_ *testing.T, f *checkFixture) {
 				_ = f
 			},
 			want:    false,
-			wantErr: "节点名",
+			wantErr: "node name",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCheckFixture(t, "binary")
+			f := newCheckFixture(t)
 			tc.mutate(t, f)
 			opts := f.opts()
 			if tc.name == "节点名为空" {
@@ -162,7 +162,7 @@ func TestCheckTable(t *testing.T) {
 
 func TestCheckStaticPodRequiresActiveUnit(t *testing.T) {
 	// 两种模式都由 systemd 运行 kubelet：unit 不在运行就不算完成。
-	f := newCheckFixture(t, "staticpod")
+	f := newCheckFixture(t)
 	f.svc.Active[UnitName] = false
 	done, err := Check(context.Background(), f.opts())
 	if err != nil {
@@ -189,7 +189,7 @@ func TestCheckRejectsEmptySpec(t *testing.T) {
 }
 
 func TestCheckTreatsNodeReadyErrorAsNotDone(t *testing.T) {
-	f := newCheckFixture(t, "binary")
+	f := newCheckFixture(t)
 	f.node.NodeReadyErr = os.ErrDeadlineExceeded
 	done, err := Check(context.Background(), f.opts())
 	if err != nil {
@@ -201,7 +201,7 @@ func TestCheckTreatsNodeReadyErrorAsNotDone(t *testing.T) {
 }
 
 func TestCheckToleratesMissingServiceManagerError(t *testing.T) {
-	f := newCheckFixture(t, "binary")
+	f := newCheckFixture(t)
 	opts := f.opts()
 	opts.ServiceManager = nil
 	_, err := Check(context.Background(), opts)

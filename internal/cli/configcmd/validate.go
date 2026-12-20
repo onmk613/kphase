@@ -16,7 +16,7 @@ import (
 func newConfigValidateCmd(opts *options.GlobalOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate",
-		Short: "校验 cluster.yaml（未知字段、默认值、校验规则、版本/镜像覆盖）",
+		Short: "Validate cluster.yaml (unknown fields, defaults, validation rules, version/image overrides)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// 必须走 Paths()：--data-dir/路径前缀会把 kphase 路径重定位。
@@ -44,13 +44,13 @@ func newConfigValidateCmd(opts *options.GlobalOptions) *cobra.Command {
 				for _, e := range res.Errors {
 					report.Errorf("%s", e.Error())
 				}
-				return fmt.Errorf("%s: 校验失败，共 %d 个错误", path, len(res.Errors))
+				return fmt.Errorf("%s: validation failed with %d errors", path, len(res.Errors))
 			}
 			// 版本/镜像覆盖：未知组件名报错；任意 k8s 版本都允许，与默认版本不同时
 			// 只告警（兼容性由操作者负责）。
 			if _, overrideErr := opts.EffectiveBOM(cluster); overrideErr != nil {
 				report.Errorf("%v", overrideErr)
-				return fmt.Errorf("%s: 组件版本/镜像覆盖校验失败: %w", path, overrideErr)
+				return fmt.Errorf("%s: component version/image override validation failed: %w", path, overrideErr)
 			}
 			out := cmd.OutOrStdout()
 			return utils.Print(out, opts.Output, clusterDoc{Cluster: cluster}, func(w io.Writer) error {
@@ -68,7 +68,7 @@ func newConfigValidateCmd(opts *options.GlobalOptions) *cobra.Command {
 				}))
 				// “校验通过”提示只属于 human 输出：机器可读分支（json/yaml）
 				// 历来不带这行文案，收敛到 utils.Print 后行为保持不变。
-				report.Result(true, "%s 校验通过", path)
+				report.Result(true, "%s validation passed", path)
 				return nil
 			})
 		},

@@ -29,7 +29,7 @@ func kubeRouterCNIConfigTemplate(c *render.Context) (string, error) {
 		MTU:  mtu,
 	})
 	if err != nil {
-		return "", fmt.Errorf("渲染 kube-router CNI 模板失败：%w", err)
+		return "", fmt.Errorf("failed to render kube-router CNI template: %w", err)
 	}
 	return rendered, nil
 }

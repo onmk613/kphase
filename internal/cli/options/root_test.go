@@ -33,7 +33,7 @@ func TestCheckRootRejectsNonRootOnMarkedCommand(t *testing.T) {
 	}
 	root := newTestRoot()
 	err := run(t, root, "write")
-	if err == nil || !strings.Contains(err.Error(), "需要以 root 运行") || !strings.Contains(err.Error(), "sudo") {
+	if err == nil || !strings.Contains(err.Error(), "must run as root") || !strings.Contains(err.Error(), "sudo") {
 		t.Fatalf("非 root 执行写命令应被拒绝并提示 sudo，实际 %v", err)
 	}
 	if err := run(t, root, "read"); err != nil {

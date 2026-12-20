@@ -9,7 +9,7 @@ import (
 
 // ErrTimeout 表示等待在给定超时/次数内没有就绪。
 // 用 errors.Is 判断，调用方再补面向用户的建议文案。
-var ErrTimeout = errors.New("等待超时")
+var ErrTimeout = errors.New("wait timed out")
 
 // DefaultMaxAttempts 是 Timeout<=0 时的兜底次数上限。
 // 没有它，Timeout<=0 + 不推进时钟的 Sleep 会死循环到 ctx 取消。
@@ -76,5 +76,5 @@ func Poll(ctx context.Context, opts Options, attempt func() (bool, error)) error
 		}
 		sleep(interval)
 	}
-	return fmt.Errorf("%w（最后错误：%v）", ErrTimeout, lastErr)
+	return fmt.Errorf("%w (last error: %v)", ErrTimeout, lastErr)
 }

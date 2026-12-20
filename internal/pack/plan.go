@@ -98,7 +98,7 @@ func PlanPack(opts Options) (*Plan, error) {
 			case fsutil.FileExists(cached):
 				action = "cache"
 			case r.Offline:
-				return nil, fmt.Errorf("%w：组件 %s 的缓存文件 %s 不存在，--offline 不会下载",
+				return nil, fmt.Errorf("%w: component %s cache file %s does not exist; --offline will not download",
 					ErrMaterialMissing, name, cached)
 			}
 			plan.Components = append(plan.Components, ComponentPlan{
@@ -114,7 +114,7 @@ func PlanPack(opts Options) (*Plan, error) {
 			}
 			if (r.Offline || !r.FetchImages) && len(missing) > 0 {
 				return nil, fmt.Errorf(
-					"OCI layout %s 缺少 %d 个 %s 镜像且当前模式不会拉取（%s）：先联网 pack 或补齐 layout",
+					"OCI layout %s is missing %d of the %s images and the current mode will not pull them (%s): run pack online or complete the layout first",
 					r.imgDir, len(missing), platform, strings.Join(missing, ", "))
 			}
 			for _, img := range r.bom.Images() {

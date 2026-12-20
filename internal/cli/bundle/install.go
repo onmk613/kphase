@@ -37,11 +37,11 @@ func readDigestSidecar(path string) (string, error) {
 		}
 		sum, err := artifact.NormalizeDigest(fields[0])
 		if err != nil {
-			return "", fmt.Errorf("%s 的摘要行 %q 不是 sha256（期望 sha256sum 格式：<64 位十六进制>  <文件名>）", path, line)
+			return "", fmt.Errorf("%s: digest line %q is not a sha256 digest (expected sha256sum format: <64 hex chars>  <filename>)", path, line)
 		}
 		return sum, nil
 	}
-	return "", fmt.Errorf("%s 里没有摘要行（期望 sha256sum 格式：<64 位十六进制>  <文件名>）", path)
+	return "", fmt.Errorf("%s has no digest line (expected sha256sum format: <64 hex chars>  <filename>)", path)
 }
 
 // printLoadResult 渲染 load 的结果；dryRun 只追加一行模式说明。
@@ -64,17 +64,17 @@ func printLoadResult(cmd *cobra.Command, opts *options.GlobalOptions, meta *arti
 	}
 	return utils.Print(cmd.OutOrStdout(), opts.Output, payload, func(w io.Writer) error {
 		fields := map[string]string{
-			"release":    meta.Release,
-			"kubernetes": meta.Kubernetes,
-			"平台":         meta.OS + "/" + meta.Arch,
-			"物料目录":       dest,
-			"归档":         archive,
-			"文件数":        fmt.Sprintf("%d", len(meta.Files)),
-			"镜像数":        fmt.Sprintf("%d", len(meta.Images)),
-			"物料大小":       fmt.Sprintf("%.1f MiB", float64(meta.TotalSize())/(1<<20)),
+			"release":     meta.Release,
+			"kubernetes":  meta.Kubernetes,
+			"platform":    meta.OS + "/" + meta.Arch,
+			"artifactDir": dest,
+			"archive":     archive,
+			"files":       fmt.Sprintf("%d", len(meta.Files)),
+			"images":      fmt.Sprintf("%d", len(meta.Images)),
+			"size":        fmt.Sprintf("%.1f MiB", float64(meta.TotalSize())/(1<<20)),
 		}
 		if dryRun {
-			fields["模式"] = "dry-run（未写入物料库）"
+			fields["mode"] = "dry-run (artifact store not written)"
 		}
 		_, _ = fmt.Fprint(w, term.KeyValuesAligned(fields))
 		return nil

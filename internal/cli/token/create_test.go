@@ -141,7 +141,7 @@ func TestRevokeReportsMissingToken(t *testing.T) {
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"abcdef"})
 	err := cmd.ExecuteContext(context.Background())
-	if !errors.Is(err, jointoken.ErrTokenNotFound) || !strings.Contains(err.Error(), "不存在") {
+	if !errors.Is(err, jointoken.ErrTokenNotFound) || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("应报告令牌不存在，实际 %v", err)
 	}
 }

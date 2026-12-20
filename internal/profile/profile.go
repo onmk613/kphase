@@ -283,11 +283,11 @@ var loadOnce = sync.OnceValues(func() (*Profile, error) {
 	const name = "base"
 	data, err := fs.ReadFile(profilesFS, name+"/"+profileFile)
 	if err != nil {
-		return nil, fmt.Errorf("profile %q 不存在: %w", name, err)
+		return nil, fmt.Errorf("profile %q does not exist: %w", name, err)
 	}
 	p := &Profile{}
 	if err := yaml.UnmarshalStrict(data, p); err != nil {
-		return nil, fmt.Errorf("profile %s: 解析 %s 失败: %w", name, profileFile, err)
+		return nil, fmt.Errorf("profile %s: failed to parse %s: %w", name, profileFile, err)
 	}
 	p.Version = name
 	if err := p.validate(); err != nil {
@@ -303,7 +303,7 @@ func Load() (*Profile, error) { return loadOnce() }
 // validate 检查 profile 的自洽性：模板文件存在、逻辑模板名全局唯一且后缀合法。
 func (p *Profile) validate() error {
 	if len(p.Components) == 0 {
-		return fmt.Errorf("components 不能为空")
+		return fmt.Errorf("components must not be empty")
 	}
 	seenTemplate := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(p.Components)) {
@@ -311,18 +311,18 @@ func (p *Profile) validate() error {
 		for _, logical := range slices.Sorted(maps.Keys(c.Templates)) {
 			rel := c.Templates[logical]
 			if logical == "" || rel == "" {
-				return fmt.Errorf("组件 %s 存在空的模板登记项", name)
+				return fmt.Errorf("component %s has an empty template entry", name)
 			}
 			if prev, ok := seenTemplate[logical]; ok {
-				return fmt.Errorf("模板逻辑名 %q 被组件 %s 和 %s 重复登记", logical, prev, name)
+				return fmt.Errorf("template logical name %q is registered by both component %s and %s", logical, prev, name)
 			}
 			seenTemplate[logical] = name
 			if _, err := fs.Stat(profilesFS, p.Version+"/"+rel); err != nil {
-				return fmt.Errorf("组件 %s 的模板 %s 指向不存在的文件 %s", name, logical, rel)
+				return fmt.Errorf("component %s template %s refers to missing file %s", name, logical, rel)
 			}
 			if !strings.HasSuffix(logical, flagsSuffix) && !strings.HasSuffix(logical, configSuffix) &&
 				!strings.HasSuffix(logical, podspecSuffix) && !strings.HasSuffix(logical, manifestSuffix) {
-				return fmt.Errorf("组件 %s 的模板逻辑名 %q 必须以 %s、%s、%s 或 %s 结尾",
+				return fmt.Errorf("component %s template logical name %q must end with %s, %s, %s, or %s",
 					name, logical, flagsSuffix, configSuffix, podspecSuffix, manifestSuffix)
 			}
 		}
@@ -337,7 +337,7 @@ func (p *Profile) ComponentNames() []string { return slices.Sorted(maps.Keys(p.C
 func (p *Profile) Component(name string) (Component, error) {
 	c, ok := p.Components[name]
 	if !ok {
-		return Component{}, fmt.Errorf("profile %s: 未知组件 %q，已知组件：%s", p.Version, name, strings.Join(p.ComponentNames(), ", "))
+		return Component{}, fmt.Errorf("profile %s: unknown component %q (known components: %s)", p.Version, name, strings.Join(p.ComponentNames(), ", "))
 	}
 	return c, nil
 }
@@ -350,7 +350,7 @@ func (p *Profile) Template(name string) (string, error) {
 	}
 	data, err := fs.ReadFile(profilesFS, p.Version+"/"+rel)
 	if err != nil {
-		return "", fmt.Errorf("profile %s: 读取模板 %s (%s) 失败: %w", p.Version, name, rel, err)
+		return "", fmt.Errorf("profile %s: failed to read template %s (%s): %w", p.Version, name, rel, err)
 	}
 	return string(data), nil
 }
@@ -362,7 +362,7 @@ func (p *Profile) templatePath(name string) (string, error) {
 			return rel, nil
 		}
 	}
-	return "", fmt.Errorf("profile %s: 未知模板 %q，已知模板：%s", p.Version, name, strings.Join(p.TemplateNames(), ", "))
+	return "", fmt.Errorf("profile %s: unknown template %q (known templates: %s)", p.Version, name, strings.Join(p.TemplateNames(), ", "))
 }
 
 // TemplateNames 返回全部模板逻辑名，已排序。
@@ -384,11 +384,11 @@ func (p *Profile) RenderTemplate(name string, data any) (string, error) {
 	}
 	t, err := template.New(name).Funcs(p.funcMap(data)).Option("missingkey=error").Parse(src)
 	if err != nil {
-		return "", fmt.Errorf("profile %s: 解析模板 %s 失败: %w", p.Version, name, err)
+		return "", fmt.Errorf("profile %s: failed to parse template %s: %w", p.Version, name, err)
 	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("profile %s: 渲染模板 %s 失败: %w", p.Version, name, err)
+		return "", fmt.Errorf("profile %s: failed to render template %s: %w", p.Version, name, err)
 	}
 	return buf.String(), nil
 }
@@ -451,7 +451,7 @@ func (p *Profile) RenderFlags(component string, data any) ([]string, error) {
 	}
 	common := flagsCommonOf(data)
 	if common == nil {
-		return nil, fmt.Errorf("profile %s: 模板 %s 需要 embedding CommonFlags 的组件数据（%T 不满足）", p.Version, name, data)
+		return nil, fmt.Errorf("profile %s: template %s requires component data embedding CommonFlags (%T does not)", p.Version, name, data)
 	}
 	extraArgs := common.ExtraArgs
 	if common.Binary == "" {
@@ -463,10 +463,10 @@ func (p *Profile) RenderFlags(component string, data any) ([]string, error) {
 	}
 	lines := splitArgs(rendered)
 	if len(lines) == 0 {
-		return nil, fmt.Errorf("profile %s: 模板 %s 没有渲染出 argv", p.Version, name)
+		return nil, fmt.Errorf("profile %s: template %s rendered no argv", p.Version, name)
 	}
 	if strings.ContainsAny(lines[0], " \t") {
-		return nil, fmt.Errorf("profile %s 组件 %s: 模板 %s 的二进制路径 %q 含空白；argv 按空白切分，会被拆成两个参数",
+		return nil, fmt.Errorf("profile %s component %s: template %s has whitespace in binary path %q; argv is split on whitespace and would be broken into two arguments",
 			p.Version, component, name, lines[0])
 	}
 	out := make([]string, 0, len(lines)+len(extraArgs))
@@ -474,24 +474,24 @@ func (p *Profile) RenderFlags(component string, data any) ([]string, error) {
 	for _, arg := range lines[1:] {
 		flag, ok := flagNameOf(arg)
 		if !ok {
-			return nil, fmt.Errorf("profile %s: 模板 %s 渲染出非法参数 %q", p.Version, name, arg)
+			return nil, fmt.Errorf("profile %s: template %s rendered invalid argument %q", p.Version, name, arg)
 		}
 		if err := validateFlagName(flag); err != nil {
-			return nil, fmt.Errorf("profile %s 组件 %s: %w", p.Version, component, err)
+			return nil, fmt.Errorf("profile %s component %s: %w", p.Version, component, err)
 		}
 		if _, overridden := extraArgs[flag]; overridden {
 			continue
 		}
 		if _, value, hasValue := strings.Cut(arg, "="); hasValue {
 			if err := validateFlagValue(flag, value); err != nil {
-				return nil, fmt.Errorf("profile %s 组件 %s: 模板 %s: %w", p.Version, component, name, err)
+				return nil, fmt.Errorf("profile %s component %s: template %s: %w", p.Version, component, name, err)
 			}
 		}
 		out = append(out, arg)
 	}
 	extra, err := extraFlags(extraArgs)
 	if err != nil {
-		return nil, fmt.Errorf("profile %s 组件 %s: %w", p.Version, component, err)
+		return nil, fmt.Errorf("profile %s component %s: %w", p.Version, component, err)
 	}
 	out = append(out, extra...)
 	return out, nil
@@ -541,11 +541,11 @@ func (p *Profile) singleTemplate(component, suffix string) (string, error) {
 	slices.Sort(found)
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("profile %s: 组件 %s 没有 %s 模板", p.Version, component, suffix)
+		return "", fmt.Errorf("profile %s: component %s has no %s template", p.Version, component, suffix)
 	case 1:
 		return found[0], nil
 	default:
-		return "", fmt.Errorf("profile %s: 组件 %s 登记了多个 %s 模板：%s", p.Version, component, suffix, strings.Join(found, ", "))
+		return "", fmt.Errorf("profile %s: component %s registers multiple %s templates: %s", p.Version, component, suffix, strings.Join(found, ", "))
 	}
 }
 
@@ -578,7 +578,7 @@ func validateFlagName(name string) error {
 // validateFlagValue 校验 flag 值：不能含空白（会破坏 argv 切分）。
 func validateFlagValue(flag, value string) error {
 	if strings.ContainsFunc(value, unicode.IsSpace) {
-		return fmt.Errorf("flag --%s 的值 %q 含空白；argv/ExecStart 按空白切分，请改用不含空白的值", flag, value)
+		return fmt.Errorf("flag --%s has value %q containing whitespace; argv/ExecStart is split on whitespace, use a value without whitespace", flag, value)
 	}
 	return nil
 }
@@ -588,7 +588,7 @@ func validateFlagValue(flag, value string) error {
 func argvSeq(v any) (string, error) {
 	flags, ok := v.([]string)
 	if !ok {
-		return "", fmt.Errorf("argvSeq: 不支持的类型 %T（需要 flags 返回的 []string）", v)
+		return "", fmt.Errorf("argvSeq: unsupported type %T (expected []string returned by flags)", v)
 	}
 	return jsonArray(flags)
 }
@@ -597,7 +597,7 @@ func argvSeq(v any) (string, error) {
 func jsonArray(items []string) (string, error) {
 	data, err := jsonx.Marshal(items)
 	if err != nil {
-		return "", fmt.Errorf("编码 YAML 序列失败: %w", err)
+		return "", fmt.Errorf("failed to encode YAML sequence: %w", err)
 	}
 	return string(data), nil
 }
@@ -626,7 +626,7 @@ func extraFlags(extra map[string]string) ([]string, error) {
 		}
 		value := extra[flag]
 		if value == "" {
-			return nil, fmt.Errorf("flag --%s 的值为空：空值会被静默丢弃；布尔 flag 请写 true", flag)
+			return nil, fmt.Errorf("flag --%s has an empty value: empty values are silently dropped; write true for boolean flags", flag)
 		}
 		if err := validateFlagValue(flag, value); err != nil {
 			return nil, err

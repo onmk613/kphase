@@ -16,13 +16,13 @@ import (
 )
 
 // initLong 是 `kphase init` 的帮助说明。
-const initLong = "引导一个新集群（只能在一台 master 上执行）。\n\n" +
-	"init 只创建集群本身：主机基线、PKI、控制面、集群级资源、网络与附加组件。\n" +
-	"必须先用 -f 指定 cluster.yaml；没有文件时可用 `kphase config default` 生成模板。\n" +
-	"cluster.hosts 必须预先包含全部 master 及首台 master 的完整身份。\n" +
-	"初始化完成后，用 `kphase token create` 签发其他节点的加入凭证：\n" +
-	"默认签发 worker 凭证，master 加入需显式 `--role master`。\n" +
-	"join 凭证不落盘，bootstrap token 默认 2 小时、硬上限 24 小时有效。"
+const initLong = "Bootstrap a new cluster (must be run on one master).\n\n" +
+	"init creates only the cluster itself: host baseline, PKI, control plane, cluster-level resources, networking, and addons.\n" +
+	"Specify cluster.yaml with -f first; if you do not have one, generate a template with `kphase config default`.\n" +
+	"cluster.hosts must include every master and the full identity of the first master.\n" +
+	"After initialization, issue join credentials for other nodes with `kphase token create`:\n" +
+	"worker credentials are issued by default; joining as a master requires `--role master` explicitly.\n" +
+	"Join credentials are not persisted; bootstrap tokens are valid for 2 hours by default, with a hard cap of 24 hours."
 
 func New(opts *options.GlobalOptions) *cobra.Command {
 	var (
@@ -31,7 +31,7 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "初始化集群（只能在一台 master 上执行）",
+		Short: "Initialize a new cluster (must run on one master)",
 		Long:  initLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -41,8 +41,8 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 			}
 			if !allowExisting {
 				if endpoint, reachable := reachableAPIServer(cmd.Context(), cluster); reachable {
-					return fmt.Errorf("检测到已有 apiserver 可达（%s）：本机可能已属于运行中的集群，"+
-						"请改用 kphase join --token ...；确需重建集群时加 --allow-existing-cluster", endpoint)
+					return fmt.Errorf("an existing apiserver is already reachable (%s): this host may belong to a running cluster; "+
+						"use kphase join --token ... instead; pass --allow-existing-cluster to rebuild the cluster anyway", endpoint)
 				}
 			}
 			result, ran, err := installopts.RunInstall(cmd, opts, cluster, nil, forceInit, installpkg.ActionInit, nil, nil)
@@ -53,15 +53,15 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 				return nil
 			}
 			reporter := opts.ReporterOrDiscard()
-			reporter.Infof("集群初始化完成（clusterID=%s）；init 不生成其他节点的加入凭证。", result.ClusterID)
-			reporter.Infof("需要加入节点时，在本机执行：")
-			reporter.Infof("  kphase token create                 # worker（默认）")
-			reporter.Infof("  kphase token create --role master   # 控制面/master")
+			reporter.Infof("Cluster initialization complete (clusterID=%s); init does not create join credentials for other nodes.", result.ClusterID)
+			reporter.Infof("To add nodes, run on this host:")
+			reporter.Infof("  kphase token create                 # worker (default)")
+			reporter.Infof("  kphase token create --role master   # control plane/master")
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&forceInit, "force-init", false, "本机已安装或有残留 etcd 数据时仍执行 init（仅用于灾难恢复）")
-	cmd.Flags().BoolVar(&allowExisting, "allow-existing-cluster", false, "跳过“已有 apiserver 可达就拒绝 init”的检查（重建集群时使用）")
+	cmd.Flags().BoolVar(&forceInit, "force-init", false, "run init even if this host is installed or has leftover etcd data (disaster recovery only)")
+	cmd.Flags().BoolVar(&allowExisting, "allow-existing-cluster", false, "skip the check that refuses init when an apiserver is already reachable (for rebuilding a cluster)")
 	return options.RequireRoot(options.Add(cmd, opts,
 		options.ConfigFlag|options.NodeFlag|options.AllowAddressMismatchFlag|options.DryRunFlag|options.DataDirFlag))
 }

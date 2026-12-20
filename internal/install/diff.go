@@ -35,9 +35,9 @@ func runDiff(ctx context.Context, opts *Options, pc *phase.Context, plan *Plan) 
 	driftCount := len(changes)
 	report := opts.Report
 	if driftCount == 0 {
-		report.Infof("本机 %d 个受管文件与期望状态一致", len(spec.Files))
+		report.Infof("all %d managed files on this machine match the desired state", len(spec.Files))
 	} else {
-		report.Infof("发现 %d 个文件与期望状态不一致（共 %d 个受管文件）：", driftCount, len(spec.Files))
+		report.Infof("%d files differ from the desired state (of %d managed files):", driftCount, len(spec.Files))
 		for _, ch := range changes {
 			report.Infof("%s  %s", changeLabel(ch.Kind), ch.File.Path)
 			if ch.Kind == renderpkg.ChangeRemoved || ch.File.Secret {
@@ -65,21 +65,21 @@ func runDiff(ctx context.Context, opts *Options, pc *phase.Context, plan *Plan) 
 				journal, _ := hostinit.Load(opts.Paths.HostInitRecord())
 				results, verifyErr := hostinit.VerifyStepsWithJournal(ctx, journal, steps, applier, true)
 				if verifyErr != nil {
-					report.Warnf("主机基线校验失败：%v", verifyErr)
+					report.Warnf("host baseline verification failed: %v", verifyErr)
 				} else {
 					for _, r := range results {
 						if r.OK {
 							continue
 						}
 						driftCount++
-						report.Infof("差异  host-init/%s  %s", r.Step.ID, r.Step.Title)
+						report.Infof("diff  host-init/%s  %s", r.Step.ID, r.Step.Title)
 					}
 				}
 			}
 		}
 	}
 	if driftCount > 0 && opts.DiffExitCode {
-		return fmt.Errorf("%w（%d 处）", ErrDiffFound, driftCount)
+		return fmt.Errorf("%w (%d differences)", ErrDiffFound, driftCount)
 	}
 	return nil
 }
@@ -106,11 +106,11 @@ func filterEtcdBootstrapChanges(changes []renderpkg.FileChange, initialized bool
 func changeLabel(kind renderpkg.ChangeKind) string {
 	switch kind {
 	case renderpkg.ChangeAdded:
-		return "缺失"
+		return "missing"
 	case renderpkg.ChangeRemoved:
-		return "残留"
+		return "stale"
 	default:
-		return "内容"
+		return "content"
 	}
 }
 
@@ -134,17 +134,17 @@ func shortLineDiff(live, want []byte, max int) []string {
 	if len(oldMid) == 0 && len(newMid) == 0 {
 		return nil
 	}
-	out := []string{fmt.Sprintf("@@ 第 %d 行起（磁盘 → 期望）@@", prefix+1)}
+	out := []string{fmt.Sprintf("@@ from line %d (disk -> desired) @@", prefix+1)}
 	for i, line := range oldMid {
 		if i >= max {
-			out = append(out, fmt.Sprintf("- …（共 %d 行，已截断）", len(oldMid)))
+			out = append(out, fmt.Sprintf("- ... (%d lines total, truncated)", len(oldMid)))
 			break
 		}
 		out = append(out, "- "+line)
 	}
 	for i, line := range newMid {
 		if i >= max {
-			out = append(out, fmt.Sprintf("+ …（共 %d 行，已截断）", len(newMid)))
+			out = append(out, fmt.Sprintf("+ ... (%d lines total, truncated)", len(newMid)))
 			break
 		}
 		out = append(out, "+ "+line)

@@ -237,7 +237,7 @@ func (c Catalogue) Authority(id CAID) (Authority, bool) {
 func (c Catalogue) MustAuthority(id CAID) Authority {
 	a, ok := c.Authority(id)
 	if !ok {
-		panic("pki: catalogue 缺少 CA " + string(id))
+		panic("pki: catalogue is missing CA " + string(id))
 	}
 	return a
 }
@@ -305,7 +305,7 @@ func (c Catalogue) ShippedFiles() []ShippedFile {
 // cert 为 nil（或没有 DER 内容）时直接拒绝，避免写出 0 字节的 .crt。
 func WriteCertAndKey(certPath, keyPath string, cert *x509.Certificate, key crypto.Signer) error {
 	if cert == nil || len(cert.Raw) == 0 {
-		return fmt.Errorf("证书为空，拒绝写入 %s", certPath)
+		return fmt.Errorf("certificate is empty; refusing to write %s", certPath)
 	}
 	return writeCertsAndKey(certPath, keyPath, []*x509.Certificate{cert}, key)
 }
@@ -314,12 +314,12 @@ func WriteCertAndKey(certPath, keyPath string, cert *x509.Certificate, key crypt
 // WriteCertAndKey 与 CA.WriteToDisk 的共同实现，差异只在证书 PEM 是单张还是链。
 func writeCertsAndKey(certPath, keyPath string, chain []*x509.Certificate, key crypto.Signer) error {
 	if len(chain) == 0 {
-		return fmt.Errorf("证书为空，拒绝写入 %s", certPath)
+		return fmt.Errorf("certificate is empty; refusing to write %s", certPath)
 	}
 	var certPEM []byte
 	for _, cert := range chain {
 		if cert == nil || len(cert.Raw) == 0 {
-			return fmt.Errorf("证书为空，拒绝写入 %s", certPath)
+			return fmt.Errorf("certificate is empty; refusing to write %s", certPath)
 		}
 		certPEM = append(certPEM, EncodeCertPEM(cert)...)
 	}

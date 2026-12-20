@@ -344,7 +344,7 @@ func (s stubBuilder) Render(c *Context, spec *Spec) error {
 // 否则配了 username/password 的用户只会得到 401。
 func TestRegistryHostsRenderBasicAuth(t *testing.T) {
 	const host = "reg.internal:5000"
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.Node.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
 		host: {Username: "kphase", Password: "s3cret", CAFile: "/usr/local/kphase/registry-ca.crt"},
 	}
@@ -386,7 +386,7 @@ func TestRegistryHostsRenderBasicAuth(t *testing.T) {
 // 按组件覆盖 pause 镜像后，containerd 的 sandbox_image 必须跟着换，
 // 否则所有 Pod 都会去 registry.k8s.io 拉 pause。
 func TestSandboxImageFollowsImageOverride(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	effective, err := bom.MustLoad().WithImageOverrides(map[string]string{
 		"pause": "registry.internal:5000/mirror/pause:3.10.2",
 	})
@@ -420,7 +420,7 @@ func TestSandboxImageFollowsImageOverride(t *testing.T) {
 // 否则 kubelet 会以"驱动不匹配"拒绝或异常管理容器。
 func TestKubeletCgroupDriverFollowsContainerd(t *testing.T) {
 	falseVal := false
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.Node.Runtime.Containerd.SystemdCgroup = &falseVal
 	c := builderContext(t, cluster, "w1")
 	spec, err := Render(c, DefaultBuilders()...)
@@ -444,7 +444,7 @@ func TestKubeletCgroupDriverFollowsContainerd(t *testing.T) {
 // （与 kubelet 的 systemd cgroup 驱动不一致）、registry.config_path 失效。
 // 判据来自真机 `containerd config dump`。
 func TestContainerdConfigUsesContainerd1xSchema(t *testing.T) {
-	c := builderContext(t, clusterFor("staticpod"), "m1")
+	c := builderContext(t, clusterFor(), "m1")
 	conf, err := RenderContainerdConfig(c)
 	if err != nil {
 		t.Fatalf("RenderContainerdConfig: %v", err)
@@ -578,7 +578,7 @@ func TestDesiredStoreRestoreRejectsTamperedMirror(t *testing.T) {
 	if err := os.WriteFile(mirror, []byte("kind: Tampered"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Restore(); err == nil || !strings.Contains(err.Error(), "不一致") {
+	if _, err := store.Restore(); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("镜像被改写后 Restore 必须报错，got %v", err)
 	}
 	// checksums.json 里的路径被改写成目录之外的位置时，Restore 必须先拒绝路径再读文件。
@@ -593,7 +593,7 @@ func TestDesiredStoreRestoreRejectsTamperedMirror(t *testing.T) {
 	if err := os.WriteFile(store.ChecksumsPath(), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Restore(); err == nil || !strings.Contains(err.Error(), "非法") {
+	if _, err := store.Restore(); err == nil || !strings.Contains(err.Error(), "invalid") {
 		t.Fatalf("非法路径必须被拒绝，got %v", err)
 	}
 }
@@ -601,7 +601,7 @@ func TestDesiredStoreRestoreRejectsTamperedMirror(t *testing.T) {
 // TestSandboxImageRequiresPauseBOM：BOM 缺 pause 时直接报错，不回退到
 // registry.k8s.io/pause（离线物料里没有那个镜像，回退只会把失败推迟到 Pod 起不来）。
 func TestSandboxImageRequiresPauseBOM(t *testing.T) {
-	c := builderContext(t, clusterFor("staticpod"), "w1")
+	c := builderContext(t, clusterFor(), "w1")
 	c.BOM = &bom.BOM{}
 	if _, err := RenderContainerdConfig(c); err == nil || !strings.Contains(err.Error(), "pause") {
 		t.Fatalf("缺 pause 的 BOM 必须让渲染报错，got %v", err)

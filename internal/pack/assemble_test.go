@@ -241,7 +241,7 @@ func TestPackageRejectsBadDownload(t *testing.T) {
 		BOM: b, CacheRoot: t.TempDir(), OutDir: t.TempDir(), Arch: "amd64", OS: "linux",
 		Downloader: staticDownloader{body: []byte("<html>404</html>")},
 	})
-	if err == nil || !strings.Contains(err.Error(), "下载后的内容不可用") {
+	if err == nil || !strings.Contains(err.Error(), "is unusable") {
 		t.Fatalf("err = %v，期望下载后校验失败", err)
 	}
 	// 空文件同样不行。
@@ -249,7 +249,7 @@ func TestPackageRejectsBadDownload(t *testing.T) {
 		BOM: b, CacheRoot: t.TempDir(), OutDir: t.TempDir(), Arch: "amd64", OS: "linux",
 		Downloader: staticDownloader{body: nil},
 	})
-	if err == nil || !strings.Contains(err.Error(), "下载后的内容不可用") {
+	if err == nil || !strings.Contains(err.Error(), "is unusable") {
 		t.Fatalf("err = %v，期望空下载被拒绝", err)
 	}
 }
@@ -342,7 +342,7 @@ func TestPackageRejectsAmbiguousArchiveMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := extractArchiveMembers(src, sourceTar, []string{"tool"}, t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "多个同优先级的候选") {
+	if err == nil || !strings.Contains(err.Error(), "multiple candidates") {
 		t.Fatalf("err = %v，期望歧义报错", err)
 	}
 }
@@ -363,11 +363,11 @@ func TestExtractArchiveMembersEnforcesLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := extractArchiveMembersLimited(src, sourceTar, []string{"tool"}, t.TempDir(),
-		archiveExtractLimits{maxEntries: 2, maxBytes: 100}); err == nil || !strings.Contains(err.Error(), "条目数") {
+		archiveExtractLimits{maxEntries: 2, maxBytes: 100}); err == nil || !strings.Contains(err.Error(), "entries") {
 		t.Fatalf("条目数超限必须报错，got %v", err)
 	}
 	if _, err := extractArchiveMembersLimited(src, sourceTar, []string{"tool"}, t.TempDir(),
-		archiveExtractLimits{maxEntries: 100, maxBytes: 10}); err == nil || !strings.Contains(err.Error(), "字节上限") {
+		archiveExtractLimits{maxEntries: 100, maxBytes: 10}); err == nil || !strings.Contains(err.Error(), "byte limit") {
 		t.Fatalf("解压总量超限必须报错，got %v", err)
 	}
 	if _, err := extractArchiveMembersLimited(src, sourceTar, []string{"tool"}, t.TempDir(),
@@ -418,7 +418,7 @@ components:
 		BOM: b, CacheRoot: t.TempDir(), OutDir: t.TempDir(), Arch: "amd64", OS: "linux",
 		Downloader: staticDownloader{body: assembleFakeELF(62, "weird")},
 	})
-	if err == nil || !strings.Contains(err.Error(), "不支持的归档格式") {
+	if err == nil || !strings.Contains(err.Error(), "unsupported archive format") {
 		t.Fatalf("err = %v，期望明确拒绝 .tar.xz", err)
 	}
 }
@@ -516,7 +516,7 @@ func TestPackageFailsWhenBOMImageMissingFromLayout(t *testing.T) {
 		IncludeImages: true,
 		ImagesDir:     layoutDir,
 	})
-	if err == nil || !strings.Contains(err.Error(), "缺少 BOM 声明的 1 个 linux/amd64 镜像") {
+	if err == nil || !strings.Contains(err.Error(), "is missing 1 of the linux/amd64 images") {
 		t.Fatalf("err = %v，期望列出缺失的镜像", err)
 	}
 }

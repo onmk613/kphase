@@ -111,7 +111,7 @@ func TestResetReportsNonRevertible(t *testing.T) {
 		{Kind: KindDir, Target: "/tmp/x", Revertible: false},
 	}
 	err := Reset(context.Background(), j, NewFakeApplier())
-	if err == nil || !strings.Contains(err.Error(), "不可自动还原") {
+	if err == nil || !strings.Contains(err.Error(), "cannot be reverted automatically") {
 		t.Fatalf("应报告不可还原项: %v", err)
 	}
 }

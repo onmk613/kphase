@@ -270,7 +270,7 @@ func TestIssueRejectsUnknownRole(t *testing.T) {
 		Client:  fake.NewSimpleClientset(),
 		Role:    clusterconfig.Role("etcd"),
 	})
-	if err == nil || !strings.Contains(err.Error(), "角色") {
+	if err == nil || !strings.Contains(err.Error(), "role") {
 		t.Fatalf("未知角色必须报错，got %v", err)
 	}
 }
@@ -480,7 +480,7 @@ func TestIssueRollbackFailureIsReported(t *testing.T) {
 	if err == nil {
 		t.Fatal("Issue 必须失败")
 	}
-	for _, want := range []string{"cluster-info", "回滚", "token revoke"} {
+	for _, want := range []string{"cluster-info", "rollback", "token revoke"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("错误里应包含 %q（主错误与回滚失败都要可见），实际：%v", want, err)
 		}

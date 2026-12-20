@@ -20,18 +20,18 @@ type Lock struct {
 // 反而失去互斥；文件内容只记录持有者 PID 便于排障。
 func Acquire(path string) (*Lock, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("创建锁目录 %s 失败: %w", filepath.Dir(path), err)
+		return nil, fmt.Errorf("failed to create lock directory %s: %w", filepath.Dir(path), err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("打开锁文件 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to open lock file %s: %w", path, err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if err == syscall.EWOULDBLOCK {
-			return nil, fmt.Errorf("%w（%s）", ErrBusy, path)
+			return nil, fmt.Errorf("%w (%s)", ErrBusy, path)
 		}
-		return nil, fmt.Errorf("锁定 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to lock %s: %w", path, err)
 	}
 	_ = f.Truncate(0)
 	_, _ = fmt.Fprintf(f, "pid=%d\n", os.Getpid())
@@ -47,7 +47,7 @@ func (l *Lock) Close() error {
 	closeErr := l.f.Close()
 	l.f = nil
 	if err != nil {
-		return fmt.Errorf("释放锁 %s 失败: %w", l.path, err)
+		return fmt.Errorf("failed to release lock %s: %w", l.path, err)
 	}
 	return closeErr
 }

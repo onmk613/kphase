@@ -18,7 +18,7 @@ func TestSnapshotRestoreRejectsForeignClusterAndMultiMember(t *testing.T) {
 	createViaCLI(t, other, file)
 
 	out, err := executeEtcd(t, "snapshot", "restore", file, "-y", "--data-dir", local)
-	if err == nil || !strings.Contains(err.Error(), "拒绝恢复") || !strings.Contains(err.Error(), "cid-other") {
+	if err == nil || !strings.Contains(err.Error(), "refusing to restore") || !strings.Contains(err.Error(), "cid-other") {
 		t.Fatalf("外集群快照应被拒绝：%v\n%s", err, out)
 	}
 	if len(svc.calls) != 0 {
@@ -30,7 +30,7 @@ func TestSnapshotRestoreRejectsForeignClusterAndMultiMember(t *testing.T) {
 	nodeFixture(t, multi, 3, "cid-local", "")
 	same := filepath.Join(t.TempDir(), "same.db")
 	createViaCLI(t, multi, same)
-	if out, err = executeEtcd(t, "snapshot", "restore", same, "-y", "--data-dir", multi); err == nil || !strings.Contains(err.Error(), "3 个堆叠 etcd 成员") {
+	if out, err = executeEtcd(t, "snapshot", "restore", same, "-y", "--data-dir", multi); err == nil || !strings.Contains(err.Error(), "3 stacked etcd members") {
 		t.Fatalf("多成员应默认拒绝：%v\n%s", err, out)
 	}
 	out, err = executeEtcd(t, "snapshot", "restore", same, "-y", "--force", "--data-dir", multi)
@@ -41,7 +41,7 @@ func TestSnapshotRestoreRejectsForeignClusterAndMultiMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--force --cluster-quiesced 应放行：%v\n%s", err, out)
 	}
-	for _, want := range []string{"同一份快照", "多成员集群恢复指引", "不会自动启动", "systemctl start kube-apiserver"} {
+	for _, want := range []string{"same snapshot", "multi-member cluster restore guide", "does not start kube-apiserver", "systemctl start kube-apiserver"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("多成员恢复输出缺少 %q：\n%s", want, out)
 		}
@@ -58,7 +58,7 @@ func TestSnapshotRestoreFailureRestartsAPIServer(t *testing.T) {
 	runner.failRest = true
 
 	out, err := executeEtcd(t, "snapshot", "restore", file, "-y", "--data-dir", dir)
-	if err == nil || !strings.Contains(err.Error(), "已回滚") {
+	if err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("etcdutl 失败应回滚并报错：%v\n%s", err, out)
 	}
 	if old, err := os.ReadFile(filepath.Join(dataDir, "member", "snap", "db")); err != nil || string(old) != "old" {
@@ -83,7 +83,7 @@ func TestSnapshotRestoreDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dry-run: %v\n%s", err, out)
 	}
-	for _, want := range []string{"dry-run", "停止 kube-apiserver.service", "snapshot restore", ".pre-restore-", "启动 kube-apiserver.service"} {
+	for _, want := range []string{"dry-run", "stop kube-apiserver.service", "snapshot restore", ".pre-restore-", "start kube-apiserver.service"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dry-run 输出缺少 %q：\n%s", want, out)
 		}

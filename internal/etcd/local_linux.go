@@ -27,10 +27,10 @@ func (OSFiles) Exists(path string) bool {
 // safepath.AssertRemovable（拒绝系统目录、层级过浅与含 ".." 的路径）。
 func (OSFiles) RemoveDir(path string) error {
 	if err := safepath.AssertRemovable(path); err != nil {
-		return fmt.Errorf("拒绝删除 etcd 数据目录 %s：%w", path, err)
+		return fmt.Errorf("refusing to remove etcd data directory %s: %w", path, err)
 	}
 	if err := os.RemoveAll(path); err != nil {
-		return fmt.Errorf("删除 etcd 数据目录 %s 失败：%w", path, err)
+		return fmt.Errorf("failed to remove etcd data directory %s: %w", path, err)
 	}
 	return nil
 }

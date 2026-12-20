@@ -14,11 +14,11 @@ type Runner = execx.Runner
 // Action 对 unit 执行 start|stop|restart|enable|disable 等动作。
 func Action(ctx context.Context, r Runner, unit, action string) error {
 	if unit == "" {
-		return fmt.Errorf("unit 名为空")
+		return fmt.Errorf("unit name is empty")
 	}
 	out, err := r.Run(ctx, "systemctl", action, unit)
 	if err != nil {
-		return fmt.Errorf("systemctl %s %s 失败: %w（输出：%s）", action, unit, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("systemctl %s %s failed: %w (output: %s)", action, unit, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -27,7 +27,7 @@ func Action(ctx context.Context, r Runner, unit, action string) error {
 func DaemonReload(ctx context.Context, r Runner) error {
 	out, err := r.Run(ctx, "systemctl", "daemon-reload")
 	if err != nil {
-		return fmt.Errorf("systemctl daemon-reload 失败: %w（输出：%s）", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("systemctl daemon-reload failed: %w (output: %s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -58,7 +58,7 @@ func parseEnabled(out []byte, err error) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("查询 unit 自启状态失败: %w", err)
+		return false, fmt.Errorf("failed to query whether the unit is enabled: %w", err)
 	}
 	return false, nil
 }
@@ -86,7 +86,7 @@ func parseActive(out []byte, err error) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("查询 unit 状态失败: %w", err)
+		return false, fmt.Errorf("failed to query unit state: %w", err)
 	}
 	return false, nil
 }
@@ -100,7 +100,7 @@ func Show(ctx context.Context, r Runner, unit string, props ...string) (map[stri
 	}
 	out, err := r.Run(ctx, "systemctl", args...)
 	if err != nil {
-		return nil, fmt.Errorf("systemctl show %s 失败: %w（输出：%s）", unit, err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("systemctl show %s failed: %w (output: %s)", unit, err, strings.TrimSpace(string(out)))
 	}
 	values := map[string]string{}
 	for line := range strings.SplitSeq(string(out), "\n") {

@@ -161,7 +161,7 @@ func validateKubeProxy(res *ValidationResult, c *Cluster, p *field.Path) {
 	if c.KubeProxyEnabled() && n.KubeProxy.Mode == KubeProxyModeNFTables {
 		// 配置文件是集群级的，无法在这里知道每台节点的内核；preflight 会按
 		// 本机内核严格校验，这里只给出静态提示。
-		res.warnf("network.kubeProxy.mode=nftables 需要每个节点内核 >= 5.13；preflight 会按本机内核校验")
+		res.warnf("network.kubeProxy.mode=nftables requires kernel >= 5.13 on every node; preflight validates against the local kernel")
 	}
 }
 

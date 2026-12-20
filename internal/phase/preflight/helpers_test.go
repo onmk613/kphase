@@ -71,7 +71,7 @@ func healthyPhase(facts *hostinit.Facts) *Phase {
 
 type busyPorts struct{}
 
-func (busyPorts) Free(_ context.Context, protocol string, port int) (bool, error) {
+func (busyPorts) Free(_ context.Context, _ string, port int) (bool, error) {
 	if port == constants.APIServerPort {
 		return false, nil
 	}

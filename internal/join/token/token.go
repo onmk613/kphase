@@ -65,10 +65,10 @@ type clusterMeta struct {
 // Issue 签发一个角色的 join 凭证并写入集群。
 func Issue(ctx context.Context, req Request) (*Material, error) {
 	if req.Client == nil {
-		return nil, fmt.Errorf("join-token: 缺少 Kubernetes 客户端（需要 master 上的 admin kubeconfig）")
+		return nil, fmt.Errorf("join-token: missing Kubernetes client (requires admin kubeconfig on a master)")
 	}
 	if req.Cluster == nil {
-		return nil, fmt.Errorf("join-token: 缺少集群配置")
+		return nil, fmt.Errorf("join-token: cluster configuration is missing")
 	}
 	role, err := normalizeRole(req.Role)
 	if err != nil {
@@ -93,7 +93,7 @@ func Issue(ctx context.Context, req Request) (*Material, error) {
 		return nil, err
 	}
 	if len(localCA) > 0 && !bytes.Equal(bytes.TrimSpace(localCA), bytes.TrimSpace(caPEM)) {
-		return nil, fmt.Errorf("本机 CA 与 %s/%s 里的 CA 不一致：拒绝为未知信任根签发 join 凭证",
+		return nil, fmt.Errorf("local CA does not match the CA in %s/%s: refusing to issue join credentials for an unknown trust root",
 			constants.KubePublicNamespace, constants.ClusterInfoName)
 	}
 
@@ -113,7 +113,7 @@ func Issue(ctx context.Context, req Request) (*Material, error) {
 		}
 		bundle, err = joincerts.Build(req.Paths, req.Cluster, clusterID)
 		if err != nil {
-			return nil, fmt.Errorf("组装 master 证书包: %w", err)
+			return nil, fmt.Errorf("failed to assemble master certificate bundle: %w", err)
 		}
 	}
 
@@ -154,13 +154,13 @@ func Issue(ctx context.Context, req Request) (*Material, error) {
 		if !reused {
 			if err := req.Client.CoreV1().Secrets(secret.Namespace).Delete(rollbackCtx, secret.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				rollbackFailures = append(rollbackFailures, fmt.Errorf(
-					"回滚：删除引导令牌 %s 失败，请手工执行 kphase token revoke %s: %w", secret.Name, token.ID, err))
+					"rollback: failed to delete bootstrap token %s; manually run kphase token revoke %s: %w", secret.Name, token.ID, err))
 			}
 		}
 		if role == clusterconfig.RoleMaster && bundleUploadAttempted {
 			if err := restoreBundle(rollbackCtx, req.Client, previous, createdBundle); err != nil {
 				rollbackFailures = append(rollbackFailures, fmt.Errorf(
-					"回滚：恢复 %s/%s 失败，之前签发的 master join 命令可能已失效: %w",
+					"rollback: failed to restore %s/%s; previously issued master join commands may no longer work: %w",
 					constants.KubeSystemNamespace, joincerts.SecretName, err))
 			}
 		}
@@ -176,24 +176,24 @@ func Issue(ctx context.Context, req Request) (*Material, error) {
 	if role == clusterconfig.RoleMaster {
 		bundleUploadAttempted = true
 		if err := joincerts.Upload(ctx, req.Client, bundle, certificateKey); err != nil {
-			return nil, fail(fmt.Errorf("上传 master 证书包: %w", err))
+			return nil, fail(fmt.Errorf("failed to upload master certificate bundle: %w", err))
 		}
 		// 写后校验：避免 Upload 返回成功但 Secret 实际没有更新。
 		upToDate, err := joincerts.Uploaded(ctx, req.Client, certificateKey)
 		if err != nil {
-			return nil, fail(fmt.Errorf("校验 master 证书包: %w", err))
+			return nil, fail(fmt.Errorf("failed to verify master certificate bundle: %w", err))
 		}
 		if !upToDate {
-			return nil, fail(fmt.Errorf("master 证书包写入后校验失败：%s/%s 与本次 certificateKey 不匹配",
+			return nil, fail(fmt.Errorf("master certificate bundle verification failed after write: %s/%s does not match this certificateKey",
 				constants.KubeSystemNamespace, joincerts.SecretName))
 		}
 		if previous == nil {
 			current, err := currentBundle(ctx, req.Client)
 			if err != nil {
-				return nil, fail(fmt.Errorf("读取回滚前置信息失败: %w", err))
+				return nil, fail(fmt.Errorf("failed to read pre-rollback state: %w", err))
 			}
 			if current == nil || current.Annotations[joincerts.AnnotationKeyHash] != joincerts.KeyFingerprint(certificateKey) {
-				return nil, fail(fmt.Errorf("master 证书包写入后被并发修改，无法确认本次创建的对象；回滚不会删除它"))
+				return nil, fail(fmt.Errorf("master certificate bundle was modified concurrently after write; cannot confirm the object created by this run, so rollback will not delete it"))
 			}
 			createdBundle = current
 		}
@@ -222,7 +222,7 @@ func currentBundle(ctx context.Context, client kubernetes.Interface) (*corev1.Se
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s/%s 失败: %w", constants.KubeSystemNamespace, joincerts.SecretName, err)
+		return nil, fmt.Errorf("failed to read %s/%s: %w", constants.KubeSystemNamespace, joincerts.SecretName, err)
 	}
 	return secret, nil
 }
@@ -234,7 +234,7 @@ func restoreBundle(ctx context.Context, client kubernetes.Interface, previous, c
 	secrets := client.CoreV1().Secrets(constants.KubeSystemNamespace)
 	if previous == nil {
 		if created == nil {
-			return fmt.Errorf("没有本次创建的证书包对象身份，跳过删除以免误删并发签发的证书包")
+			return fmt.Errorf("no object identity for the certificate bundle created by this run; skipping delete to avoid deleting a concurrently issued bundle")
 		}
 		deleteOpts := metav1.DeleteOptions{}
 		var preconditions metav1.Preconditions
@@ -267,7 +267,7 @@ func normalizeRole(role clusterconfig.Role) (clusterconfig.Role, error) {
 	case clusterconfig.RoleWorker, clusterconfig.RoleMaster:
 		return role, nil
 	default:
-		return "", fmt.Errorf("未知的 join 角色 %q（可选 worker、master）", role)
+		return "", fmt.Errorf("unknown join role %q (supported: worker, master)", role)
 	}
 }
 
@@ -276,36 +276,36 @@ func readCluster(ctx context.Context, client kubernetes.Interface) (*clusterMeta
 	state, err := client.CoreV1().ConfigMaps(constants.KubeSystemNamespace).
 		Get(ctx, constants.ClusterStateName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("集群尚未初始化：缺少 %s/%s；请先执行 kphase init",
+		return nil, fmt.Errorf("cluster is not initialized: %s/%s is missing; run kphase init first",
 			constants.KubeSystemNamespace, constants.ClusterStateName)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s/%s 失败: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
+		return nil, fmt.Errorf("failed to read %s/%s: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
 	}
 	clusterID := strings.TrimSpace(state.Data["clusterID"])
 	if clusterID == "" {
-		return nil, fmt.Errorf("%s/%s 缺少 clusterID；请先完成 kphase init",
+		return nil, fmt.Errorf("%s/%s is missing clusterID; complete kphase init first",
 			constants.KubeSystemNamespace, constants.ClusterStateName)
 	}
 	cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).
 		Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("缺少 %s/%s；请先完成 kphase init",
+		return nil, fmt.Errorf("%s/%s is missing; complete kphase init first",
 			constants.KubePublicNamespace, constants.ClusterInfoName)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s/%s 失败: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
+		return nil, fmt.Errorf("failed to read %s/%s: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
 	}
 	blob := cm.Data[tokenapi.KubeConfigKey]
 	if strings.TrimSpace(blob) == "" {
-		return nil, fmt.Errorf("%s/%s 缺少 %s", constants.KubePublicNamespace, constants.ClusterInfoName, tokenapi.KubeConfigKey)
+		return nil, fmt.Errorf("%s/%s is missing %s", constants.KubePublicNamespace, constants.ClusterInfoName, tokenapi.KubeConfigKey)
 	}
 	info, err := bootstrap.ParseClusterInfoKubeconfig([]byte(blob))
 	if err != nil {
-		return nil, fmt.Errorf("解析 %s/%s 失败: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
+		return nil, fmt.Errorf("failed to parse %s/%s: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
 	}
 	if len(info.CA) == 0 {
-		return nil, fmt.Errorf("%s/%s 没有内嵌集群 CA", constants.KubePublicNamespace, constants.ClusterInfoName)
+		return nil, fmt.Errorf("%s/%s has no embedded cluster CA", constants.KubePublicNamespace, constants.ClusterInfoName)
 	}
 	return &clusterMeta{ClusterID: clusterID, CAPEM: info.CA, InfoData: maps.Clone(cm.Data)}, nil
 }
@@ -317,7 +317,7 @@ func readOptionalLocalCA(paths constants.Paths) ([]byte, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("读取本机 CA %s 失败: %w", paths.CertPath(constants.CACertName), err)
+		return nil, fmt.Errorf("failed to read local CA %s: %w", paths.CertPath(constants.CACertName), err)
 	}
 	return data, nil
 }
@@ -348,11 +348,11 @@ func createTokenSecret(ctx context.Context, client kubernetes.Interface, role cl
 			if apierrors.IsAlreadyExists(err) {
 				continue
 			}
-			return bootstrap.Token{}, nil, fmt.Errorf("注册引导令牌 %s: %w", secret.Name, err)
+			return bootstrap.Token{}, nil, fmt.Errorf("failed to register bootstrap token %s: %w", secret.Name, err)
 		}
 		return token, secret, nil
 	}
-	return bootstrap.Token{}, nil, fmt.Errorf("连续 %d 次生成的 bootstrap token ID 都已存在，请重试", tokenCreateAttempts)
+	return bootstrap.Token{}, nil, fmt.Errorf("all %d generated bootstrap token IDs already exist; retry", tokenCreateAttempts)
 }
 
 // publishSignatures 把令牌对应的两类 JWS 写入 cluster-info。
@@ -364,35 +364,35 @@ func publishSignatures(ctx context.Context, client kubernetes.Interface, token b
 		cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).
 			Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
 		if err != nil {
-			return nil, fmt.Errorf("读取 %s/%s 失败: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
+			return nil, fmt.Errorf("failed to read %s/%s: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
 		}
 		blob := cm.Data[tokenapi.KubeConfigKey]
 		if strings.TrimSpace(blob) == "" {
-			return nil, fmt.Errorf("%s/%s 缺少 %s", constants.KubePublicNamespace, constants.ClusterInfoName, tokenapi.KubeConfigKey)
+			return nil, fmt.Errorf("%s/%s is missing %s", constants.KubePublicNamespace, constants.ClusterInfoName, tokenapi.KubeConfigKey)
 		}
 		info, err := bootstrap.ParseClusterInfoKubeconfig([]byte(blob))
 		if err != nil {
-			return nil, fmt.Errorf("解析 %s/%s 失败: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
+			return nil, fmt.Errorf("failed to parse %s/%s: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
 		}
 		if len(expectedCA) > 0 && !bytes.Equal(bytes.TrimSpace(info.CA), bytes.TrimSpace(expectedCA)) {
-			return nil, fmt.Errorf("%s/%s 的 CA 在签发期间发生变化：拒绝为未知信任根签名",
+			return nil, fmt.Errorf("%s/%s CA changed during issuance: refusing to sign for an unknown trust root",
 				constants.KubePublicNamespace, constants.ClusterInfoName)
 		}
 		hashes, err := bootstrap.CACertHashes(info.CA)
 		if err != nil {
-			return nil, fmt.Errorf("计算 CA pin 失败: %w", err)
+			return nil, fmt.Errorf("failed to compute CA pin: %w", err)
 		}
 		if existing := strings.TrimSpace(cm.Data[discovery.ClusterIDKey]); existing != "" && existing != clusterID {
-			return nil, fmt.Errorf("集群身份不一致：%s 是 %s，本机是 %s",
+			return nil, fmt.Errorf("cluster identity mismatch: %s is %s, this host is %s",
 				constants.ClusterInfoName, existing, clusterID)
 		}
 		kubeconfigSig, err := bootstrap.ComputeDetachedSignature(blob, token)
 		if err != nil {
-			return nil, fmt.Errorf("为令牌 %s 签 kubeconfig 失败: %w", token.ID, err)
+			return nil, fmt.Errorf("failed to sign kubeconfig for token %s: %w", token.ID, err)
 		}
 		clusterIDSig, err := bootstrap.ComputeDetachedSignature(clusterID, token)
 		if err != nil {
-			return nil, fmt.Errorf("为令牌 %s 签集群身份失败: %w", token.ID, err)
+			return nil, fmt.Errorf("failed to sign cluster identity for token %s: %w", token.ID, err)
 		}
 		if cm.Data == nil {
 			cm.Data = map[string]string{}
@@ -403,13 +403,13 @@ func publishSignatures(ctx context.Context, client kubernetes.Interface, token b
 		if _, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Update(ctx, cm, metav1.UpdateOptions{}); err == nil {
 			return hashes, nil
 		} else if !apierrors.IsConflict(err) {
-			return nil, fmt.Errorf("更新 %s 失败: %w", constants.ClusterInfoName, err)
+			return nil, fmt.Errorf("failed to update %s: %w", constants.ClusterInfoName, err)
 		} else {
 			lastErr = err
 		}
 		time.Sleep(time.Duration(i+1) * 200 * time.Millisecond)
 	}
-	return nil, fmt.Errorf("更新 %s 失败（与 kube-controller-manager 反复冲突）: %w", constants.ClusterInfoName, lastErr)
+	return nil, fmt.Errorf("failed to update %s (repeated conflicts with kube-controller-manager): %w", constants.ClusterInfoName, lastErr)
 }
 
 // expirationOf 读取 token Secret 里已经写下的精确过期时间；解析失败时回退到 TTL。

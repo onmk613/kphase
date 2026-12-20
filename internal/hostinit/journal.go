@@ -76,18 +76,18 @@ func Load(path string) (*Journal, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return j, nil
 		}
-		return nil, fmt.Errorf("读取主机初始化记录 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to read host-init record %s: %w", path, err)
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return j, nil
 	}
 	var f journalFile
 	if err := jsonx.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("解析主机初始化记录 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to parse host-init record %s: %w", path, err)
 	}
 	// 只接受当前格式：旧版本写出的 journal 不向前兼容，必须由运维显式处理。
 	if f.Version != journalVersion {
-		return nil, fmt.Errorf("主机初始化记录 %s 的格式版本 %d 与本程序支持的版本 %d 不一致：请使用相同或更高版本的 kphase",
+		return nil, fmt.Errorf("host-init record %s has format version %d, but this program supports format version %d: use the same or a newer kphase version",
 			path, f.Version, journalVersion)
 	}
 	j.Entries = f.Entries
@@ -102,7 +102,7 @@ func Load(path string) (*Journal, error) {
 // 否则 Reset 永远无法还原这个文件。
 func (j *Journal) Record(entry Entry) error {
 	if j == nil {
-		return errors.New("hostinit: Journal 不能为 nil")
+		return errors.New("hostinit: Journal is nil")
 	}
 	if entry.StepID != "" {
 		for i := range j.Entries {
@@ -135,12 +135,12 @@ func (j *Journal) Save() error {
 	}
 	data, err := jsonx.MarshalIndent(journalFile{Version: journalVersion, Entries: j.Entries})
 	if err != nil {
-		return fmt.Errorf("序列化主机初始化记录失败: %w", err)
+		return fmt.Errorf("failed to serialize host-init record: %w", err)
 	}
 	data = append(data, '\n')
 
 	if err := fsutil.WriteFileAtomic(j.Path, data, 0o600); err != nil {
-		return fmt.Errorf("写入主机初始化记录 %s 失败: %w", j.Path, err)
+		return fmt.Errorf("failed to write host-init record %s: %w", j.Path, err)
 	}
 	return nil
 }

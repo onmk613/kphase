@@ -50,11 +50,11 @@ type SnapshotDigest struct {
 // MarshalMeta 序列化元数据（带缩进与结尾换行，方便直接 cat）。
 func MarshalMeta(m *Meta) ([]byte, error) {
 	if m == nil {
-		return nil, fmt.Errorf("快照元数据为空")
+		return nil, fmt.Errorf("snapshot metadata is empty")
 	}
 	data, err := jsonx.MarshalIndent(m)
 	if err != nil {
-		return nil, fmt.Errorf("序列化快照元数据失败: %w", err)
+		return nil, fmt.Errorf("failed to serialize snapshot metadata: %w", err)
 	}
 	return append(data, '\n'), nil
 }
@@ -64,7 +64,7 @@ func MarshalMeta(m *Meta) ([]byte, error) {
 func ParseMeta(data []byte) (*Meta, error) {
 	m := &Meta{}
 	if err := jsonx.Unmarshal(data, m); err != nil {
-		return nil, fmt.Errorf("解析快照元数据失败: %w", err)
+		return nil, fmt.Errorf("failed to parse snapshot metadata: %w", err)
 	}
 	return m, nil
 }

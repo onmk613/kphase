@@ -55,10 +55,10 @@ func NewNodeClient(client kubernetes.Interface, kubeletVersion string) *ClientNo
 // NodeReady 实现 NodeClient。
 func (c *ClientNodeClient) NodeReady(ctx context.Context, name string) (bool, error) {
 	if c.Client == nil {
-		return false, fmt.Errorf("没有配置 Kubernetes 客户端，无法判断节点 %s 是否 Ready；请先完成 kubeconfig 阶段", name)
+		return false, fmt.Errorf("no Kubernetes client configured; cannot determine whether node %s is Ready; complete the kubeconfig phase first", name)
 	}
 	if name == "" {
-		return false, fmt.Errorf("节点名为空，无法查询 Node 对象")
+		return false, fmt.Errorf("node name is empty; cannot query the Node object")
 	}
 	node, err := c.Client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -66,7 +66,7 @@ func (c *ClientNodeClient) NodeReady(ctx context.Context, name string) (bool, er
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("读取节点 %s 失败: %w。请确认所用 kubeconfig 有 get nodes 权限，且 apiserver 可达", name, err)
+		return false, fmt.Errorf("failed to read node %s: %w. Confirm the kubeconfig has get nodes permission and the apiserver is reachable", name, err)
 	}
 	ready := false
 	for _, cond := range node.Status.Conditions {
@@ -91,13 +91,13 @@ func (c *ClientNodeClient) NodeReady(ctx context.Context, name string) (bool, er
 // PendingServingCSRs 实现 NodeClient。
 func (c *ClientNodeClient) PendingServingCSRs(ctx context.Context) (int, error) {
 	if c.Client == nil {
-		return 0, fmt.Errorf("没有配置 Kubernetes 客户端，无法查询待审批的 serving CSR")
+		return 0, fmt.Errorf("no Kubernetes client configured; cannot query pending serving CSRs")
 	}
 	list, err := c.Client.CertificatesV1().CertificateSigningRequests().List(ctx, metav1.ListOptions{
 		FieldSelector: "spec.signerName=" + bootstrap.SignerKubeletServing,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("查询 kubelet serving CSR 失败: %w", err)
+		return 0, fmt.Errorf("failed to query kubelet serving CSRs: %w", err)
 	}
 	count := 0
 	for i := range list.Items {

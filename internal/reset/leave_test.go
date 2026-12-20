@@ -101,7 +101,7 @@ func newLeaveHarness(t *testing.T, pods ...*corev1.Pod) *leaveHarness {
 	h.etcd.order = &h.order
 	h.reset = &fakeReset{order: &h.order}
 
-	client.PrependReactor("delete", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+	client.PrependReactor("delete", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		h.order = append(h.order, "node-delete")
 		return false, nil, nil
 	})

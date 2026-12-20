@@ -21,7 +21,7 @@ var tokenIDPattern = regexp.MustCompile(`^[a-z0-9]{6}$`)
 
 // ErrTokenNotFound 表示要撤销的 token 在集群里不存在。
 // 调用方据此给出清晰的"不存在"提示，而不是把 apiserver 的 NotFound 原样抛出。
-var ErrTokenNotFound = fmt.Errorf("join-token: 引导令牌不存在")
+var ErrTokenNotFound = fmt.Errorf("join-token: bootstrap token not found")
 
 // Revoke 撤销一个 bootstrap token：删除 kube-system/bootstrap-token-<id> Secret，
 // 并清理 kube-public/cluster-info 里为它写入的全部按 token JWS 键。留着 JWS 不会让令牌重新生效（鉴权只看 Secret），但会让 cluster-info
@@ -32,7 +32,7 @@ var ErrTokenNotFound = fmt.Errorf("join-token: 引导令牌不存在")
 // 与 kube-controller-manager 并发时会以冲突重试。
 func Revoke(ctx context.Context, client kubernetes.Interface, idOrToken string) error {
 	if client == nil {
-		return fmt.Errorf("join-token: 缺少 Kubernetes 客户端（需要 master 上的 admin kubeconfig）")
+		return fmt.Errorf("join-token: missing Kubernetes client (requires admin kubeconfig on a master)")
 	}
 	id, err := tokenID(idOrToken)
 	if err != nil {
@@ -44,15 +44,15 @@ func Revoke(ctx context.Context, client kubernetes.Interface, idOrToken string) 
 	case apierrors.IsNotFound(err):
 		// Secret 不在：仍然顺手清掉可能残留的 JWS，但要把"不存在"明确告诉操作者。
 		if cleanupErr := removeSignatures(ctx, client, id); cleanupErr != nil {
-			return fmt.Errorf("%w：集群里没有 %s/%s（清理 cluster-info 残留签名也失败: %v）", ErrTokenNotFound, constants.KubeSystemNamespace, secretName, cleanupErr)
+			return fmt.Errorf("%w: %s/%s is not in the cluster (also failed to clean up leftover cluster-info signatures: %v)", ErrTokenNotFound, constants.KubeSystemNamespace, secretName, cleanupErr)
 		}
-		return fmt.Errorf("%w：集群里没有 %s/%s", ErrTokenNotFound, constants.KubeSystemNamespace, secretName)
+		return fmt.Errorf("%w: %s/%s is not in the cluster", ErrTokenNotFound, constants.KubeSystemNamespace, secretName)
 	case err != nil:
-		return fmt.Errorf("删除引导令牌 %s 失败: %w", secretName, err)
+		return fmt.Errorf("failed to delete bootstrap token %s: %w", secretName, err)
 	}
 	if err := removeSignatures(ctx, client, id); err != nil {
 		// 令牌已经失效，JWS 只是残留：不把撤销整体判为失败，但要把残留说出来。
-		return fmt.Errorf("引导令牌 %s 已删除，但清理 cluster-info 里的签名失败（不影响撤销，KCM 稍后也会清理）: %w", secretName, err)
+		return fmt.Errorf("bootstrap token %s was deleted, but cleaning up its signatures in cluster-info failed (revocation still stands; KCM will also clean them up later): %w", secretName, err)
 	}
 	return nil
 }
@@ -65,7 +65,7 @@ func tokenID(idOrToken string) (string, error) {
 	if tokenIDPattern.MatchString(idOrToken) {
 		return idOrToken, nil
 	}
-	return "", fmt.Errorf("无效的 token id %q：应为 6 位小写字母/数字（如 abcdef），或完整的 <id>.<secret>", idOrToken)
+	return "", fmt.Errorf("invalid token id %q: expected 6 lowercase letters/digits (for example abcdef), or the full <id>.<secret>", idOrToken)
 }
 
 // removeSignatures 从 kube-public/cluster-info 删除该令牌的 JWS；
@@ -80,7 +80,7 @@ func removeSignatures(ctx context.Context, client kubernetes.Interface, id strin
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("读取 %s/%s 失败: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
+			return fmt.Errorf("failed to read %s/%s: %w", constants.KubePublicNamespace, constants.ClusterInfoName, err)
 		}
 		_, hasKubeconfig := cm.Data[kubeconfigKey]
 		_, hasClusterID := cm.Data[clusterIDKey]
@@ -92,11 +92,11 @@ func removeSignatures(ctx context.Context, client kubernetes.Interface, id strin
 		if _, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Update(ctx, cm, metav1.UpdateOptions{}); err == nil {
 			return nil
 		} else if !apierrors.IsConflict(err) {
-			return fmt.Errorf("更新 %s 失败: %w", constants.ClusterInfoName, err)
+			return fmt.Errorf("failed to update %s: %w", constants.ClusterInfoName, err)
 		} else {
 			lastErr = err
 		}
 		time.Sleep(time.Duration(i+1) * 200 * time.Millisecond)
 	}
-	return fmt.Errorf("更新 %s 失败（与 kube-controller-manager 反复冲突）: %w", constants.ClusterInfoName, lastErr)
+	return fmt.Errorf("failed to update %s (repeated conflicts with kube-controller-manager): %w", constants.ClusterInfoName, lastErr)
 }

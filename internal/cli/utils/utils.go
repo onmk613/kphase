@@ -6,13 +6,14 @@ import (
 	"io"
 	"strings"
 
-	"github.com/onmk613/kphase/internal/jsonx"
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
+
+	"github.com/onmk613/kphase/internal/jsonx"
 )
 
 // ErrCanceled 是操作者明确拒绝破坏性操作时返回的共享错误。
-var ErrCanceled = errors.New("已取消")
+var ErrCanceled = errors.New("canceled")
 
 // WriteJSON 把值渲染为带缩进的 JSON。
 func WriteJSON(w io.Writer, v any) error {
@@ -66,7 +67,7 @@ func Print(w io.Writer, format string, machine any, human func(io.Writer) error)
 // RequireSubcommand 报告缺少子命令，并给出可执行的示例。
 func RequireSubcommand(cmd *cobra.Command, example string) error {
 	_ = cmd.Help()
-	return fmt.Errorf("%s 需要指定子命令，例如 %s", cmd.CommandPath(), example)
+	return fmt.Errorf("%s requires a subcommand, for example %s", cmd.CommandPath(), example)
 }
 
 // ConfirmOrCancel 是破坏性命令共用的确认入口：--assume-yes/--dry-run 直接放行，

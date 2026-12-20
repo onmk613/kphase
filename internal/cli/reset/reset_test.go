@@ -39,7 +39,7 @@ func TestPurgeFlagAndConflict(t *testing.T) {
 	if err == nil {
 		t.Fatal("--purge 与 --keep-data 必须冲突")
 	}
-	if !strings.Contains(err.Error(), "不能与") {
+	if !strings.Contains(err.Error(), "cannot be combined") {
 		t.Fatalf("错误信息应说明冲突: %v", err)
 	}
 }

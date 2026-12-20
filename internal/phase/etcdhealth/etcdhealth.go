@@ -35,7 +35,7 @@ func (p *Phase) Applies(c *phase.Context) bool {
 // Check 报告 etcd 是否已经健康。
 func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	if err := p.check(ctx, c); err != nil {
-		c.Reporter().Debugf("etcd-health 尚未通过：%v", err)
+		c.Reporter().Debugf("etcd-health check has not passed yet: %v", err)
 		return false, nil
 	}
 	return true, nil
@@ -48,7 +48,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 
 func (p *Phase) check(ctx context.Context, c *phase.Context) error {
 	if c.Cluster == nil {
-		return fmt.Errorf("etcd-health: 缺少集群配置")
+		return fmt.Errorf("etcd-health: cluster configuration is missing")
 	}
 	timeout := p.Timeout
 	if timeout <= 0 {
@@ -59,7 +59,7 @@ func (p *Phase) check(ctx context.Context, c *phase.Context) error {
 
 	client, err := clientFor(c)
 	if err != nil {
-		return fmt.Errorf("外部 etcd 健康检查无法建立客户端（确认 external.caFile/certFile/keyFile 与 endpoints）：%w", err)
+		return fmt.Errorf("external etcd health check could not create a client (check external.caFile/certFile/keyFile and endpoints): %w", err)
 	}
 	return checkHealth(ctx, c, client)
 }
@@ -69,10 +69,10 @@ func checkHealth(ctx context.Context, c *phase.Context, client etcd.API) error {
 	defer func() { _ = client.Close() }()
 	healths, err := client.Health(ctx)
 	if err != nil {
-		return fmt.Errorf("外部 etcd 不健康：读取成员/状态失败: %w", err)
+		return fmt.Errorf("external etcd is unhealthy: failed to read member/status: %w", err)
 	}
 	if len(healths) == 0 {
-		return fmt.Errorf("外部 etcd 不健康：没有可检查的 endpoint")
+		return fmt.Errorf("external etcd is unhealthy: no endpoints to check")
 	}
 	healthy := 0
 	var bad []string
@@ -88,14 +88,14 @@ func checkHealth(ctx context.Context, c *phase.Context, client etcd.API) error {
 		bad = append(bad, msg)
 	}
 	if need := etcd.Quorum(len(healths)); healthy < need {
-		return fmt.Errorf("外部 etcd 不可用，拒绝启动控制面：可达 endpoint %d/%d，不足法定数量 %d（不可达：%s）",
+		return fmt.Errorf("external etcd is unavailable; refusing to start the control plane: %d/%d endpoints reachable, quorum is %d (unreachable: %s)",
 			healthy, len(healths), need, strings.Join(bad, "; "))
 	}
 	if len(bad) > 0 {
-		c.Reporter().Warnf("外部 etcd 有 %d 个 endpoint 不可达但仍有法定数量（%d/%d）：%s", len(bad), healthy, len(healths), strings.Join(bad, "; "))
+		c.Reporter().Warnf("external etcd has %d unreachable endpoints, but quorum is still available (%d/%d): %s", len(bad), healthy, len(healths), strings.Join(bad, "; "))
 		return nil
 	}
-	c.Reporter().Infof("外部 etcd 健康：%d 个 endpoint 全部通过", len(healths))
+	c.Reporter().Infof("external etcd is healthy: all %d endpoints passed", len(healths))
 	return nil
 }
 

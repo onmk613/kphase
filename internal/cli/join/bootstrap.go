@@ -30,7 +30,7 @@ func loadClusterForJoin(opts *options.GlobalOptions, join *clusterconfig.JoinSec
 	}
 	if opts.ConfigPath == "" {
 		if _, exists := opts.ClusterConfigPath(); !exists {
-			return nil, fmt.Errorf("join 需要 cluster.yaml：请用 -f 指定配置文件")
+			return nil, fmt.Errorf("join requires cluster.yaml: specify the configuration file with -f")
 		}
 	}
 	cluster, err := opts.LoadCluster()
@@ -74,7 +74,7 @@ func loadClusterForJoin(opts *options.GlobalOptions, join *clusterconfig.JoinSec
 //   - 新增 worker 必须给 --address。
 func applyJoinIdentity(cluster *clusterconfig.Cluster, tokenRole clusterconfig.Role, id identityFlags) (*clusterconfig.Cluster, error) {
 	if cluster == nil {
-		return nil, fmt.Errorf("join: 集群配置为空")
+		return nil, fmt.Errorf("join: cluster configuration is empty")
 	}
 	if !id.any() {
 		return cluster, nil
@@ -91,24 +91,24 @@ func applyJoinIdentity(cluster *clusterconfig.Cluster, tokenRole clusterconfig.R
 			}
 		}
 		if len(matched) != 1 {
-			return nil, fmt.Errorf("地址 %s 在 cluster.yaml 中没有唯一匹配的节点；请同时用 --name 指定新 worker 名或核对地址", address)
+			return nil, fmt.Errorf("address %s does not uniquely match a node in cluster.yaml; also pass --name to name a new worker or check the address", address)
 		}
 		name = matched[0]
 	}
 	if name == "" {
-		return nil, fmt.Errorf("join: --address 未匹配到现有节点，新增 worker 需要同时给 --name")
+		return nil, fmt.Errorf("join: --address did not match an existing node; adding a new worker also requires --name")
 	}
 	if existing, ok := cluster.Cluster.Hosts.FindHost(name); ok {
 		if address != "" && strings.TrimSpace(existing.Address) != address {
-			return nil, fmt.Errorf("--address %s 与 cluster.yaml 中节点 %s 的地址 %s 不一致；请修改 cluster.yaml 后再 join", address, name, existing.Address)
+			return nil, fmt.Errorf("--address %s does not match address %s of node %s in cluster.yaml; update cluster.yaml before joining", address, existing.Address, name)
 		}
 		return finalizeJoinCluster(cluster, name)
 	}
 	if tokenRole != clusterconfig.RoleWorker {
-		return nil, fmt.Errorf("master 节点 %s 必须预先在 cluster.yaml 的 cluster.hosts 中定义（含 master 角色）；不能用 --name/--address 动态新增", name)
+		return nil, fmt.Errorf("master node %s must be predefined in cluster.hosts in cluster.yaml (with the master role); it cannot be added dynamically with --name/--address", name)
 	}
 	if address == "" {
-		return nil, fmt.Errorf("新 worker %s 需要 --address", name)
+		return nil, fmt.Errorf("new worker %s requires --address", name)
 	}
 	cluster.Cluster.Hosts = append(cluster.Cluster.Hosts, clusterconfig.Host{
 		Name: name, Address: address, Roles: []clusterconfig.Role{clusterconfig.RoleWorker},
@@ -120,11 +120,11 @@ func finalizeJoinCluster(cluster *clusterconfig.Cluster, name string) (*clusterc
 	clusterconfig.SetDefaults(cluster)
 	res := clusterconfig.Validate(cluster)
 	if err := res.Err(); err != nil {
-		return nil, fmt.Errorf("join 身份配置不合法: %w", err)
+		return nil, fmt.Errorf("invalid join identity configuration: %w", err)
 	}
 	cluster.Warnings = append([]string(nil), res.Warnings...)
 	if strings.TrimSpace(name) == "" {
-		return nil, fmt.Errorf("join: 节点名为空")
+		return nil, fmt.Errorf("join: node name is empty")
 	}
 	return cluster, nil
 }

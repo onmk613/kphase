@@ -19,7 +19,7 @@ func TestPhaseCheckDetectsConfigDrift(t *testing.T) {
 	installDir := filepath.Join(root, "usr", "local", "bin")
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, output.Discard())
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	svc := newPhaseServices("containerd")
 
 	p := &Phase{
@@ -48,7 +48,7 @@ func TestRuntimeCheckDetectsUnitDriftAndPendingRestart(t *testing.T) {
 	installDir := filepath.Join(root, "usr", "local", "bin")
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, output.Discard())
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	svc := newPhaseServices()
 	p := &Phase{
 		ProviderFactory: func(*phase.Context) (kphaseruntime.Provider, error) { return fp, nil },

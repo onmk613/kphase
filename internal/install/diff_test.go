@@ -31,7 +31,7 @@ func TestShortLineDiffShowsChangedRange(t *testing.T) {
 	for _, line := range lines {
 		joined += line + "\n"
 	}
-	for _, wantPart := range []string{"- old", "+ new", "@@ 第 3 行"} {
+	for _, wantPart := range []string{"- old", "+ new", "@@ from line 3"} {
 		if !strings.Contains(joined, wantPart) {
 			t.Fatalf("diff 缺少 %q:\n%s", wantPart, joined)
 		}

@@ -164,7 +164,7 @@ func TestAddLearnerThenPromoteSequence(t *testing.T) {
 	if sim.promoteCalls != 1 {
 		t.Fatalf("MemberPromote called %d times, want 1", sim.promoteCalls)
 	}
-	if !rep.containsWarn("偶数") {
+	if !rep.containsWarn("even") {
 		t.Errorf("偶数成员应给出警告，got: %s", rep.all())
 	}
 }
@@ -179,7 +179,7 @@ func TestAddLearnerWarnsOnEvenButDoesNotRefuse(t *testing.T) {
 	if _, err := c.AddLearner(context.Background(), "m3", []string{"https://10.0.0.3:2380"}); err != nil {
 		t.Fatalf("AddLearner on even cluster must warn, not fail: %v", err)
 	}
-	if !rep.containsWarn("偶数") {
+	if !rep.containsWarn("even") {
 		t.Errorf("even member count must warn: %s", rep.all())
 	}
 }
@@ -239,7 +239,7 @@ func TestCanRemoveMemberQuorumCases(t *testing.T) {
 		sim := newSim(simMember{id: 1, name: "m1", healthy: true})
 		c := newSimClient(t, sim, nil)
 		err := c.CanRemoveMember(ctx, 1)
-		if err == nil || !strings.Contains(err.Error(), "最后一个投票成员") {
+		if err == nil || !strings.Contains(err.Error(), "last voting member") {
 			t.Fatalf("err = %v, want 拒绝移除最后一个成员", err)
 		}
 		if err := c.CanRemoveMember(ctx, 1); err == nil {
@@ -257,7 +257,7 @@ func TestCanRemoveMemberQuorumCases(t *testing.T) {
 		if err := c.CanRemoveMember(ctx, 2); err != nil {
 			t.Fatalf("两成员移除一个应允许：%v", err)
 		}
-		if !rep.containsWarn("1 个投票成员") {
+		if !rep.containsWarn("one voting member") {
 			t.Errorf("移除后只剩一个成员必须告警：%s", rep.all())
 		}
 	})
@@ -273,7 +273,7 @@ func TestCanRemoveMemberQuorumCases(t *testing.T) {
 		if err := c.CanRemoveMember(ctx, 3); err != nil {
 			t.Fatalf("三成员移除一个应允许：%v", err)
 		}
-		if !rep.containsWarn("偶数") {
+		if !rep.containsWarn("even") {
 			t.Errorf("移除后两个成员（偶数）应告警：%s", rep.all())
 		}
 	})
@@ -289,7 +289,7 @@ func TestCanRemoveMemberQuorumCases(t *testing.T) {
 		if err == nil {
 			t.Fatal("移除健康成员会让剩余健康成员只剩 1 个，必须拒绝")
 		}
-		if !strings.Contains(err.Error(), "健康") {
+		if !strings.Contains(err.Error(), "healthy") {
 			t.Fatalf("错误信息应说明健康成员不足：%v", err)
 		}
 	})
@@ -407,12 +407,12 @@ func TestAddLearnerTooManyLearnersHint(t *testing.T) {
 	if err == nil {
 		t.Fatal("too many learners 必须失败")
 	}
-	for _, want := range []string{"同一时刻只允许一个 learner", "unnamed-2", "etcdctl member remove 2"} {
+	for _, want := range []string{"allows only one learner at a time", "unnamed-2", "etcdctl member remove 2"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("错误应包含 %q：%v", want, err)
 		}
 	}
-	if strings.Contains(err.Error(), "确认集群健康") {
+	if strings.Contains(err.Error(), "confirm the cluster is healthy") {
 		t.Errorf("不应退回泛泛的提示：%v", err)
 	}
 }

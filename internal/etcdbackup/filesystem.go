@@ -30,7 +30,7 @@ func NewOSFileSystem() FileSystem { return OSFileSystem{} }
 func (OSFileSystem) Stat(path string) (os.FileInfo, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, fmt.Errorf("访问 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to access %s: %w", path, err)
 	}
 	return info, nil
 }
@@ -38,7 +38,7 @@ func (OSFileSystem) Stat(path string) (os.FileInfo, error) {
 // Rename 实现 FileSystem。
 func (OSFileSystem) Rename(oldpath, newpath string) error {
 	if err := os.Rename(oldpath, newpath); err != nil {
-		return fmt.Errorf("把 %s 改名为 %s 失败: %w", oldpath, newpath, err)
+		return fmt.Errorf("failed to rename %s to %s: %w", oldpath, newpath, err)
 	}
 	return nil
 }
@@ -46,7 +46,7 @@ func (OSFileSystem) Rename(oldpath, newpath string) error {
 // Chmod 实现 FileSystem。
 func (OSFileSystem) Chmod(path string, mode os.FileMode) error {
 	if err := os.Chmod(path, mode); err != nil {
-		return fmt.Errorf("设置 %s 权限为 %04o 失败: %w", path, mode, err)
+		return fmt.Errorf("failed to set permissions on %s to %04o: %w", path, mode, err)
 	}
 	return nil
 }

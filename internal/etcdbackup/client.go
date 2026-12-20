@@ -63,7 +63,7 @@ type clientV3 struct {
 // 端点与 TLS 三件套的语义仍来自 internal/etcd（Provider.ClientConfig）。
 func NewClientV3(cfg etcd.Config) (SnapshotClient, error) {
 	if len(cfg.Endpoints) == 0 {
-		return nil, errors.New("etcd: endpoint 列表为空：堆叠 etcd 需要 master 角色")
+		return nil, errors.New("etcd: endpoint list is empty: stacked etcd requires the master role")
 	}
 	dial := cfg.DialTimeout
 	if dial <= 0 {
@@ -79,7 +79,7 @@ func NewClientV3(cfg etcd.Config) (SnapshotClient, error) {
 		TLS:         tlsCfg,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("构造 etcd 客户端失败（endpoints %v）：%w；确认 etcd 已启动、证书与端口 2379 可达", cfg.Endpoints, err)
+		return nil, fmt.Errorf("failed to build etcd client (endpoints %v): %w; verify etcd is running, the certificates are readable, and port 2379 is reachable", cfg.Endpoints, err)
 	}
 	return &clientV3{cli: cli, endpoint: cfg.Endpoints[0]}, nil
 }
@@ -94,7 +94,7 @@ func clientTLS(files etcd.TLSFiles) (*tls.Config, error) {
 func (c *clientV3) Status(ctx context.Context) (MemberStatus, error) {
 	resp, err := c.cli.Status(ctx, c.endpoint)
 	if err != nil {
-		return MemberStatus{}, fmt.Errorf("读取本机 etcd 状态（%s）失败：%w；确认 etcd.service 已启动且 /etc/kubernetes/pki/etcd 的证书可读", c.endpoint, err)
+		return MemberStatus{}, fmt.Errorf("failed to read local etcd status (%s): %w; verify etcd.service is running and the certificates under /etc/kubernetes/pki/etcd are readable", c.endpoint, err)
 	}
 	st := MemberStatus{Version: resp.Version, RaftIndex: resp.RaftIndex}
 	if resp.Header != nil {
@@ -115,7 +115,7 @@ func (c *clientV3) Healthy(ctx context.Context) error {
 		if strings.Contains(strings.ToLower(err.Error()), "permission denied") {
 			return nil
 		}
-		return fmt.Errorf("etcd 线性一致读失败（本机可能失去 quorum 或严重落后）: %w", err)
+		return fmt.Errorf("etcd linearizable read failed (this member may have lost quorum or is far behind): %w", err)
 	}
 	return nil
 }
@@ -124,10 +124,10 @@ func (c *clientV3) Healthy(ctx context.Context) error {
 func (c *clientV3) Snapshot(ctx context.Context) (*SnapshotStream, error) {
 	sr, err := c.cli.Maintenance.SnapshotWithVersion(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("打开快照流（%s）失败：%w；确认 etcd.service 健康（journalctl -u etcd）", c.endpoint, err)
+		return nil, fmt.Errorf("failed to open snapshot stream (%s): %w; verify etcd.service is healthy (journalctl -u etcd)", c.endpoint, err)
 	}
 	if sr == nil || sr.Snapshot == nil {
-		return nil, fmt.Errorf("etcd 返回了空的快照流（%s）", c.endpoint)
+		return nil, fmt.Errorf("etcd returned an empty snapshot stream (%s)", c.endpoint)
 	}
 	return &SnapshotStream{Version: sr.Version, Body: sr.Snapshot}, nil
 }

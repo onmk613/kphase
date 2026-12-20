@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/onmk613/kphase/internal/render"
-
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -13,6 +11,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
+
+	"github.com/onmk613/kphase/internal/render"
 )
 
 // adapter 把一个 kind 的 CRUD 收敛为闭包；所有 kind 共用同一套
@@ -99,7 +99,7 @@ func reconcileImmutableFields(desired, live metav1.Object) error {
 	}
 	if svc.Spec.ClusterIP != "" && liveSvc.Spec.ClusterIP != "" && svc.Spec.ClusterIP != liveSvc.Spec.ClusterIP {
 		return fmt.Errorf(
-			"service %s/%s 的 clusterIP 不可变（期望 %s，集群里是 %s）：请先删除该 service 后重跑，或把配置改回原值",
+			"service %s/%s clusterIP is immutable (expected %s, cluster has %s): delete the service and rerun, or change the configuration back to its previous value",
 			svc.Namespace, svc.Name, svc.Spec.ClusterIP, liveSvc.Spec.ClusterIP)
 	}
 	svc.Spec.ClusterIP = liveSvc.Spec.ClusterIP
@@ -176,14 +176,14 @@ func CheckAll(ctx context.Context, client kubernetes.Interface, objects []render
 	for _, o := range objects {
 		found, matched, err := matchesDetailed(ctx, client, o)
 		if err != nil {
-			return nil, fmt.Errorf("检查 %s 失败: %w", o.Ref(), err)
+			return nil, fmt.Errorf("failed to check %s: %w", o.Ref(), err)
 		}
 		if matched {
 			continue
 		}
-		reason := "内容不一致"
+		reason := "content mismatch"
 		if !found {
-			reason = "不存在"
+			reason = "not found"
 		}
 		drifted = append(drifted, DriftedObject{Object: o, Reason: reason})
 	}
@@ -219,7 +219,7 @@ func newAdapter[T any](api resourceClient[T]) adapter {
 		create: func(ctx context.Context, obj metav1.Object) error {
 			typed, ok := any(obj).(*T)
 			if !ok {
-				return fmt.Errorf("对象类型不匹配：期望 *%T，实际 %T", new(T), obj)
+				return fmt.Errorf("object type mismatch: expected *%T, got %T", new(T), obj)
 			}
 			_, err := api.Create(ctx, typed, metav1.CreateOptions{})
 			return err
@@ -227,7 +227,7 @@ func newAdapter[T any](api resourceClient[T]) adapter {
 		update: func(ctx context.Context, obj metav1.Object) error {
 			typed, ok := any(obj).(*T)
 			if !ok {
-				return fmt.Errorf("对象类型不匹配：期望 *%T，实际 %T", new(T), obj)
+				return fmt.Errorf("object type mismatch: expected *%T, got %T", new(T), obj)
 			}
 			_, err := api.Update(ctx, typed, metav1.UpdateOptions{})
 			return err
@@ -242,7 +242,7 @@ func newAdapter[T any](api resourceClient[T]) adapter {
 func asObject[T any](obj *T) (metav1.Object, error) {
 	out, ok := any(obj).(metav1.Object)
 	if !ok {
-		return nil, fmt.Errorf("类型 %T 不是 Kubernetes 对象", obj)
+		return nil, fmt.Errorf("type %T is not a Kubernetes object", obj)
 	}
 	return out, nil
 }
@@ -251,7 +251,7 @@ func asObject[T any](obj *T) (metav1.Object, error) {
 func decodeObject[T any](kind string, data []byte) (metav1.Object, error) {
 	obj := new(T)
 	if err := yaml.Unmarshal(data, obj); err != nil {
-		return nil, fmt.Errorf("解析 %s 失败：%w", kind, err)
+		return nil, fmt.Errorf("failed to parse %s: %w", kind, err)
 	}
 	return asObject(obj)
 }
@@ -305,7 +305,7 @@ var objectRegistry = map[string]registration{
 func adapterFor(client kubernetes.Interface, kind, ns string) (adapter, error) {
 	reg, ok := objectRegistry[kind]
 	if !ok {
-		return adapter{}, fmt.Errorf("不支持的集群对象类型 %s", kind)
+		return adapter{}, fmt.Errorf("unsupported cluster object type %s", kind)
 	}
 	return reg.adapter(client, ns)
 }
@@ -314,7 +314,7 @@ func adapterFor(client kubernetes.Interface, kind, ns string) (adapter, error) {
 func decodeByKind(kind string, data []byte) (metav1.Object, error) {
 	reg, ok := objectRegistry[kind]
 	if !ok {
-		return nil, fmt.Errorf("不支持的集群对象类型 %s", kind)
+		return nil, fmt.Errorf("unsupported cluster object type %s", kind)
 	}
 	return reg.decode(data)
 }

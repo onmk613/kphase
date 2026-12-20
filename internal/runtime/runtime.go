@@ -273,10 +273,10 @@ func isExecutableFile(target string) bool {
 func checkBinary(installDir string, b Binary) error {
 	target := LinkPath(installDir, b.Name)
 	if _, err := os.Lstat(target); err != nil {
-		return fmt.Errorf("%s 未安装：%w", b.Name, err)
+		return fmt.Errorf("%s is not installed: %w", b.Name, err)
 	}
 	if !isExecutableFile(target) {
-		return fmt.Errorf("%s 不是真实可执行文件（%s）", b.Name, target)
+		return fmt.Errorf("%s is not a regular executable file (%s)", b.Name, target)
 	}
 	return nil
 }
@@ -295,10 +295,10 @@ func installBinary(installDir string, b Binary, src string) (bool, error) {
 func copyExecutable(src, dst string) (written bool, err error) {
 	info, err := os.Stat(src)
 	if err != nil {
-		return false, fmt.Errorf("读取物料 %s 失败：%w", src, err)
+		return false, fmt.Errorf("failed to read artifact %s: %w", src, err)
 	}
 	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("物料 %s 不是普通文件", src)
+		return false, fmt.Errorf("artifact %s is not a regular file", src)
 	}
 	// 目标位置若是软链，必须替换成真实文件；不能因为内容相同就跳过。
 	// 内容与权限都一致（sameContent）才跳过，因此旧版本装成 0700/0644 的二进制
@@ -307,7 +307,7 @@ func copyExecutable(src, dst string) (written bool, err error) {
 		return false, nil
 	}
 	if err := fsutil.CopyFileStreaming(src, dst, 0o755); err != nil {
-		return false, fmt.Errorf("写入 %s 失败：%w", dst, err)
+		return false, fmt.Errorf("failed to write %s: %w", dst, err)
 	}
 	return true, nil
 }

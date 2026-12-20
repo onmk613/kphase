@@ -24,9 +24,6 @@ func normalizeConfig(cfg clientcmdapi.Config) clientcmdapi.Config {
 			c.Extensions = nil
 		}
 	}
-	if len(cfg.Preferences.Extensions) == 0 {
-		cfg.Preferences.Extensions = nil
-	}
 	return cfg
 }
 

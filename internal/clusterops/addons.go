@@ -344,15 +344,15 @@ func MergeCorefile(existing, managed string) (string, error) {
 			return managed, nil
 		}
 		if declaresManagedZone(user) {
-			return "", fmt.Errorf("现有 Corefile 已有 .:53 区块但没有 %q 标记：拒绝合并（会产生重复 zone）。"+
-				"请手工把 kphase 受管段包进 BEGIN/END 标记，或移走现有 Corefile 后重跑 addon", CoreDNSBlockBegin)
+			return "", fmt.Errorf("existing Corefile already defines a .:53 block but is missing the %q marker: refusing to merge (this would create a duplicate zone); "+
+				"wrap the kphase-managed section in BEGIN/END markers by hand, or move the existing Corefile aside and rerun the addon", CoreDNSBlockBegin)
 		}
 		return managed + "\n" + user + "\n", nil
 	case begins == 1 && ends == 1:
 		begin := strings.Index(existing, CoreDNSBlockBegin)
 		end := strings.Index(existing, CoreDNSBlockEnd)
 		if end < begin {
-			return "", fmt.Errorf("解析 Corefile 失败：%q 在 %q 之前，标记顺序错误，拒绝合并", CoreDNSBlockEnd, CoreDNSBlockBegin)
+			return "", fmt.Errorf("failed to parse Corefile: %q comes before %q; markers are out of order, refusing to merge", CoreDNSBlockEnd, CoreDNSBlockBegin)
 		}
 		before := existing[:begin]
 		after := strings.TrimPrefix(existing[end+len(CoreDNSBlockEnd):], "\n")
@@ -360,13 +360,13 @@ func MergeCorefile(existing, managed string) (string, error) {
 		// server block 挪到标记外之后产出"zone already defined"，CoreDNS 起不来。
 		for _, part := range []string{before, after} {
 			if declaresManagedZone(part) {
-				return "", fmt.Errorf("现有 Corefile 在 %q 标记之外另有 .:53 区块：拒绝合并（会产生重复 zone）。"+
-					"请把该区块移进受管区块或删除后重跑 addon", CoreDNSBlockBegin)
+				return "", fmt.Errorf("existing Corefile defines another .:53 block outside the %q marker: refusing to merge (this would create a duplicate zone); "+
+					"move that block inside the managed section or delete it, then rerun the addon", CoreDNSBlockBegin)
 			}
 		}
 		return before + managed + after, nil
 	default:
-		return "", fmt.Errorf("解析 Corefile 失败：受管区块标记不完整（BEGIN=%d，END=%d），拒绝合并，请手工修复后重跑 addon", begins, ends)
+		return "", fmt.Errorf("failed to parse Corefile: incomplete managed block markers (BEGIN=%d, END=%d); refusing to merge; fix them by hand and rerun the addon", begins, ends)
 	}
 }
 
@@ -384,7 +384,7 @@ func declaresManagedZone(corefile string) bool {
 // All 返回集群配置中启用的 addon。
 func All(cfg *clusterconfig.Cluster, images map[string]string) ([]CoreDNS, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("addons: 缺少集群配置")
+		return nil, fmt.Errorf("addons: missing cluster configuration")
 	}
 	var out []CoreDNS
 	if enabled(cfg.Addons.CoreDNS.Enabled) {

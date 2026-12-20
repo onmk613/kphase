@@ -31,7 +31,7 @@ func CheckExpiration(opts Options) ([]CertStatus, error) {
 	warnBefore := opts.warnBefore()
 	exp := newExpectations(opts.Paths)
 	// 非 nil 空切片：JSON 输出必须是 []，而不是 null。
-	scanned := []CertStatus{}
+	var scanned []CertStatus
 
 	dirs := []struct {
 		path   string
@@ -43,7 +43,7 @@ func CheckExpiration(opts Options) ([]CertStatus, error) {
 	for _, dir := range dirs {
 		matches, err := filepath.Glob(filepath.Join(dir.path, "*.crt"))
 		if err != nil {
-			return nil, fmt.Errorf("扫描 %s 失败: %w", dir.path, err)
+			return nil, fmt.Errorf("failed to scan %s: %w", dir.path, err)
 		}
 		sort.Strings(matches)
 		for _, p := range matches {
@@ -53,7 +53,7 @@ func CheckExpiration(opts Options) ([]CertStatus, error) {
 
 	kubeconfigs, err := filepath.Glob(filepath.Join(opts.Paths.Kubernetes(), "*.conf"))
 	if err != nil {
-		return nil, fmt.Errorf("扫描 kubeconfig 失败: %w", err)
+		return nil, fmt.Errorf("failed to scan kubeconfigs: %w", err)
 	}
 	sort.Strings(kubeconfigs)
 	for _, kc := range kubeconfigs {
@@ -69,7 +69,7 @@ func CheckExpiration(opts Options) ([]CertStatus, error) {
 func statusOfFile(path, name, source, kubeconfig string, now time.Time, warnBefore time.Duration) []CertStatus {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return []CertStatus{{Path: path, Name: name, Source: source, kubeconfig: kubeconfig, Error: fmt.Sprintf("读取失败: %v", err)}}
+		return []CertStatus{{Path: path, Name: name, Source: source, kubeconfig: kubeconfig, Error: fmt.Sprintf("failed to read: %v", err)}}
 	}
 	return statusOfBytes(path, name, source, kubeconfig, data, now, warnBefore)
 }
@@ -239,13 +239,13 @@ func (e *expectations) checkClientRef(confBase string, managed bool, expectPath,
 		got := statuses[0].fingerprint
 		switch {
 		case want == "":
-			return markMismatch(statuses, fmt.Sprintf("%s 内嵌客户端证书，但 %s 不存在或无法解析", confBase, expectPath))
+			return markMismatch(statuses, fmt.Sprintf("%s embeds a client certificate, but %s is missing or cannot be parsed", confBase, expectPath))
 		case got != "" && got != want:
-			return markMismatch(statuses, fmt.Sprintf("%s 内嵌的客户端证书与 %s 不一致", confBase, expectPath))
+			return markMismatch(statuses, fmt.Sprintf("%s embeds a client certificate that does not match %s", confBase, expectPath))
 		}
 		return statuses
 	default:
-		return markMismatch(statuses, fmt.Sprintf("%s 引用 %s，kphase 期望 %s", confBase, actual, expectPath))
+		return markMismatch(statuses, fmt.Sprintf("%s references %s; kphase expects %s", confBase, actual, expectPath))
 	}
 }
 
@@ -256,7 +256,7 @@ func (e *expectations) checkCARef(confBase string, statuses []CertStatus) []Cert
 		return statuses
 	}
 	if got := statuses[0].fingerprint; got != "" && got != want {
-		return markMismatch(statuses, fmt.Sprintf("%s 的集群 CA 与 %s 不一致", confBase, e.caPath))
+		return markMismatch(statuses, fmt.Sprintf("the cluster CA in %s does not match %s", confBase, e.caPath))
 	}
 	return statuses
 }
@@ -320,7 +320,7 @@ func mergeStatus(target *CertStatus, src CertStatus) {
 	case target.Mismatch == "":
 		target.Mismatch = src.Mismatch
 	case !strings.Contains(target.Mismatch, src.Mismatch):
-		target.Mismatch += "；" + src.Mismatch
+		target.Mismatch += "; " + src.Mismatch
 	}
 }
 
@@ -365,7 +365,7 @@ func humanDuration(d time.Duration) string {
 		text = fmt.Sprintf("%ds", int(d.Seconds()))
 	}
 	if negative {
-		return text + "（已过期）"
+		return text + " (expired)"
 	}
 	return text
 }
@@ -385,13 +385,13 @@ func Expiring(items []CertStatus) []CertStatus {
 // FormatRemaining 是 CLI 表格用的小工具。
 func FormatRemaining(status CertStatus) string {
 	if status.Error != "" {
-		return "读取失败"
+		return "failed to read"
 	}
 	if status.Expired {
 		return strings.TrimSpace(status.Remaining)
 	}
 	if status.Warn {
-		return status.Remaining + "（告警）"
+		return status.Remaining + " (warning)"
 	}
 	return status.Remaining
 }

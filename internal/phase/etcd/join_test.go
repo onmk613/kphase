@@ -24,7 +24,7 @@ func TestJoinAddsLearnerWaitsForCatchUpAndPromotes(t *testing.T) {
 	api.membersFn = func(context.Context) ([]etcdapi.Member, error) {
 		return append([]etcdapi.Member(nil), members...), nil
 	}
-	api.addFn = func(_ context.Context, name string, peerURLs []string) (uint64, error) {
+	api.addFn = func(_ context.Context, _ string, peerURLs []string) (uint64, error) {
 		if len(peerURLs) != 1 || peerURLs[0] != "https://10.0.0.2:2380" {
 			t.Errorf("AddLearner peerURLs = %v", peerURLs)
 		}
@@ -110,7 +110,7 @@ func TestJoinSkipsAddWhenMemberAlreadyVoting(t *testing.T) {
 	api.membersFn = func(context.Context) ([]etcdapi.Member, error) {
 		return []etcdapi.Member{memberHealthy(1, "m1"), memberHealthy(2, "m2")}, nil
 	}
-	api.statusFn = func(ctx context.Context, ep string) (etcdapi.Status, error) {
+	api.statusFn = func(_ context.Context, ep string) (etcdapi.Status, error) {
 		return etcdapi.Status{Endpoint: ep, Healthy: true, MemberID: 2, RaftIndex: 100}, nil
 	}
 	pc, _ := newPhaseContext(t, cluster, &hosts[1], clock)
@@ -156,7 +156,7 @@ func TestJoinCatchUpTimeoutIsBounded(t *testing.T) {
 	if err == nil {
 		t.Fatal("追平超时必须返回错误")
 	}
-	if !strings.Contains(err.Error(), "超时") {
+	if !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("err = %v", err)
 	}
 	statusCalls := 0
@@ -184,7 +184,7 @@ func TestJoinRefusesWhenNodeNotInConfiguration(t *testing.T) {
 	p := testPhase(modeJoin, &fakeAPI{}, newFakeLocal(), &fakeServices{}, clock)
 	p.ProviderFactory = func(*phase.Context) (etcdapi.Provider, error) { return stub, nil }
 	err := p.Run(context.Background(), pc)
-	if err == nil || !strings.Contains(err.Error(), "不在集群配置") {
+	if err == nil || !strings.Contains(err.Error(), "not among the etcd members") {
 		t.Fatalf("err = %v, want 拒绝非配置成员", err)
 	}
 }
@@ -204,7 +204,7 @@ func TestJoinFailureRollsBackLearner(t *testing.T) {
 		members = append(members, etcdapi.Member{ID: 2, PeerURLs: peerURLs, IsLearner: true})
 		return 2, nil
 	}
-	api.removeFn = func(_ context.Context, id uint64) error {
+	api.removeFn = func(_ context.Context, _ uint64) error {
 		members = members[:len(members)-1]
 		return nil
 	}
@@ -268,7 +268,7 @@ func TestJoinRefusesWhenDataDirMissingButMemberVoting(t *testing.T) {
 	p := testPhase(modeJoin, api, newFakeLocal(), &fakeServices{}, clock)
 
 	err := p.Run(context.Background(), pc)
-	if err == nil || !strings.Contains(err.Error(), "etcdctl member remove 2") || !strings.Contains(err.Error(), "数据目录") {
+	if err == nil || !strings.Contains(err.Error(), "etcdctl member remove 2") || !strings.Contains(err.Error(), "data directory") {
 		t.Fatalf("err = %v，要求提示先移除同名投票成员", err)
 	}
 	for _, call := range api.Calls() {
@@ -338,7 +338,7 @@ func TestJoinAfterBootstrapKeepsRenderedFile(t *testing.T) {
 	api.membersFn = func(context.Context) ([]etcdapi.Member, error) {
 		return []etcdapi.Member{memberHealthy(1, "m1"), memberHealthy(2, "m2")}, nil
 	}
-	api.statusFn = func(ctx context.Context, ep string) (etcdapi.Status, error) {
+	api.statusFn = func(_ context.Context, ep string) (etcdapi.Status, error) {
 		return etcdapi.Status{Endpoint: ep, Healthy: true, MemberID: 2, RaftIndex: 50}, nil
 	}
 	local := newFakeLocal(constants.EtcdDataDir + "/member/snap/db")

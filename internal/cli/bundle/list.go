@@ -57,38 +57,39 @@ func newListCmd(opts *options.GlobalOptions) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "list [<archive>]",
-		Short: "列出物料计划或归档内容（二进制 + 镜像）",
-		Long: `无参数时按 BOM/cluster.yaml 列出组件二进制与镜像，并标记本地物料库是否已具备；
-带归档参数时只读 meta.json，不解包、不写文件。
+		Short: "List the artifact plan or archive contents (binaries + images)",
+		Long: `Without an argument, list component binaries and images from the BOM/cluster.yaml and show whether the local
+artifact store already has them; with an archive argument, read meta.json only (no extraction, no writes).
 
-二进制行显示物料内路径，镜像行显示完整引用（tag）；两者用 kind 区分，
-不再需要 --images。一个归档只包含一个架构，平台由顶层“平台”字段说明，不再逐行重复。
---category 按组件类别过滤（镜像跟随其组件类别）。
-计划模式和 pack 使用同一套来源：-f cluster.yaml 控制版本覆盖，
---bom 替换组件列表与获取 URL。
-默认目标 linux/amd64（与 pack 一致）；一次只列一个架构。`,
+Binary rows show the path inside the bundle; image rows show the full reference (tag); kind distinguishes them,
+so --images is no longer needed. An archive contains one architecture only; the platform is shown once in the
+top-level "platform" field instead of on every row.
+--category filters by component category (images follow their component category).
+Plan mode uses the same sources as pack: -f cluster.yaml controls version overrides, --bom replaces the component
+list and download URLs.
+The default target is linux/amd64 (same as pack); only one architecture is listed at a time.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if category != "" && !bom.CategoryValid(category) {
-				return fmt.Errorf("未知类别 %q：可用 %s", category, strings.Join(bom.CategoryNames(), ", "))
+				return fmt.Errorf("unknown category %q: valid values are %s", category, strings.Join(bom.CategoryNames(), ", "))
 			}
 			if len(args) == 1 {
 				for _, name := range []string{"arch", "bom"} {
 					if cmd.Flags().Changed(name) {
-						return fmt.Errorf("归档模式不支持 --%s（只读 meta.json；计划模式才需要它）", name)
+						return fmt.Errorf("archive mode does not support --%s (only meta.json is read; plan mode needs it)", name)
 					}
 				}
 				if cmd.Flags().Changed("config") {
-					return fmt.Errorf("归档模式不支持 -f/--config（只读 meta.json）")
+					return fmt.Errorf("archive mode does not support -f/--config (only meta.json is read)")
 				}
 				return runListArchive(cmd, opts, args[0], category)
 			}
 			return runListPlan(cmd, opts, category, arch, bomPath)
 		},
 	}
-	cmd.Flags().StringVar(&category, "category", "", "只列出某个类别（k8s/etcd/runtime/cni/network/addon/lb/image）")
-	cmd.Flags().StringVar(&arch, "arch", "", "目标架构（默认 linux/amd64，与 pack 一致；一次一个）")
-	cmd.Flags().StringVar(&bomPath, "bom", "", "覆盖内置 BOM（自定义发行版/测试）")
+	cmd.Flags().StringVar(&category, "category", "", "list only one category (k8s/etcd/runtime/cni/network/addon/lb/image)")
+	cmd.Flags().StringVar(&arch, "arch", "", "target architecture (default linux/amd64, same as pack; one at a time)")
+	cmd.Flags().StringVar(&bomPath, "bom", "", "override the built-in BOM (custom distributions/tests)")
 	return options.Add(cmd, opts, options.ConfigFlag|options.OutputFlag|options.DataDirFlag)
 }
 
@@ -168,7 +169,7 @@ func runListPlan(cmd *cobra.Command, opts *options.GlobalOptions, category, arch
 		return err
 	}
 	if !cfgExists {
-		opts.ReporterOrDiscard().Warnf("未找到 cluster.yaml，按 BOM 的默认版本列出")
+		opts.ReporterOrDiscard().Warnf("cluster.yaml not found; listing the default versions from the BOM")
 	}
 	arch, err := resolveArch(b, archFlag)
 	if err != nil {
@@ -311,9 +312,9 @@ func printListView(out io.Writer, output string, view *listView) error {
 		fields := map[string]string{
 			"release":    view.Release,
 			"kubernetes": view.Kubernetes,
-			"平台":         joinPlatform(view.OS, view.Arch),
-			"位置":         view.Dir,
-			"可用":         term.YesNo(view.Installed),
+			"platform":   joinPlatform(view.OS, view.Arch),
+			"location":   view.Dir,
+			"available":  term.YesNo(view.Installed),
 		}
 		_, _ = fmt.Fprint(w, term.KeyValuesAligned(fields))
 		rows := make([][]string, 0, len(view.Items))
@@ -344,9 +345,9 @@ func statusLabel(s string) string {
 	case "ok":
 		return "✓"
 	case "missing":
-		return "缺失"
+		return "missing"
 	case "unlisted":
-		return "不在 meta"
+		return "not in meta"
 	default:
 		return "-"
 	}

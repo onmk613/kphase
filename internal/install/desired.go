@@ -18,7 +18,7 @@ func buildDesired(c *render.Context) (*render.Spec, error) {
 	}
 	lbPlan, err := loadbalancer.Build(c)
 	if err != nil {
-		return nil, fmt.Errorf("desired: 渲染本地代理失败: %w", err)
+		return nil, fmt.Errorf("desired: failed to render local proxy: %w", err)
 	}
 	for _, f := range lbPlan.Files {
 		mergeFile(spec, f)

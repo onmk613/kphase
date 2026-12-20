@@ -61,7 +61,7 @@ func (p *Phase) enabledComponents(ctx context.Context, c *phase.Context, client 
 		return p.components, nil
 	}
 	if c.Cluster == nil || c.BOM == nil {
-		return nil, fmt.Errorf("addon: 缺少集群配置或 BOM")
+		return nil, fmt.Errorf("addon: cluster configuration or BOM is missing")
 	}
 	images := map[string]string{}
 	for _, name := range []string{constants.ComponentCoreDNS} {
@@ -97,7 +97,7 @@ func (p *Phase) componentsFor(ctx context.Context, client kubernetes.Interface, 
 	for _, a := range list {
 		set, err := a.Objects(ctx, client)
 		if err != nil {
-			return nil, fmt.Errorf("渲染 %s 失败: %w", a.Name(), err)
+			return nil, fmt.Errorf("failed to render %s: %w", a.Name(), err)
 		}
 		out = append(out, component{name: a.Name(), objects: set})
 	}
@@ -137,11 +137,11 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		// 而且修复窗口里每次都要多等一分钟。
 		drifted, err := clusterops.CheckAll(ctx, client, comp.objects.Objects())
 		if err != nil {
-			return false, fmt.Errorf("addon: 检查 %s 的对象失败: %w", comp.name, err)
+			return false, fmt.Errorf("addon: failed to check objects for %s: %w", comp.name, err)
 		}
 		if len(drifted) > 0 {
 			for _, d := range drifted {
-				c.Reporter().Debugf("附加组件 %s 的对象需要更新：%s（%s）", comp.name, d.Ref(), d.Reason)
+				c.Reporter().Debugf("addon %s: object needs update: %s (%s)", comp.name, d.Ref(), d.Reason)
 			}
 			return false, nil
 		}
@@ -166,7 +166,7 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 				return nil, err
 			}
 			if exists {
-				lines = append(lines, fmt.Sprintf("将删除已关闭的附加组件 %s（%d 个对象）", comp.name, comp.objects.Len()))
+				lines = append(lines, fmt.Sprintf("will delete disabled addon %s (%d objects)", comp.name, comp.objects.Len()))
 			}
 		}
 	}
@@ -175,19 +175,19 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 		return nil, err
 	}
 	if len(list) == 0 {
-		return append(lines, "没有启用任何附加组件"), nil
+		return append(lines, "no addons are enabled"), nil
 	}
 	for _, comp := range list {
 		drifted, err := clusterops.CheckAll(ctx, client, comp.objects.Objects())
 		if err != nil {
-			return nil, fmt.Errorf("addon: 检查 %s 的对象失败: %w", comp.name, err)
+			return nil, fmt.Errorf("addon: failed to check objects for %s: %w", comp.name, err)
 		}
 		if len(drifted) == 0 {
-			lines = append(lines, fmt.Sprintf("附加组件 %s 的 %d 个对象已是最新", comp.name, comp.objects.Len()))
+			lines = append(lines, fmt.Sprintf("addon %s: %d objects are up to date", comp.name, comp.objects.Len()))
 			continue
 		}
 		for _, d := range drifted {
-			lines = append(lines, fmt.Sprintf("将应用附加组件 %s 的 %s（%s）", comp.name, d.Ref(), d.Reason))
+			lines = append(lines, fmt.Sprintf("will apply addon %s object %s (%s)", comp.name, d.Ref(), d.Reason))
 		}
 	}
 	return lines, nil
@@ -211,17 +211,17 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 	if len(list) == 0 {
-		c.Reporter().Debugf("没有启用任何附加组件")
+		c.Reporter().Debugf("no addons are enabled")
 		return nil
 	}
 	for _, comp := range list {
 		for _, obj := range comp.objects.Objects() {
 			if _, err := clusterops.Apply(ctx, client, obj); err != nil {
-				return fmt.Errorf("应用 %s 的 %s 失败: %w", comp.name, obj.Ref(), err)
+				return fmt.Errorf("failed to apply addon %s object %s: %w", comp.name, obj.Ref(), err)
 			}
 		}
 	}
-	c.Reporter().Result(true, "已应用 %d 个附加组件", len(list))
+	c.Reporter().Result(true, "applied %d addons", len(list))
 	return nil
 }
 
@@ -251,13 +251,13 @@ func (p *Phase) removeDisabled(ctx context.Context, client kubernetes.Interface,
 			if err := clusterops.Delete(ctx, client, obj); err != nil {
 				// 继续删其它对象，最后把错误聚合返回：本次不能报成功，
 				// 否则脚本会以为“关闭”已经生效。
-				errs = append(errs, fmt.Errorf("删除已关闭附加组件 %s 的 %s 失败：%w", comp.name, obj.Ref(), err))
+				errs = append(errs, fmt.Errorf("failed to delete disabled addon %s object %s: %w", comp.name, obj.Ref(), err))
 				failed = true
 				continue
 			}
 		}
 		if !failed {
-			c.Reporter().Infof("已删除关闭的附加组件 %s", comp.name)
+			c.Reporter().Infof("deleted disabled addon %s", comp.name)
 		}
 	}
 	return errors.Join(errs...)

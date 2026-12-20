@@ -34,7 +34,7 @@ func pendingRestarts(c *phase.Context) []string {
 	components, pending, err := phase.PendingRestart(c, restartMarker)
 	switch {
 	case err != nil:
-		c.Reporter().Warnf("忽略损坏的证书待重启标记: %v", err)
+		c.Reporter().Warnf("ignoring corrupt certificate pending-restart marker: %v", err)
 		_ = phase.ClearRestartMarker(c, restartMarker)
 	case pending:
 		return components
@@ -68,7 +68,7 @@ type desiredCert struct {
 func desiredTargets(c *phase.Context) ([]desiredCert, error) {
 	host, ok := c.Self()
 	if !ok {
-		return nil, fmt.Errorf("无法确定本机在集群配置中的条目")
+		return nil, fmt.Errorf("cannot resolve this host in the cluster configuration")
 	}
 	spec := c.Cluster
 	validity := spec.CertValidity()
@@ -183,7 +183,7 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 		// 吞掉会让每次 Check 都重签一遍（Run 里会拒绝重签 CA，于是永远卡住）。
 		matches, err := pki.CertificateMatchesConfig(certPath, t.cfg, issuers[t.leaf.CA])
 		if err != nil {
-			return false, fmt.Errorf("certs: 检查 %s 失败: %w", certPath, err)
+			return false, fmt.Errorf("certs: failed to check %s: %w", certPath, err)
 		}
 		if !matches {
 			return false, nil
@@ -196,8 +196,8 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 		return false, nil
 	}
 	if _, err := pki.LoadServiceAccountKeyPair(saPub, saKey); err != nil {
-		return false, fmt.Errorf("ServiceAccount 密钥对不可用（%s / %s）：%w；"+
-			"已安装节点不会自动重建 SA 密钥，请从证书包或备份恢复", saPub, saKey, err)
+		return false, fmt.Errorf("ServiceAccount key pair is unusable (%s / %s): %w; "+
+			"installed nodes do not automatically recreate the SA key pair; restore it from the certificate bundle or a backup", saPub, saKey, err)
 	}
 	return true, nil
 }
@@ -252,7 +252,7 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) 
 		}
 		kas[pair.ID] = ca
 		certPath, _ := pair.Paths(c.Paths)
-		report.Debugf("CA %s 就绪（%s）", pair.CN(), certPath)
+		report.Debugf("CA %s ready (%s)", pair.CN(), certPath)
 	}
 	saKey := c.Paths.ServiceAccountKey()
 	saPub := c.Paths.ServiceAccountPub()
@@ -263,14 +263,14 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) 
 		case keyExists || pubExists:
 			// 只缺一个或内容不匹配：可能是密钥被替换/损坏。重建会让本机与其他
 			// master 的 SA 公钥分叉，已有 token 也无法验证，必须人工恢复。
-			return fmt.Errorf("ServiceAccount 密钥对不可用（key=%t，pub=%t）：%w；"+
-				"为避免与其他 master 分叉，拒绝自动重建；请从证书包或备份恢复", keyExists, pubExists, err)
+			return fmt.Errorf("ServiceAccount key pair is unusable (key=%t, pub=%t): %w; "+
+				"refusing to recreate it automatically to avoid diverging from other masters; restore it from the certificate bundle or a backup", keyExists, pubExists, err)
 		case !c.IsInitNode:
-			return fmt.Errorf("ServiceAccount 密钥不存在（key=%t，pub=%t）：已安装/加入节点不会自动生成 SA 密钥；"+
-				"请确认 join 证书包已导入，或从备份恢复", keyExists, pubExists)
+			return fmt.Errorf("ServiceAccount key is missing (key=%t, pub=%t): installed or joined nodes do not generate an SA key automatically; "+
+				"confirm the join certificate bundle was imported, or restore from a backup", keyExists, pubExists)
 		default:
 			if err := pki.GenerateServiceAccountKeyPair(saPub, saKey); err != nil {
-				return fmt.Errorf("生成 ServiceAccount 密钥对: %w", err)
+				return fmt.Errorf("generate ServiceAccount key pair: %w", err)
 			}
 		}
 	}
@@ -297,13 +297,13 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) 
 			matches, matchErr := pki.CertificateMatchesConfig(certPath, t.cfg, issuer)
 			if matchErr == nil && matches {
 				// CertificateExists 已经判过续期窗口，这里不重复读盘校验到期。
-				report.Debugf("证书 %s 已存在、有效、由当前 CA 签发且与期望 SAN 一致，跳过", certPath)
+				report.Debugf("certificate %s exists, is valid, was issued by the current CA, and matches the expected SANs; skipping", certPath)
 				continue
 			}
 		}
 		ca, ok := kas[t.leaf.CA]
 		if !ok {
-			return fmt.Errorf("签发 %s 需要 CA，但该 CA 在本节点不存在", t.cfg.CommonName)
+			return fmt.Errorf("issuing %s requires a CA, but that CA does not exist on this host", t.cfg.CommonName)
 		}
 		// 在写证书之前落盘 marker：写成功但随后崩溃/重启失败时，下一次
 		// Check 仍能发现“证书已换、组件未重启”。
@@ -311,11 +311,11 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) 
 			reissued[component] = true
 		}
 		if err := writeRestartMarker(c, reissued); err != nil {
-			return fmt.Errorf("记录证书重启待办失败: %w", err)
+			return fmt.Errorf("failed to record pending certificate restarts: %w", err)
 		}
 		issued, err := ca.Issue(t.cfg)
 		if err != nil {
-			return fmt.Errorf("签发 %s: %w", t.cfg.CommonName, err)
+			return fmt.Errorf("issue %s: %w", t.cfg.CommonName, err)
 		}
 		if err := pki.WriteCertAndKey(certPath, keyPath, issued.Cert, issued.Key); err != nil {
 			return err
@@ -323,7 +323,7 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) 
 		for _, warning := range issued.Warnings {
 			report.Warnf("%s", warning)
 		}
-		report.Infof("已签发 %s", certPath)
+		report.Infof("issued %s", certPath)
 	}
 	if err := restart(ctx, c, reissued); err != nil {
 		return err
@@ -343,7 +343,7 @@ func (p *Phase) restartComponents(ctx context.Context, c *phase.Context, compone
 	for _, name := range names {
 		unit := c.Paths.Resolve("/etc/systemd/system/" + name + ".service")
 		if !fsutil.FileExists(unit) {
-			c.Reporter().Debugf("证书已重签，但 %s 的 unit 尚不存在，跳过重启", name)
+			c.Reporter().Debugf("certificates reissued, but the unit for %s does not exist yet; skipping restart", name)
 			continue
 		}
 		running = append(running, name)
@@ -357,13 +357,13 @@ func (p *Phase) restartComponents(ctx context.Context, c *phase.Context, compone
 		Report:        func(format string, args ...any) { c.Reporter().Infof(format, args...) },
 	})
 	if err != nil {
-		return fmt.Errorf("构造证书重启执行器失败: %w", err)
+		return fmt.Errorf("failed to create certificate restart executor: %w", err)
 	}
 	for _, name := range running {
 		if err := runner.Restart(ctx, controlplane.Component(name)); err != nil {
-			return fmt.Errorf("证书重签后重启 %s 失败: %w", name, err)
+			return fmt.Errorf("failed to restart %s after reissuing certificates: %w", name, err)
 		}
-		c.Reporter().Infof("已重启 %s 以加载新证书", name)
+		c.Reporter().Infof("restarted %s to load the new certificates", name)
 	}
 	return clearRestartMarker(c)
 }
@@ -381,7 +381,7 @@ func sortedNames(components map[string]bool) []string {
 // writeRestartMarker 用 phase 包的通用标记记录待重启组件（幂等合并由调用方
 // 通过传入累计集合完成；WriteRestartMarker 会保留最早的 Since）。
 func writeRestartMarker(c *phase.Context, components map[string]bool) error {
-	return phase.WriteRestartMarker(c, restartMarker, sortedNames(components), "证书已重签，等待组件重启以加载新证书")
+	return phase.WriteRestartMarker(c, restartMarker, sortedNames(components), "certificates reissued; waiting for components to restart and load the new certificates")
 }
 
 // clearRestartMarker 删除待重启标记；不存在时是 no-op。
@@ -422,11 +422,11 @@ func externalCA(c *phase.Context, id pki.CAID) (*pki.CA, bool, error) {
 		return nil, false, nil
 	}
 	if ext.CertFile == "" || ext.KeyFile == "" {
-		return nil, true, fmt.Errorf("%s 的 certFile 与 keyFile 必须同时提供", externalCAField(id))
+		return nil, true, fmt.Errorf("%s must provide certFile and keyFile together", externalCAField(id))
 	}
 	ca, err := pki.LoadCA(ext.CertFile, ext.KeyFile)
 	if err != nil {
-		return nil, true, fmt.Errorf("加载 %s（%s / %s）失败: %w", externalCAField(id), ext.CertFile, ext.KeyFile, err)
+		return nil, true, fmt.Errorf("failed to load %s (%s / %s): %w", externalCAField(id), ext.CertFile, ext.KeyFile, err)
 	}
 	return ca, true, nil
 }
@@ -461,16 +461,16 @@ func loadOrCreateCA(pair pki.Authority, spec *clusterconfig.Cluster, c *phase.Co
 	if externalConfigured {
 		if present {
 			if !bytes.Equal(ca.Cert.Raw, external.Cert.Raw) {
-				return nil, fmt.Errorf("%s 与已有的集群 CA %s 不一致；"+
-					"导入企业 CA 只能在创建集群时进行，已有 CA 不允许被覆盖", externalCAField(pair.ID), certPath)
+				return nil, fmt.Errorf("%s does not match the existing cluster CA %s; "+
+					"an enterprise CA can only be imported when creating a cluster; an existing CA cannot be overwritten", externalCAField(pair.ID), certPath)
 			}
-			c.Reporter().Infof("集群 CA 与企业 CA 一致，复用 %s", certPath)
+			c.Reporter().Infof("cluster CA matches the enterprise CA; reusing %s", certPath)
 			return ca, nil
 		}
 		if err := external.WriteToDisk(certPath, keyPath); err != nil {
-			return nil, fmt.Errorf("导入企业 CA 到 %s 失败: %w", certPath, err)
+			return nil, fmt.Errorf("failed to import enterprise CA to %s: %w", certPath, err)
 		}
-		c.Reporter().Infof("已导入企业 CA %s（%s）", external.Cert.Subject.CommonName, certPath)
+		c.Reporter().Infof("imported enterprise CA %s (%s)", external.Cert.Subject.CommonName, certPath)
 		return external, nil
 	}
 	if present {
@@ -479,8 +479,8 @@ func loadOrCreateCA(pair pki.Authority, spec *clusterconfig.Cluster, c *phase.Co
 	if !c.IsInitNode {
 		// 已安装/正在 join 的节点不应凭空获得新的 CA：这会形成第二套信任根，
 		// 既有叶子证书、kubeconfig 与 etcd 数据都可能因此失效。
-		return nil, fmt.Errorf("CA %s 在本机不存在（%s 与 %s）：已安装或加入节点不会自动生成新 CA；"+
-			"请从 PKI 备份恢复，或确认这是全新 init 后使用 kphase init", pair.CN(), certPath, keyPath)
+		return nil, fmt.Errorf("CA %s does not exist on this host (%s and %s): installed or joined nodes do not generate a new CA automatically; "+
+			"restore it from the PKI backup, or use kphase init if this is a fresh init", pair.CN(), certPath, keyPath)
 	}
 	alg, err := toKeyAlgorithm(spec.ControlPlane.PKI.KeyAlgorithm)
 	if err != nil {
@@ -488,12 +488,12 @@ func loadOrCreateCA(pair pki.Authority, spec *clusterconfig.Cluster, c *phase.Co
 	}
 	ca, err = pki.NewCA(pair.CN(), alg, spec.CAValidity())
 	if err != nil {
-		return nil, fmt.Errorf("生成 CA %s: %w", pair.CN(), err)
+		return nil, fmt.Errorf("generate CA %s: %w", pair.CN(), err)
 	}
 	if err := ca.WriteToDisk(certPath, keyPath); err != nil {
 		return nil, err
 	}
-	c.Reporter().Infof("已生成 CA %s", pair.CN())
+	c.Reporter().Infof("generated CA %s", pair.CN())
 	return ca, nil
 }
 
@@ -505,7 +505,7 @@ func toKeyAlgorithm(s string) (pki.KeyAlgorithm, error) {
 	case clusterconfig.KeyAlgorithmECDSAP256:
 		return pki.ECDSAP256, nil
 	default:
-		return "", fmt.Errorf("不支持的密钥算法 %q（可选 %s、%s）", s, clusterconfig.KeyAlgorithmRSA2048, clusterconfig.KeyAlgorithmECDSAP256)
+		return "", fmt.Errorf("unsupported key algorithm %q (options: %s, %s)", s, clusterconfig.KeyAlgorithmRSA2048, clusterconfig.KeyAlgorithmECDSAP256)
 	}
 }
 

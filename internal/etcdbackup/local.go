@@ -15,7 +15,7 @@ import (
 )
 
 // ErrExternalEtcd 表示集群配置用的是外部 etcd。
-var ErrExternalEtcd = errors.New("external etcd 不由 kphase 托管")
+var ErrExternalEtcd = errors.New("external etcd is not managed by kphase")
 
 // defaultRunner 返回生产命令执行器（Runner 为 nil 时的兜底）。
 func defaultRunner() Runner { return execx.Default() }
@@ -49,10 +49,10 @@ type Local struct {
 // 恢复往往在 etcd 不可用时执行，那时查不到成员列表。
 func ResolveLocal(cluster *clusterconfig.Cluster, paths constants.Paths) (*Local, error) {
 	if cluster == nil {
-		return nil, errors.New("需要集群配置（cluster.yaml）：请用 -f 指定或确认本机缓存存在")
+		return nil, errors.New("cluster configuration (cluster.yaml) is required: pass -f or make sure the local cache exists")
 	}
 	if cluster.ControlPlane.Etcd.IsExternal() {
-		return nil, fmt.Errorf("%w：external etcd 请用它自己的备份机制（etcdctl snapshot save --endpoints ... 指向 controlPlane.etcd.external.endpoints）；kphase etcd snapshot 只支持堆叠 etcd", ErrExternalEtcd)
+		return nil, fmt.Errorf("%w: use external etcd's own backup mechanism (etcdctl snapshot save --endpoints ... pointing at controlPlane.etcd.external.endpoints); kphase etcd snapshot only supports stacked etcd", ErrExternalEtcd)
 	}
 	// 身份文件严格读取：破坏性命令不能带着一份损坏的 node.yaml 继续。
 	node, err := (&identity.Store{Dir: paths.Kphase()}).Load()
@@ -60,7 +60,7 @@ func ResolveLocal(cluster *clusterconfig.Cluster, paths constants.Paths) (*Local
 		return nil, err
 	}
 	if node == nil {
-		return nil, fmt.Errorf("本机没有 %s：只有已安装的堆叠 etcd master 才能执行该命令（worker 没有 etcd 成员）", paths.NodeConfig())
+		return nil, fmt.Errorf("%s is missing on this host: only an installed stacked etcd master can run this command (workers have no etcd member)", paths.NodeConfig())
 	}
 	resolver := &identity.Resolver{NodeConfigPath: paths.NodeConfig()}
 	res, err := resolver.Resolve(cluster, "", false)
@@ -68,7 +68,7 @@ func ResolveLocal(cluster *clusterconfig.Cluster, paths constants.Paths) (*Local
 		return nil, err
 	}
 	if res.Host == nil || !res.Host.IsMaster() {
-		return nil, fmt.Errorf("本机（%s）不是 master：堆叠 etcd 只运行在 master 上，快照与恢复必须在 master 执行", node.NodeName)
+		return nil, fmt.Errorf("this host (%s) is not a master: stacked etcd runs only on masters, so snapshots and restores must run on a master", node.NodeName)
 	}
 	// 成员名与 unit 的 --name 同源：安装时 plan.NodeName = NodeNameOf(…)，优先
 	// node.yaml 记录的名字，这样主机名在安装后变过也不会恢复出对不上的成员名。
@@ -79,7 +79,7 @@ func ResolveLocal(cluster *clusterconfig.Cluster, paths constants.Paths) (*Local
 	}
 	local := prov.Local()
 	if !local.Member {
-		return nil, fmt.Errorf("本机 %q 不运行 etcd 成员：无法创建或恢复快照", nodeName)
+		return nil, fmt.Errorf("this host %q does not run an etcd member: cannot create or restore a snapshot", nodeName)
 	}
 	dataDir := cluster.WithDataDirs(paths).EtcdData()
 
@@ -110,7 +110,7 @@ func ResolveLocal(cluster *clusterconfig.Cluster, paths constants.Paths) (*Local
 		name := h.NodeNameOrName()
 		peer := etcd.PeerURLs([]string{h.Address})
 		if len(peer) == 0 {
-			return nil, fmt.Errorf("master %s 没有地址：无法生成 --initial-cluster；请检查 cluster.yaml 的 hosts[].address", h.Name)
+			return nil, fmt.Errorf("master %s has no address: cannot build --initial-cluster; check hosts[].address in cluster.yaml", h.Name)
 		}
 		if h.Name == res.Host.Name {
 			name = nodeName
@@ -120,7 +120,7 @@ func ResolveLocal(cluster *clusterconfig.Cluster, paths constants.Paths) (*Local
 		l.InitialCluster = append(l.InitialCluster, name+"="+peer[0])
 	}
 	if l.PeerURL == "" {
-		return nil, fmt.Errorf("本机 %s 没有 peer URL：无法生成 --initial-advertise-peer-urls；请检查 cluster.yaml 的 hosts[].address", nodeName)
+		return nil, fmt.Errorf("this host %s has no peer URL: cannot build --initial-advertise-peer-urls; check hosts[].address in cluster.yaml", nodeName)
 	}
 	return l, nil
 }
@@ -168,7 +168,7 @@ func CheckPKI(files etcd.TLSFiles) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("本机缺少 etcd 客户端证书：%s；堆叠 etcd 的 master 应由 certs phase 写入 /etc/kubernetes/pki/etcd/{ca.crt,kphase-client.crt,kphase-client.key}，请先执行 kphase node repair", strings.Join(missing, "、"))
+		return fmt.Errorf("this host is missing etcd client certificates: %s; a stacked etcd master should get /etc/kubernetes/pki/etcd/{ca.crt,kphase-client.crt,kphase-client.key} from the certs phase; run kphase node repair first", strings.Join(missing, ", "))
 	}
 	return nil
 }

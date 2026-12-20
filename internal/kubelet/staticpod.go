@@ -29,10 +29,10 @@ func BumpStaticPodRestart(paths constants.Paths, component string, now time.Time
 	}
 	updated, err := setAnnotation(data, AnnotationRestartedAt, now.UTC().Format(time.RFC3339))
 	if err != nil {
-		return fmt.Errorf("更新 %s 的 %s 注解失败：%w", path, AnnotationRestartedAt, err)
+		return fmt.Errorf("failed to update %s annotation %s: %w", path, AnnotationRestartedAt, err)
 	}
 	if err := fsutil.WriteFileAtomic(path, updated, 0o644); err != nil {
-		return fmt.Errorf("写入 %s 失败：%w", path, err)
+		return fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	return nil
 }
@@ -70,7 +70,7 @@ func setAnnotation(manifest []byte, key, value string) ([]byte, error) {
 		out.WriteString("\n")
 	}
 	if !found {
-		return nil, fmt.Errorf("清单里没有注解 %s", key)
+		return nil, fmt.Errorf("annotation %s not found in manifest", key)
 	}
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }

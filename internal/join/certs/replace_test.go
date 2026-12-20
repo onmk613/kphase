@@ -80,7 +80,7 @@ func TestWriteToForceReplacesCAKeyInvalidatesItsLeaves(t *testing.T) {
 		t.Errorf("ca.key 应已替换为证书包内容，实际 %q", got)
 	}
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "已使旧 CA 签发的叶子证书失效") {
+	if !strings.Contains(joined, "invalidated leaf certificates signed by the old CA") {
 		t.Errorf("必须报告叶子证书已失效，实际输出：\n%s", joined)
 	}
 }

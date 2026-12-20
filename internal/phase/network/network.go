@@ -63,7 +63,7 @@ func (p *Phase) kubeClient(c *phase.Context) (kubernetes.Interface, error) {
 func (p *Phase) plan(c *phase.Context) (*network.Plan, error) {
 	plan, err := network.Build(c.RenderContext())
 	if err != nil {
-		return nil, fmt.Errorf("渲染网络期望状态失败：%w", err)
+		return nil, fmt.Errorf("failed to render desired network state: %w", err)
 	}
 	return plan, nil
 }
@@ -80,7 +80,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	}
 	checker := p.checker()
 	if err := checker.CheckHealth(ctx, plan.Healths); err != nil {
-		c.Reporter().Debugf("网络组件未就绪：%v", err)
+		c.Reporter().Debugf("network components not ready: %v", err)
 		return false, nil
 	}
 	// 集群级对象（kube-router/kube-proxy DaemonSet/ConfigMap/RBAC）只有 master 维护；
@@ -92,7 +92,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 				// 没有对象要维护，也没有客户端可查残留；Check 已完成。
 				return true, nil
 			}
-			c.Reporter().Debugf("网络对象 Check 缺少 apiserver 客户端：%v", err)
+			c.Reporter().Debugf("network object check needs an apiserver client: %v", err)
 			return false, nil
 		}
 		stale, err := p.staleObjects(ctx, client, plan.Objects)
@@ -101,16 +101,16 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		}
 		if len(stale) > 0 {
 			for _, obj := range stale {
-				c.Reporter().Debugf("网络对象需要删除：%s", obj.Ref())
+				c.Reporter().Debugf("network object needs to be deleted: %s", obj.Ref())
 			}
 			return false, nil
 		}
 		drifted, err := clusterops.CheckAll(ctx, client, plan.Objects)
 		if err != nil {
-			return false, fmt.Errorf("检查网络对象失败：%w", err)
+			return false, fmt.Errorf("failed to check network objects: %w", err)
 		}
 		for _, d := range drifted {
-			c.Reporter().Debugf("网络对象需要更新：%s（%s）", d.Ref(), d.Reason)
+			c.Reporter().Debugf("network object needs to be updated: %s (%s)", d.Ref(), d.Reason)
 		}
 		if len(drifted) > 0 {
 			return false, nil
@@ -126,29 +126,29 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	lines := []string{"CNI 配置由网络插件自己维护，kphase 不写入 /etc/cni/net.d"}
+	lines := []string{"CNI configuration is managed by the network plugin; kphase does not write /etc/cni/net.d"}
 	host, _ := c.Self()
 	if host != nil && host.IsMaster() {
 		client, err := p.kubeClient(c)
 		if err != nil {
-			return append(lines, "没有 apiserver 客户端，无法预览集群对象："+err.Error()), nil
+			return append(lines, "no apiserver client; cannot preview cluster objects: "+err.Error()), nil
 		}
 		drifted, err := clusterops.CheckAll(ctx, client, plan.Objects)
 		if err != nil {
-			return append(lines, "无法预览集群对象："+err.Error()), nil
+			return append(lines, "cannot preview cluster objects: "+err.Error()), nil
 		}
 		for _, d := range drifted {
-			lines = append(lines, fmt.Sprintf("将应用集群对象 %s（%s）", d.Ref(), d.Reason))
+			lines = append(lines, fmt.Sprintf("will apply cluster object %s (%s)", d.Ref(), d.Reason))
 		}
 		stale, err := p.staleObjects(ctx, client, plan.Objects)
 		if err != nil {
-			return append(lines, "无法预览遗留对象："+err.Error()), nil
+			return append(lines, "cannot preview stale objects: "+err.Error()), nil
 		}
 		for _, o := range stale {
-			lines = append(lines, fmt.Sprintf("将删除遗留集群对象 %s", o.Ref()))
+			lines = append(lines, fmt.Sprintf("will delete stale cluster object %s", o.Ref()))
 		}
 	} else if len(plan.Objects) > 0 {
-		lines = append(lines, fmt.Sprintf("本节点不是 master：%d 个集群级对象由 master 维护", len(plan.Objects)))
+		lines = append(lines, fmt.Sprintf("this node is not a master: %d cluster-level objects are maintained by masters", len(plan.Objects)))
 	}
 	return lines, nil
 }
@@ -196,12 +196,12 @@ func (p *Phase) waitReady(ctx context.Context, c *phase.Context, plan *network.P
 	})
 	switch {
 	case err == nil:
-		c.Reporter().Infof("网络组件已就绪（%d 个健康端点）", len(plan.Healths))
+		c.Reporter().Infof("network components ready (%d healthy endpoints)", len(plan.Healths))
 	case ctx.Err() != nil:
 		return
 	default:
 		p.pendingAcknowledged = true
-		c.Reporter().Warnf("网络组件在 %s 内未就绪（%v）：集群对象已应用，稍后用 `kphase status` 或再次 repair 确认",
+		c.Reporter().Warnf("network components not ready within %s (%v): cluster objects have been applied; check again later with `kphase status` or another repair",
 			DefaultReadyTimeout, err)
 	}
 }
@@ -280,7 +280,7 @@ func (p *Phase) reconcileObjects(ctx context.Context, c *phase.Context, objects 
 		// 集群级对象由 master 维护；worker 上只有节点身份凭据，写 DaemonSet/RBAC
 		// 必然被拒绝，因此明确跳过并说明原因。
 		if len(objects) > 0 {
-			report.Infof("本节点不是 master：跳过 %d 个集群级对象（%s），由 master 维护", len(objects), clusterops.JoinRefs(objects))
+			report.Infof("this node is not a master: skipping %d cluster-level objects (%s), which are maintained by masters", len(objects), clusterops.JoinRefs(objects))
 		}
 		return nil
 	}
@@ -289,26 +289,26 @@ func (p *Phase) reconcileObjects(ctx context.Context, c *phase.Context, objects 
 		if len(objects) == 0 {
 			// plugin=none 且 kubeProxy 关闭时没有对象要写；没有客户端也无法
 			// 查询残留，交给有 admin 凭据的 master 处理。
-			report.Debugf("没有集群级对象需要应用，跳过网络对象清理：%v", err)
+			report.Debugf("no cluster-level objects to apply; skipping network object cleanup: %v", err)
 			return nil
 		}
 		return fmt.Errorf(
-			"网络层需要集群级对象（%s），但当前没有可用的 apiserver 客户端（%v）；请在一台 master 上使用 admin kubeconfig 执行（例如 kphase node repair --kubeconfig /etc/kubernetes/admin.conf）",
+			"the network layer needs cluster-level objects (%s), but no apiserver client is available (%v); run on a master with an admin kubeconfig (for example, kphase node repair --kubeconfig /etc/kubernetes/admin.conf)",
 			clusterops.JoinRefs(objects), err)
 	}
 	stale, err := p.staleObjects(ctx, client, objects)
 	if err != nil {
-		return fmt.Errorf("列出 kphase 管理的网络对象失败：%w", err)
+		return fmt.Errorf("failed to list network objects managed by kphase: %w", err)
 	}
 	for _, o := range objects {
 		changed, err := clusterops.Apply(ctx, client, o)
 		if err != nil {
-			return fmt.Errorf("应用集群对象 %s 失败：%w", o.Ref(), err)
+			return fmt.Errorf("failed to apply cluster object %s: %w", o.Ref(), err)
 		}
 		if changed {
-			report.Infof("已应用集群对象 %s", o.Ref())
+			report.Infof("applied cluster object %s", o.Ref())
 		} else {
-			report.Debugf("集群对象 %s 已是最新", o.Ref())
+			report.Debugf("cluster object %s is up to date", o.Ref())
 		}
 	}
 	// 删除顺序：先删工作负载（DaemonSet），再删配置/服务账号，最后删 RBAC——
@@ -319,9 +319,9 @@ func (p *Phase) reconcileObjects(ctx context.Context, c *phase.Context, objects 
 	})
 	for _, o := range stale {
 		if err := clusterops.Delete(ctx, client, o); err != nil {
-			return fmt.Errorf("删除遗留集群对象 %s 失败：%w", o.Ref(), err)
+			return fmt.Errorf("failed to delete stale cluster object %s: %w", o.Ref(), err)
 		}
-		report.Infof("已删除遗留集群对象 %s", o.Ref())
+		report.Infof("deleted stale cluster object %s", o.Ref())
 	}
 	return nil
 }

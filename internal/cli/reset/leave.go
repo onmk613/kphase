@@ -24,7 +24,7 @@ import (
 func newLeaveOptions(opts *options.GlobalOptions, keepData, keepHostInit, purge, force bool, newClient clusterClientFunc) (*kphasereset.LeaveOptions, error) {
 	client, err := newClient(opts)
 	if err != nil {
-		return nil, fmt.Errorf("%w；如果本机没有 admin 凭据（例如 worker），请在 master 上执行 kubectl delete node <本机节点名> 并手动移除 etcd 成员，再回到本机执行 kphase reset", err)
+		return nil, fmt.Errorf("%w; if this host has no admin credential (for example a worker), run kubectl delete node <this node name> on a master, remove the etcd member manually, then run kphase reset on this host", err)
 	}
 	// 配置加载与 reset 同样严格：默认 cluster.yaml 存在但解析失败时按默认目录
 	// 退群+清理会删错目录。
@@ -60,7 +60,7 @@ func newLeaveOptions(opts *options.GlobalOptions, keepData, keepHostInit, purge,
 		lo.NodeName = node.NodeName
 	}
 	if cluster == nil {
-		opts.ReporterOrDiscard().Warnf("无法读取集群配置：跳过 etcd 成员检测与配置 generation 更新所需的角色判断；如本机是 etcd 成员，请在 master 上执行 kubectl delete node <name> 并手动移除 etcd 成员")
+		opts.ReporterOrDiscard().Warnf("cannot read the cluster configuration: skipping etcd member detection and the role check needed to update the config generation; if this host is an etcd member, run kubectl delete node <name> on a master and remove the etcd member manually")
 		return lo, nil
 	}
 	if lo.NodeName == "" {
@@ -95,7 +95,7 @@ func loadClusterForReset(opts *options.GlobalOptions) (*clusterconfig.Cluster, e
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("默认配置 %s 存在但无法解析，拒绝按默认值清理（修正配置或显式 -f 指定正确文件）: %w", path, err)
+		return nil, fmt.Errorf("default configuration %s exists but cannot be parsed; refusing to clean up with defaults (fix the configuration or pass the correct file with -f): %w", path, err)
 	}
 	return cluster, nil
 }
@@ -124,16 +124,16 @@ func printLeaveResult(opts *options.GlobalOptions, res *kphasereset.LeaveResult,
 	}
 	report := opts.Reporter
 	if res.EtcdMemberRemoved {
-		report.Infof("已移除 etcd 成员 %s（ID=%d）", res.NodeName, res.EtcdMemberID)
+		report.Infof("Removed etcd member %s (ID=%d)", res.NodeName, res.EtcdMemberID)
 	}
 	if res.NodeDeleted {
-		report.Infof("已删除 Node 对象 %s", res.NodeName)
+		report.Infof("Deleted Node object %s", res.NodeName)
 	}
 	if res.Reset {
-		report.Infof("本机 reset 已完成")
+		report.Infof("Host reset complete")
 	}
 	for _, item := range res.Skipped {
-		report.Infof("已跳过：%s", item)
+		report.Infof("Skipped: %s", item)
 	}
 	for _, item := range res.Warnings {
 		report.Warnf("%s", item)

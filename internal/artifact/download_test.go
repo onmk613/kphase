@@ -48,7 +48,7 @@ func TestDownloadToFile(t *testing.T) {
 // 有 Content-Length 时进度回调能给出 Total，最终 Completed 等于实际字节数。
 func TestDownloadToFileReportsContentLengthAndProgress(t *testing.T) {
 	body := bytes.Repeat([]byte("x"), 8192)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		_, _ = w.Write(body)
 	}))
@@ -83,12 +83,12 @@ func TestDownloadToFileHTTPError(t *testing.T) {
 func TestDownloadRejectsPlainHTTP(t *testing.T) {
 	for _, raw := range []string{"http://example.com/x.tar.gz", "http://10.0.0.1/x", "HTTP://mirror.internal/x"} {
 		_, err := NewHTTPDownloader().Download(context.Background(), raw)
-		if err == nil || !strings.Contains(err.Error(), "明文 http") {
+		if err == nil || !strings.Contains(err.Error(), "plaintext http") {
 			t.Errorf("Download(%q) err = %v，期望拒绝明文 http", raw, err)
 		}
 	}
 	// 显式放行后协议检查通过（请求本身会因网络不可达失败，但不是被策略拒绝）。
-	if _, err := (&HTTPDownloader{AllowInsecure: true}).Download(context.Background(), "http://127.0.0.1:1/x"); err == nil || strings.Contains(err.Error(), "明文 http") {
+	if _, err := (&HTTPDownloader{AllowInsecure: true}).Download(context.Background(), "http://127.0.0.1:1/x"); err == nil || strings.Contains(err.Error(), "plaintext http") {
 		t.Errorf("AllowInsecure 下不应再被策略拒绝: %v", err)
 	}
 }
@@ -138,7 +138,7 @@ func TestDownloadRejectsRedirectToPlainHTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 	_, err := NewHTTPDownloader().Download(context.Background(), srv.URL+"/x")
-	if err == nil || !strings.Contains(err.Error(), "明文 http") {
+	if err == nil || !strings.Contains(err.Error(), "plaintext http") {
 		t.Fatalf("err = %v，期望重定向目标被协议策略拒绝", err)
 	}
 }
@@ -146,7 +146,7 @@ func TestDownloadRejectsRedirectToPlainHTTP(t *testing.T) {
 // TestDownloadRejectsHTTPSDowngrade：https → http 的重定向必须被拒绝，即使目标
 // 是回环地址（否则任何中间盒都能把 TLS 下载降级成明文）。
 func TestDownloadRejectsHTTPSDowngrade(t *testing.T) {
-	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("downgraded"))
 	}))
 	defer plain.Close()
@@ -156,7 +156,7 @@ func TestDownloadRejectsHTTPSDowngrade(t *testing.T) {
 	defer tls.Close()
 	d := &HTTPDownloader{Client: tls.Client()}
 	_, err := d.Download(context.Background(), tls.URL+"/x")
-	if err == nil || !strings.Contains(err.Error(), "降级") {
+	if err == nil || !strings.Contains(err.Error(), "downgrade") {
 		t.Fatalf("err = %v，期望 https→http 降级被拒绝", err)
 	}
 }
@@ -169,7 +169,7 @@ func TestDownloadLimitsRedirects(t *testing.T) {
 	}))
 	defer srv.Close()
 	_, err := NewHTTPDownloader().Download(context.Background(), srv.URL+"/")
-	if err == nil || !strings.Contains(err.Error(), "重定向超过") {
+	if err == nil || !strings.Contains(err.Error(), "redirected more than") {
 		t.Fatalf("err = %v，期望跳数超限", err)
 	}
 }
@@ -177,7 +177,7 @@ func TestDownloadLimitsRedirects(t *testing.T) {
 // TestDownloadToFileEnforcesMaxBytes：响应体超过上限时报错且不留下半截文件。
 func TestDownloadToFileEnforcesMaxBytes(t *testing.T) {
 	body := make([]byte, 4096)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()

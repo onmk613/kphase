@@ -76,11 +76,11 @@ func init() {
 // 错误。
 var (
 	// errMalformed 表示证书包结构非法（只在包内判定）。
-	errMalformed = errors.New("join-certs: 证书包格式非法")
+	errMalformed = errors.New("join-certs: malformed certificate bundle")
 	// ErrUnknownFile 表示证书包包含未知文件键。
-	ErrUnknownFile = errors.New("join-certs: 未知文件键")
+	ErrUnknownFile = errors.New("join-certs: unknown file key")
 	// ErrCAKeyConflict 表示本机已有不同的 CA 私钥且未加 --replace-pki。
-	ErrCAKeyConflict = errors.New("join-certs: CA 私钥冲突")
+	ErrCAKeyConflict = errors.New("join-certs: CA private key conflict")
 )
 
 // Bundle 是加密前/解密后的证书包。
@@ -101,13 +101,13 @@ func New(clusterID string) *Bundle {
 // Validate 校验版本、文件键与必需文件集合。
 func (b *Bundle) Validate() error {
 	if b == nil {
-		return fmt.Errorf("%w: 证书包为 nil", errMalformed)
+		return fmt.Errorf("%w: certificate bundle is nil", errMalformed)
 	}
 	if b.Version != bundleVersion {
-		return fmt.Errorf("%w: 版本 %d，期望 %d", errMalformed, b.Version, bundleVersion)
+		return fmt.Errorf("%w: version %d, expected %d", errMalformed, b.Version, bundleVersion)
 	}
 	if len(b.Files) == 0 {
-		return fmt.Errorf("%w: 没有任何文件", errMalformed)
+		return fmt.Errorf("%w: no files", errMalformed)
 	}
 	for key := range b.Files {
 		if !knownFiles[key] {
@@ -116,7 +116,7 @@ func (b *Bundle) Validate() error {
 	}
 	for _, key := range requiredFiles {
 		if _, ok := b.Files[key]; !ok {
-			return fmt.Errorf("%w: 缺少必需文件 %s", errMalformed, key)
+			return fmt.Errorf("%w: missing required file %s", errMalformed, key)
 		}
 	}
 	return nil
@@ -130,17 +130,17 @@ func TargetPath(paths constants.Paths, key string) (string, error) {
 	case strings.HasPrefix(key, "pki/etcd/"):
 		name := strings.TrimPrefix(key, "pki/etcd/")
 		if name == "" {
-			return "", fmt.Errorf("%w: %s 缺少文件名", ErrUnknownFile, key)
+			return "", fmt.Errorf("%w: %s is missing a file name", ErrUnknownFile, key)
 		}
 		return paths.EtcdCertPath(name), nil
 	case strings.HasPrefix(key, "pki/"):
 		name := strings.TrimPrefix(key, "pki/")
 		if name == "" {
-			return "", fmt.Errorf("%w: %s 缺少文件名", ErrUnknownFile, key)
+			return "", fmt.Errorf("%w: %s is missing a file name", ErrUnknownFile, key)
 		}
 		return paths.CertPath(name), nil
 	default:
-		return "", fmt.Errorf("%w: %s 不是 pki/ 或 encryption/ 下的规范路径", ErrUnknownFile, key)
+		return "", fmt.Errorf("%w: %s is not a canonical path under pki/ or encryption/", ErrUnknownFile, key)
 	}
 }
 
@@ -161,7 +161,7 @@ func fileModeFor(key string) (fs.FileMode, bool) {
 //   - apiserver-etcd-client 证书对由加入者的 certs phase 在本机生成，从不进入证书包。
 func Build(paths constants.Paths, cluster *clusterconfig.Cluster, clusterID string) (*Bundle, error) {
 	if cluster == nil {
-		return nil, fmt.Errorf("join-certs: 集群配置为空")
+		return nil, fmt.Errorf("join-certs: cluster configuration is empty")
 	}
 	bundle := New(clusterID)
 	required := append([]string(nil), requiredFiles...)
@@ -199,10 +199,10 @@ func (b *Bundle) addFromDisk(paths constants.Paths, key string, required bool) e
 		if !required && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("读取 %s 失败: %w", target, err)
+		return fmt.Errorf("failed to read %s: %w", target, err)
 	}
 	if len(data) == 0 {
-		return fmt.Errorf("%s 内容为空", target)
+		return fmt.Errorf("%s is empty", target)
 	}
 	b.Files[key] = data
 	return nil
@@ -239,12 +239,12 @@ func (b *Bundle) WriteTo(paths constants.Paths, force bool, report func(string, 
 			case err == nil && string(existing) == string(b.Files[key]):
 				continue
 			case err == nil:
-				return fmt.Errorf("%w: %s 已存在且与集群物料不同；覆盖会让已签发的证书或已加密的 Secret 失效。"+
-					"确认要重建本机 PKI/加密密钥时加 --replace-pki，或先执行 kphase reset", ErrCAKeyConflict, target)
+				return fmt.Errorf("%w: %s already exists and differs from the cluster material; overwriting would invalidate issued certificates or encrypted Secrets. "+
+					"Add --replace-pki if you intend to rebuild this host's PKI/encryption keys, or run kphase reset first", ErrCAKeyConflict, target)
 			case errors.Is(err, fs.ErrNotExist):
 				continue
 			default:
-				return fmt.Errorf("检查已有文件 %s 失败: %w", target, err)
+				return fmt.Errorf("failed to check existing file %s: %w", target, err)
 			}
 		}
 	}
@@ -252,7 +252,7 @@ func (b *Bundle) WriteTo(paths constants.Paths, force bool, report func(string, 
 		content := b.Files[key]
 		mode, ok := fileModeFor(key)
 		if !ok {
-			return fmt.Errorf("%w: %s 没有定义落盘权限", ErrUnknownFile, key)
+			return fmt.Errorf("%w: %s has no defined file mode", ErrUnknownFile, key)
 		}
 		target, err := TargetPath(paths, key)
 		if err != nil {
@@ -265,24 +265,24 @@ func (b *Bundle) WriteTo(paths constants.Paths, force bool, report func(string, 
 			existing, err := os.ReadFile(target)
 			switch {
 			case err == nil && string(existing) == string(content):
-				report("已有相同的 CA 私钥，跳过 %s", target)
+				report("identical CA private key already exists; skipping %s", target)
 				continue
 			case err == nil && !force:
 				// 预检已经拦过；保留这里作为防御（调用方可能绕过预检）。
-				return fmt.Errorf("%w: %s 已存在且与集群 CA 不同；覆盖会让已签发的证书失效。"+
-					"确认要重建本机 PKI 时加 --replace-pki，或先执行 kphase reset", ErrCAKeyConflict, target)
+				return fmt.Errorf("%w: %s already exists and differs from the cluster CA; overwriting would invalidate issued certificates. "+
+					"Add --replace-pki if you intend to rebuild this host's PKI, or run kphase reset first", ErrCAKeyConflict, target)
 			case err != nil && !errors.Is(err, fs.ErrNotExist):
-				return fmt.Errorf("检查已有 CA 私钥 %s 失败: %w", target, err)
+				return fmt.Errorf("failed to check existing CA private key %s: %w", target, err)
 			case err == nil:
 				replaceCA = &caID
 			}
 		}
 		changed, err := fsutil.WriteFileIfChanged(target, content, mode)
 		if err != nil {
-			return fmt.Errorf("写入 %s 失败: %w", target, err)
+			return fmt.Errorf("failed to write %s: %w", target, err)
 		}
 		if changed {
-			report("已写入 %s", target)
+			report("wrote %s", target)
 		}
 		if replaceCA != nil && changed {
 			invalidateLeavesOf(paths, *replaceCA, report)
@@ -302,7 +302,7 @@ func invalidateLeavesOf(paths constants.Paths, caID pki.CAID, report func(string
 			return false
 		}
 		if err := os.Remove(path); err != nil {
-			report("删除旧 CA 签发的 %s 失败（phase 重签时会覆盖）: %v", path, err)
+			report("failed to remove %s signed by the old CA (the phase will overwrite it when it reissues): %v", path, err)
 			return false
 		}
 		return true
@@ -327,11 +327,11 @@ func invalidateLeavesOf(paths constants.Paths, caID pki.CAID, report func(string
 		}
 	}
 	if len(removed) == 0 {
-		report("已替换 CA 私钥（%s）；本机没有它签发的叶子证书", caID)
+		report("replaced the CA private key (%s); this host has no leaf certificates signed by it", caID)
 		return
 	}
-	report("已替换 CA 私钥（%s），已使旧 CA 签发的叶子证书失效（%s），certs/kubeconfig phase 会重签",
-		caID, strings.Join(removed, "、"))
+	report("replaced the CA private key (%s) and invalidated leaf certificates signed by the old CA (%s); the certs/kubeconfig phase will reissue them",
+		caID, strings.Join(removed, ", "))
 }
 
 // conflictSensitive 列出“内容不同就不能静默覆盖”的文件：

@@ -40,10 +40,8 @@ func TestNewProviderDefaultsPlugins(t *testing.T) {
 	}
 }
 
-// TestProviderImplementsInterface 编译期确认 provider 实现了 Provider。
-func TestProviderImplementsInterface(t *testing.T) {
-	var _ Provider = (*containerdProvider)(nil)
-}
+// compile-time check: *containerdProvider implements Provider.
+var _ Provider = (*containerdProvider)(nil)
 
 // TestBinariesMatchBOM 固定运行时二进制的清单、顺序与版本来源：
 // 版本必须来自 BOM，否则 Check 的缺失判据失效。

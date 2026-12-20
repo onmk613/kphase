@@ -16,23 +16,23 @@ type unsupportedHostFS struct{}
 func NewHostFS() HostFS { return unsupportedHostFS{} }
 
 func errUnsupported(action string) error {
-	return fmt.Errorf("在 %s 上不能%s：reset 只在 linux 节点上执行（当前为开发/测试主机）", runtime.GOOS, action)
+	return fmt.Errorf("on %s: cannot %s: reset only runs on linux nodes (this is a development/test host)", runtime.GOOS, action)
 }
 
 func (unsupportedHostFS) Exists(string) bool { return false }
 
 func (unsupportedHostFS) CopyTree(context.Context, string, string) error {
-	return errUnsupported("备份目录")
+	return errUnsupported("back up directories")
 }
 
 func (unsupportedHostFS) RemoveAll(context.Context, string) error {
-	return errUnsupported("删除文件")
+	return errUnsupported("remove files")
 }
 
 func (unsupportedHostFS) ListMounts(context.Context, string) ([]string, error) {
-	return nil, errUnsupported("读取挂载点")
+	return nil, errUnsupported("list mount points")
 }
 
 func (unsupportedHostFS) Unmount(context.Context, string) error {
-	return errUnsupported("卸载挂载点")
+	return errUnsupported("unmount mount points")
 }

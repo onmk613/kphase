@@ -86,7 +86,7 @@ func TestInstallCNIPluginsVerifiesMetaHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = installCNIPlugins(opts)
-	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "不一致") {
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "does not match") {
 		t.Fatalf("被替换的 CNI 插件必须按 meta 摘要拒绝，got %v", err)
 	}
 }

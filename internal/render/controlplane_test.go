@@ -11,7 +11,7 @@ import (
 	"github.com/onmk613/kphase/internal/constants"
 )
 
-func clusterFor(mode string) *clusterconfig.Cluster {
+func clusterFor() *clusterconfig.Cluster {
 	c := &clusterconfig.Cluster{}
 	c.Cluster.Hosts = []clusterconfig.Host{
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster, clusterconfig.RoleWorker}},
@@ -50,7 +50,7 @@ func renderAll(t *testing.T, c *Context) *Spec {
 
 func masterSpec(t *testing.T, mode string) (*Context, *Spec) {
 	t.Helper()
-	c := builderContext(t, clusterFor(mode), "m1")
+	c := builderContext(t, clusterFor(), "m1")
 	if mode == "staticpod" {
 		// 加入第二个 master 的状态为 existing，便于断言 etcd 参数。
 		c.EtcdInitialClusterState = "new"
@@ -61,7 +61,7 @@ func masterSpec(t *testing.T, mode string) (*Context, *Spec) {
 
 // TestAPIServerPortOverride 固定 controlPlane.apiServer.port 进入 --secure-port。
 func TestAPIServerPortOverride(t *testing.T) {
-	c := builderContext(t, clusterFor("binary"), "m1")
+	c := builderContext(t, clusterFor(), "m1")
 	c.Cluster.ControlPlane.APIServer.Port = 16443
 	spec := renderAll(t, c)
 	api := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/kube-apiserver.service")).Content)
@@ -179,7 +179,7 @@ func TestMasterStaticPodRendersEveryComponent(t *testing.T) {
 }
 
 func TestWorkerHasNoControlPlane(t *testing.T) {
-	c := builderContext(t, clusterFor("staticpod"), "w1")
+	c := builderContext(t, clusterFor(), "w1")
 	spec := renderAll(t, c)
 
 	for _, comp := range []string{constants.ComponentEtcd, constants.ComponentAPIServer, constants.ComponentControllerManager, constants.ComponentScheduler} {
@@ -220,7 +220,7 @@ func TestWorkerHasNoControlPlane(t *testing.T) {
 }
 
 func TestExternalEtcdSkipsLocalMember(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.ControlPlane.Etcd.External = clusterconfig.ExternalEtcdSpec{Endpoints: []string{"https://127.0.0.1:2379"}}
 	cluster.ControlPlane.Etcd.External.Endpoints = []string{"https://10.0.0.31:2379", "https://10.0.0.32:2379", "https://10.0.0.33:2379"}
 	c := builderContext(t, cluster, "m1")
@@ -249,7 +249,7 @@ func TestBinaryModeRendersUnits(t *testing.T) {
 }
 
 func TestRenderingIsDeterministic(t *testing.T) {
-	c := builderContext(t, clusterFor("staticpod"), "m1")
+	c := builderContext(t, clusterFor(), "m1")
 	s1, err := Render(c, DefaultBuilders()...)
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestRenderingIsDeterministic(t *testing.T) {
 }
 
 func TestExtraArgsAreApplied(t *testing.T) {
-	cluster := clusterFor("")
+	cluster := clusterFor()
 	cluster.ControlPlane.APIServer.ExtraArgs = map[string]string{"profiling": "false", "audit-log-format": "json"}
 	c := builderContext(t, cluster, "m1")
 	spec := renderAll(t, c)
@@ -293,7 +293,7 @@ func mustFind(t *testing.T, spec *Spec, path string) File {
 //   - [master] 纯控制面节点不渲染 kubelet，它的 control-plane 污点由
 //     mark-control-plane 写进 Node（KubeletFlags 里没有 master 分支）。
 func TestMasterKubeletTaintDependsOnWorkerRole(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	c := builderContext(t, cluster, "m1")
 	spec := renderAll(t, c)
 	cfg := string(mustFind(t, spec, c.Paths.KubeletConfig()).Content)
@@ -324,7 +324,7 @@ func TestMasterKubeletTaintDependsOnWorkerRole(t *testing.T) {
 // TestBinaryModeRendersUnitsNotManifests 固定"两种模式唯一分叉点"：
 // binary 模式不产生静态 Pod 清单，而是产出 systemd unit，且 flags 完全相同。
 func TestBinaryModeRendersUnitsNotManifests(t *testing.T) {
-	cluster := clusterFor("binary")
+	cluster := clusterFor()
 	c := builderContext(t, cluster, "m1")
 	spec := renderAll(t, c)
 	for _, comp := range []string{
@@ -359,7 +359,7 @@ func TestBinaryModeRendersUnitsNotManifests(t *testing.T) {
 // TestJoiningMasterRendersEveryEtcdMember 覆盖加入 master 的 stacked etcd：
 // --initial-cluster 必须含全部 master，且 --initial-cluster-state=existing。
 func TestJoiningMasterRendersEveryEtcdMember(t *testing.T) {
-	c := builderContext(t, clusterFor("staticpod"), "m2")
+	c := builderContext(t, clusterFor(), "m2")
 	spec := renderAll(t, c)
 
 	etcd := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/etcd.service")).Content)
@@ -432,7 +432,7 @@ func TestEtcdJoiningMasterUsesExistingState(t *testing.T) {
 }
 
 func TestKubeletHostnameUsesNodeName(t *testing.T) {
-	c := builderContext(t, clusterFor("staticpod"), "m1")
+	c := builderContext(t, clusterFor(), "m1")
 	c.Host.NodeName = clusterconfig.NodeNameFromAddress
 	c.NodeNameValue = c.Host.Address
 	kubeletData, err := KubeletFlags(c)
@@ -463,7 +463,7 @@ func TestAPIServerEnablesAggregatorRouting(t *testing.T) {
 
 // TestKubeletRootDirChangesPathsAndFlags 校验 kubelet 数据目录可配置。
 func TestKubeletRootDirChangesPathsAndFlags(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.Node.Kubelet.RootDir = "/data/kubelet"
 	c := builderContext(t, cluster, "w1")
 	c.Paths = cluster.WithDataDirs(c.Paths)
@@ -490,7 +490,7 @@ func TestKubeletRootDirChangesPathsAndFlags(t *testing.T) {
 
 // TestAuditConfigControlsFlagsAndPolicy 固定 audit 的显式配置入口。
 func TestAuditConfigControlsFlagsAndPolicy(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.ControlPlane.Audit.LogMaxAge = func(v int) *int { return &v }(14)
 	cluster.ControlPlane.Audit.LogMaxBackup = func(v int) *int { return &v }(20)
 	cluster.ControlPlane.Audit.LogMaxSize = func(v int) *int { return &v }(200)
@@ -520,7 +520,7 @@ rules:
 
 // TestAuditDisabledOmitsFlagsAndPolicy 确认 enabled=false 时不再生成审计文件。
 func TestAuditDisabledOmitsFlagsAndPolicy(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.ControlPlane.Audit.Enabled = func(v bool) *bool { return &v }(false)
 	c := builderContext(t, cluster, "m1")
 	c.IsInitNode = true

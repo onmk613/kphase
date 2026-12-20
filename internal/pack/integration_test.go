@@ -211,7 +211,7 @@ func TestRunRequiresCachedImagesWhenFetchDisabled(t *testing.T) {
 		IncludeImages: true,
 		FetchImages:   false,
 	})
-	if err == nil || !strings.Contains(err.Error(), "缺少") {
+	if err == nil || !strings.Contains(err.Error(), "is missing") {
 		t.Fatalf("err = %v，期望提示缺少镜像", err)
 	}
 	src, _ := b.SourceURL("kubelet", "amd64")
@@ -268,7 +268,7 @@ func TestRunPreparesOutputBeforeMaterial(t *testing.T) {
 		OutDir:    out,
 		Archs:     []string{"amd64"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "输出目录") {
+	if err == nil || !strings.Contains(err.Error(), "output directory") {
 		t.Fatalf("err = %v，期望输出目录错误", err)
 	}
 }

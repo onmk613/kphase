@@ -60,7 +60,7 @@ func (a *coreApplier) Sysctl(ctx context.Context, key, value string) error {
 	return a.record("sysctl:" + key + "=" + value)
 }
 
-func (a *coreApplier) LoadModule(ctx context.Context, name string) error {
+func (a *coreApplier) LoadModule(_ context.Context, name string) error {
 	return a.record("module:" + name)
 }
 

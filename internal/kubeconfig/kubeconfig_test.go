@@ -111,7 +111,6 @@ func TestDeterministicOutput(t *testing.T) {
 		ClientKeyPath:  "/etc/kubernetes/pki/admin.key",
 	})
 	multi := clientcmdapi.Config{
-		Preferences: clientcmdapi.Preferences{},
 		Clusters: map[string]*clientcmdapi.Cluster{
 			"z": {Server: "https://z:6443"},
 			"a": {Server: "https://a:6443"},

@@ -32,7 +32,7 @@ func (c *Cluster) Topology() Topology {
 func (t Topology) Marshal() (string, error) {
 	data, err := jsonx.Marshal(t)
 	if err != nil {
-		return "", fmt.Errorf("序列化 topology: %w", err)
+		return "", fmt.Errorf("marshal topology: %w", err)
 	}
 	return string(data), nil
 }
@@ -44,7 +44,7 @@ func ParseTopology(data []byte) (*Topology, error) {
 	}
 	t := &Topology{}
 	if err := jsonx.Unmarshal(data, t); err != nil {
-		return nil, fmt.Errorf("解析 topology: %w", err)
+		return nil, fmt.Errorf("parse topology: %w", err)
 	}
 	return t, nil
 }
@@ -54,13 +54,13 @@ func ParseTopology(data []byte) (*Topology, error) {
 // apiserver 端口不可变，不一致直接报错。
 func MergeTopology(c *Cluster, t *Topology) error {
 	if c == nil {
-		return fmt.Errorf("合并 topology: 集群配置为空")
+		return fmt.Errorf("merge topology: cluster configuration is empty")
 	}
 	if t == nil {
 		return nil
 	}
 	if t.APIServerPort > 0 && t.APIServerPort != c.APIServerPort() {
-		return fmt.Errorf("topology 的 apiserver 端口 %d 与本地配置 %d 不一致：端口不可变，请确认配置来源",
+		return fmt.Errorf("topology apiserver port %d does not match local configuration (%d): the port is immutable; verify the configuration source",
 			t.APIServerPort, c.APIServerPort())
 	}
 	if len(c.ControlPlane.ExternalEndpoints) == 0 && len(t.ExternalEndpoints) > 0 {
@@ -75,7 +75,7 @@ func MergeTopology(c *Cluster, t *Topology) error {
 	SetDefaults(c)
 	res := Validate(c)
 	if err := res.Err(); err != nil {
-		return fmt.Errorf("topology 合并后的配置不合法: %w", err)
+		return fmt.Errorf("invalid configuration after merging topology: %w", err)
 	}
 	c.Warnings = append([]string(nil), res.Warnings...)
 	return nil
@@ -84,7 +84,7 @@ func MergeTopology(c *Cluster, t *Topology) error {
 // Clone 通过序列化/反序列化复制一份配置，避免对调用方对象做原地修改。
 func Clone(c *Cluster) (*Cluster, error) {
 	if c == nil {
-		return nil, fmt.Errorf("复制集群配置: 配置为空")
+		return nil, fmt.Errorf("clone cluster configuration: configuration is empty")
 	}
 	data, err := MarshalCluster(c)
 	if err != nil {
@@ -99,7 +99,7 @@ func Clone(c *Cluster) (*Cluster, error) {
 // 拓扑更新入口。
 func ApplyMasters(c *Cluster, specs []string) error {
 	if c == nil {
-		return fmt.Errorf("更新 master 列表: 集群配置为空")
+		return fmt.Errorf("update master list: cluster configuration is empty")
 	}
 	seen := map[string]bool{}
 	for i, spec := range specs {
@@ -111,15 +111,15 @@ func ApplyMasters(c *Cluster, specs []string) error {
 		name = strings.TrimSpace(name)
 		address = strings.TrimSpace(address)
 		if !ok || name == "" || address == "" {
-			return fmt.Errorf("--masters[%d]=%q 必须是 name=address", i+1, spec)
+			return fmt.Errorf("--masters[%d]=%q must be name=address", i+1, spec)
 		}
 		if seen[name] {
-			return fmt.Errorf("--masters 重复节点 %q", name)
+			return fmt.Errorf("duplicate node %q in --masters", name)
 		}
 		seen[name] = true
 		if host, ok := c.Cluster.Hosts.FindHost(name); ok {
 			if !host.IsMaster() {
-				return fmt.Errorf("节点 %q 不是 master；不能用 --masters 修改 worker 条目", name)
+				return fmt.Errorf("node %q is not a master; --masters cannot modify worker entries", name)
 			}
 			host.Address = address
 			continue
@@ -133,7 +133,7 @@ func ApplyMasters(c *Cluster, specs []string) error {
 	SetDefaults(c)
 	res := Validate(c)
 	if err := res.Err(); err != nil {
-		return fmt.Errorf("--masters 更新后的配置不合法: %w", err)
+		return fmt.Errorf("invalid configuration after updating via --masters: %w", err)
 	}
 	c.Warnings = append([]string(nil), res.Warnings...)
 	return nil

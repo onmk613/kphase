@@ -17,7 +17,7 @@ func TestDescribeDryRunIsReadOnly(t *testing.T) {
 		t.Fatalf("DescribeDryRun: %v", err)
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"kubectl", "kube-apiserver", "restart", "静态加密配置"} {
+	for _, want := range []string{"kubectl", "kube-apiserver", "restart", "encryption config"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("预览应包含 %q：%v", want, lines)
 		}
@@ -34,12 +34,12 @@ func TestDescribeDryRunIsReadOnly(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	lines, _ = p.DescribeDryRun(context.Background(), pc)
-	if !strings.Contains(strings.Join(lines, "\n"), "不重启") {
+	if !strings.Contains(strings.Join(lines, "\n"), "not restarting") {
 		t.Errorf("已应用且无变化时预览应说明不重启：%v", lines)
 	}
 	pc.PreviousRelease, pc.Release = pc.Release, "v1.31.5-kp.1"
 	lines, _ = p.DescribeDryRun(context.Background(), pc)
-	if !strings.Contains(strings.Join(lines, "\n"), "release 变化") {
+	if !strings.Contains(strings.Join(lines, "\n"), "release changed") {
 		t.Errorf("release 变化时预览应说明因二进制变化而重启：%v", lines)
 	}
 }

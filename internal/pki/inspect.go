@@ -44,7 +44,7 @@ type CertInfo struct {
 func Inspect(path string) ([]CertInfo, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("读取证书 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to read certificate %s: %w", path, err)
 	}
 	return inspectPEM(data, path)
 }
@@ -54,7 +54,7 @@ func Inspect(path string) ([]CertInfo, error) {
 func inspectPEM(data []byte, path string) ([]CertInfo, error) {
 	certs, err := ParseCertsPEM(data)
 	if err != nil {
-		return nil, fmt.Errorf("解析证书 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to parse certificate %s: %w", path, err)
 	}
 	out := make([]CertInfo, 0, len(certs))
 	for i, cert := range certs {

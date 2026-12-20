@@ -105,7 +105,7 @@ func TestCreateRefusesExistingSnapshot(t *testing.T) {
 		NewClient: func(etcd.Config) (SnapshotClient, error) { return &fakeClient{}, nil },
 		Store:     f.store, Utl: EtcdUtl{Path: "etcdutl", Runner: runner}, Now: fixedTime,
 	})
-	if err == nil || !strings.Contains(err.Error(), "已存在") {
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("已有快照应被拒绝，实际 %v", err)
 	}
 }
@@ -143,7 +143,7 @@ func TestCreateRejectsSnapshotInsideEtcdDataDir(t *testing.T) {
 		NewClient: func(etcd.Config) (SnapshotClient, error) { return &fakeClient{}, nil },
 		Store:     f.store, Utl: EtcdUtl{Path: "etcdutl", Runner: runner}, Now: fixedTime,
 	})
-	if err == nil || !strings.Contains(err.Error(), "不能放在 etcd 数据目录") {
+	if err == nil || !strings.Contains(err.Error(), "cannot be stored inside the etcd data directory") {
 		t.Fatalf("应拒绝数据目录内的快照路径，实际 %v", err)
 	}
 }
@@ -170,7 +170,7 @@ func TestCreateKeepsFileWhenVerificationFails(t *testing.T) {
 	f := newFixture(t, 1, "cid-1")
 	l := withTLS(f.local(t), writeFakePKI(t, f.dir))
 	runner := newFakeRunner()
-	runner.on("etcdutl", func(args ...string) ([]byte, error) {
+	runner.on("etcdutl", func(_ ...string) ([]byte, error) {
 		return nil, errors.New("snapshot file integrity check failed")
 	})
 	file := filepath.Join(t.TempDir(), "snap.db")
@@ -181,7 +181,7 @@ func TestCreateKeepsFileWhenVerificationFails(t *testing.T) {
 		},
 		Store: f.store, Utl: EtcdUtl{Path: "etcdutl", Runner: runner}, Now: fixedTime,
 	})
-	if err == nil || !strings.Contains(err.Error(), "校验失败") {
+	if err == nil || !strings.Contains(err.Error(), "validation failed") {
 		t.Fatalf("校验失败应返回错误：%v", err)
 	}
 	if res == nil || res.Verified {

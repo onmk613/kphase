@@ -16,9 +16,9 @@ func TestRunRequiresQuorumNotAllEndpoints(t *testing.T) {
 		wantErr string
 	}{
 		{"三节点挂一个仍可用", endpoints(3, "https://10.0.0.2:2379"), ""},
-		{"三节点挂两个失去法定数量", endpoints(3, "https://10.0.0.2:2379", "https://10.0.0.3:2379"), "不足法定数量 2"},
-		{"单节点不可达", endpoints(1, "https://10.0.0.1:2379"), "不足法定数量 1"},
-		{"两节点挂一个（偶数需要全部）", endpoints(2, "https://10.0.0.1:2379"), "不足法定数量 2"},
+		{"三节点挂两个失去法定数量", endpoints(3, "https://10.0.0.2:2379", "https://10.0.0.3:2379"), "quorum is 2"},
+		{"单节点不可达", endpoints(1, "https://10.0.0.1:2379"), "quorum is 1"},
+		{"两节点挂一个（偶数需要全部）", endpoints(2, "https://10.0.0.1:2379"), "quorum is 2"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

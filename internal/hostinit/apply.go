@@ -40,7 +40,7 @@ type plannedStep struct {
 // 记录就是"已执行"的凭据，所以只在成功后记录，并在结束时补一次 Save。
 func ApplyWithOptions(ctx context.Context, steps []Step, ap Applier, journal *Journal, opts ApplyOptions) error {
 	if ap == nil {
-		return errors.New("hostinit: Applier 不能为 nil")
+		return errors.New("hostinit: Applier is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -56,7 +56,7 @@ func ApplyWithOptions(ctx context.Context, steps []Step, ap Applier, journal *Jo
 		}
 		ps, err := planStep(ctx, st, ap, j, opts)
 		if err != nil {
-			return fmt.Errorf("hostinit: 准备步骤 %s（%s）失败: %w", st.ID, st.Title, err)
+			return fmt.Errorf("hostinit: failed to prepare step %s (%s): %w", st.ID, st.Title, err)
 		}
 		planned = append(planned, ps)
 	}
@@ -70,7 +70,7 @@ func ApplyWithOptions(ctx context.Context, steps []Step, ap Applier, journal *Jo
 			return err
 		}
 		if err := ps.run(ctx); err != nil {
-			return fmt.Errorf("hostinit: 应用步骤 %s（%s）失败: %w", ps.step.ID, ps.step.Title, err)
+			return fmt.Errorf("hostinit: failed to apply step %s (%s): %w", ps.step.ID, ps.step.Title, err)
 		}
 		if ps.hookEntry != nil {
 			appliedHooks = append(appliedHooks, *ps.hookEntry)
@@ -100,17 +100,17 @@ type ResetIncompleteError struct {
 // Error 保持与旧错误文本兼容，运维仍能看到完整的未还原项列表。
 func (e *ResetIncompleteError) Error() string {
 	if e == nil {
-		return "hostinit: 主机初始化还原不完整"
+		return "hostinit: host-init revert incomplete"
 	}
 	var parts []string
 	if len(e.Failures) > 0 {
-		parts = append(parts, "以下变更还原失败："+strings.Join(e.Failures, "；"))
+		parts = append(parts, "failed to revert these changes: "+strings.Join(e.Failures, "; "))
 	}
 	if len(e.NonRevertible) > 0 {
-		parts = append(parts, fmt.Sprintf("以下 %d 项变更不可自动还原，需要人工处理：%s",
-			len(e.NonRevertible), strings.Join(e.NonRevertible, "、")))
+		parts = append(parts, fmt.Sprintf("%d changes cannot be reverted automatically and need manual handling: %s",
+			len(e.NonRevertible), strings.Join(e.NonRevertible, ", ")))
 	}
-	return "hostinit: 主机初始化还原不完整：" + strings.Join(parts, "；")
+	return "hostinit: host-init revert incomplete: " + strings.Join(parts, "; ")
 }
 
 // HasFailures 报告是否存在真正执行失败（而非设计上不可还原）的条目。
@@ -121,10 +121,10 @@ func (e *ResetIncompleteError) HasFailures() bool { return e != nil && len(e.Fai
 // 单条还原失败也会被收集进同一个错误，其余记录继续还原。
 func Reset(ctx context.Context, journal *Journal, ap Applier) error {
 	if journal == nil {
-		return errors.New("hostinit: Journal 不能为 nil")
+		return errors.New("hostinit: Journal is nil")
 	}
 	if ap == nil {
-		return errors.New("hostinit: Applier 不能为 nil")
+		return errors.New("hostinit: Applier is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -163,7 +163,7 @@ func planStep(ctx context.Context, st Step, ap Applier, j *Journal, opts ApplyOp
 	case HookPayload:
 		return planHook(ctx, st, p, ap, j)
 	default:
-		return plannedStep{}, fmt.Errorf("未知的步骤 payload 类型 %T（kind=%q）", st.Payload, st.Kind)
+		return plannedStep{}, fmt.Errorf("unknown step payload type %T (kind=%q)", st.Payload, st.Kind)
 	}
 }
 
@@ -181,13 +181,13 @@ func planSysctl(ctx context.Context, st Step, p SysctlPayload, ap Applier, j *Jo
 			if !opts.SkipKernelErrors {
 				return err
 			}
-			opts.warn("设置内核参数 %s=%s 失败，已跳过: %v", key, value, err)
+			opts.warn("failed to set kernel parameter %s=%s; skipping: %v", key, value, err)
 		}
 		return nil
 	}}, nil
 }
 
-func planModule(ctx context.Context, st Step, p ModulePayload, ap Applier, j *Journal, opts ApplyOptions) (plannedStep, error) {
+func planModule(_ context.Context, st Step, p ModulePayload, ap Applier, j *Journal, opts ApplyOptions) (plannedStep, error) {
 	name := p.Name
 	if err := j.Record(Entry{
 		StepID: st.ID, Kind: KindModule, Target: name,
@@ -200,7 +200,7 @@ func planModule(ctx context.Context, st Step, p ModulePayload, ap Applier, j *Jo
 			if !opts.SkipKernelErrors {
 				return err
 			}
-			opts.warn("加载内核模块 %s 失败，已跳过: %v", name, err)
+			opts.warn("failed to load kernel module %s; skipping: %v", name, err)
 		}
 		return nil
 	}}, nil
@@ -223,10 +223,10 @@ func planFile(ctx context.Context, st Step, p FilePayload, ap Applier, j *Journa
 	}}, nil
 }
 
-func planDir(ctx context.Context, st Step, p DirPayload, ap Applier, j *Journal) (plannedStep, error) {
+func planDir(_ context.Context, st Step, p DirPayload, ap Applier, j *Journal) (plannedStep, error) {
 	maker, ok := ap.(DirMaker)
 	if !ok {
-		return plannedStep{}, fmt.Errorf("%w: dir 步骤需要 Applier 实现 DirMaker", ErrUnsupported)
+		return plannedStep{}, fmt.Errorf("%w: dir step requires the Applier to implement DirMaker", ErrUnsupported)
 	}
 	if err := j.Record(Entry{
 		StepID: st.ID, Kind: KindDir, Target: p.Path,
@@ -242,7 +242,7 @@ func planDir(ctx context.Context, st Step, p DirPayload, ap Applier, j *Journal)
 
 // planHook 不在动作前记录：hook 不可还原，记录只是"已按这条命令执行过"的凭据
 // （After 存命令摘要），失败时没有记录，Verify 下次会要求重跑。
-func planHook(ctx context.Context, st Step, p HookPayload, ap Applier, _ *Journal) (plannedStep, error) {
+func planHook(_ context.Context, st Step, p HookPayload, ap Applier, _ *Journal) (plannedStep, error) {
 	entry := Entry{
 		StepID: st.ID, Kind: KindHook, Target: hookPreview(p.Command),
 		Before: EntryAbsent, After: hookDigest(p.Command), Revertible: false,
@@ -270,12 +270,12 @@ func revertEntry(ctx context.Context, entry Entry, ap Applier) error {
 		return ap.WriteFile(ctx, entry.Target, []byte(entry.Before), mode)
 	case KindSysctl:
 		if entry.Before == EntryAbsent {
-			return errors.New("记录中没有变更前的 sysctl 值")
+			return errors.New("the record has no pre-change sysctl value")
 		}
 		return ap.Sysctl(ctx, entry.Target, entry.Before)
 	case KindModule, KindDir, KindHook:
-		return fmt.Errorf("%s 变更不支持自动还原", entry.Kind)
+		return fmt.Errorf("%s changes cannot be reverted automatically", entry.Kind)
 	default:
-		return fmt.Errorf("未知的变更类型 %q", entry.Kind)
+		return fmt.Errorf("unknown change kind %q", entry.Kind)
 	}
 }

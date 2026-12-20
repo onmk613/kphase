@@ -235,7 +235,7 @@ func TestResolveOverrideIgnoresNodeYAML(t *testing.T) {
 	if res.NodeConfig == nil || res.NodeConfig.NodeName != "w1" {
 		t.Errorf("NodeConfig = %+v, want the installed w1 identity", res.NodeConfig)
 	}
-	if !warningsContain(res.Warnings, "已安装") {
+	if !warningsContain(res.Warnings, "already installed") {
 		t.Errorf("Warnings = %q, want a note about the installed identity", res.Warnings)
 	}
 }
@@ -294,7 +294,7 @@ func TestResolveNodeConfigPrecedence(t *testing.T) {
 		if res.Address != "10.0.0.11" {
 			t.Errorf("Address = %q, want the configured 10.0.0.11", res.Address)
 		}
-		if !warningsContain(res.Warnings, "已从 10.0.0.99 变为 10.0.0.11") {
+		if !warningsContain(res.Warnings, "changed from 10.0.0.99 to 10.0.0.11") {
 			t.Errorf("Warnings = %q, want an address change note", res.Warnings)
 		}
 	})
@@ -314,7 +314,7 @@ func TestResolveNodeConfigPrecedence(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Resolve() = nil error, want an error")
 		}
-		for _, want := range []string{"gone", "不在当前配置中"} {
+		for _, want := range []string{"gone", "not in the current configuration"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("Resolve() error = %q, want substring %q", err, want)
 			}
@@ -332,7 +332,7 @@ func TestResolveNodeConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Resolve() error = %v", err)
 		}
-		if !warningsContain(res.Warnings, "忽略该文件") {
+		if !warningsContain(res.Warnings, "ignoring it") {
 			t.Errorf("Warnings = %q, want a note about the broken file", res.Warnings)
 		}
 	})
@@ -375,7 +375,7 @@ func TestResolveByInterface(t *testing.T) {
 			hostname:    "w1",
 			wantNode:    "w1",
 			wantAddress: "10.0.0.11",
-			wantWarning: []string{"匹配到多个声明地址", "address 优先"},
+			wantWarning: []string{"multiple declared addresses", "address takes precedence"},
 		},
 		{
 			name:        "hostname differs from config identity",
@@ -397,7 +397,7 @@ func TestResolveByInterface(t *testing.T) {
 			hosts:    []string{"m1 10.0.0.1 master", "w1 10.0.0.11 worker"},
 			ifaces:   []string{"eth0 up 10.0.0.1/24", "eth1 up 10.0.0.11/24"},
 			hostname: "x",
-			wantErr:  []string{"m1", "w1", "多个节点"},
+			wantErr:  []string{"m1", "w1", "multiple nodes"},
 		},
 		{
 			name:     "address declared by two hosts is a conflict",
@@ -436,7 +436,7 @@ func TestResolveByInterface(t *testing.T) {
 			hosts:    []string{"w1 10.8.0.2 worker"},
 			ifaces:   []string{"tun0 up ptp 10.8.0.2/32"},
 			hostname: "w1",
-			wantErr:  []string{"（无）"},
+			wantErr:  []string{"(none)"},
 		},
 		{
 			name:     "down interface is ignored",
@@ -676,13 +676,13 @@ func TestPointToPointFallback(t *testing.T) {
 	if err == nil {
 		t.Fatal("有其他候选时 ptp 网卡必须被排除，不应匹配 w1")
 	}
-	if !strings.Contains(err.Error(), "本机候选地址: 10.0.0.5；") {
+	if !strings.Contains(err.Error(), "local candidate addresses: 10.0.0.5;") {
 		t.Fatalf("候选地址应只有非 ptp 网卡的地址: %v", err)
 	}
 
 	// 名称排除表在回退时依然生效：tun0 不会因为回退而成为候选。
 	r = resolverFor(&FakeLister{Interfaces: ifaces(t, "tun0 up ptp 10.8.0.2/32")}, "w1", missingNodeConfig(t))
-	if _, err := r.Resolve(cfg, "", false); err == nil || !strings.Contains(err.Error(), "（无）") {
+	if _, err := r.Resolve(cfg, "", false); err == nil || !strings.Contains(err.Error(), "(none)") {
 		t.Fatalf("tun0 必须被名称排除表挡住: %v", err)
 	}
 }
@@ -728,7 +728,7 @@ func TestLoadInstalledNodeConfigWarnsOnSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if res.NodeName() != "w1" || !warningsContain(res.Warnings, "符号链接") || !warningsContain(res.Warnings, "node.yaml") {
+	if res.NodeName() != "w1" || !warningsContain(res.Warnings, "symlink") || !warningsContain(res.Warnings, "node.yaml") {
 		t.Fatalf("应按网卡匹配并警告符号链接原因，实际 node=%q warnings=%q", res.NodeName(), res.Warnings)
 	}
 }

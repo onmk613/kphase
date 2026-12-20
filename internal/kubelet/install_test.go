@@ -163,11 +163,11 @@ func TestInstallSelectsSource(t *testing.T) {
 				metaFixture(t, paths, release, "bin/k8s/kubelet", constants.ComponentKubelet, "k8s", "original")
 				return &BinaryInstaller{Paths: paths, Release: release}
 			},
-			wantErr: []string{"manifest", "重新导入"},
+			wantErr: []string{"manifest", "Re-import"},
 		},
 		{
 			name: "物料完全缺失",
-			setup: func(t *testing.T, paths constants.Paths) *BinaryInstaller {
+			setup: func(_ *testing.T, paths constants.Paths) *BinaryInstaller {
 				return &BinaryInstaller{Paths: paths, Release: release}
 			},
 			wantErr: []string{"bundle load", "bin/k8s/kubelet"},

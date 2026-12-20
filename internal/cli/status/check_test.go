@@ -31,7 +31,7 @@ func TestCheckFailsClosedWhenConfigUnreadable(t *testing.T) {
 	}
 	rep.Problems = rep.problems()
 	joined := strings.Join(rep.Problems, "\n")
-	for _, want := range []string{"读取集群配置失败", "缺少 desired 快照"} {
+	for _, want := range []string{"failed to load cluster configuration", "desired snapshot is missing"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("--check 必须把无法验证的原因列为问题，缺少 %q：%v", want, rep.Problems)
 		}

@@ -10,7 +10,7 @@ import (
 func New(opts *options.GlobalOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "生成和校验集群配置",
+		Short: "Generate and validate the cluster configuration",
 	}
 	cmd.AddCommand(
 		newConfigDefaultCmd(),

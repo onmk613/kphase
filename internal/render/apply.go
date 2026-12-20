@@ -148,7 +148,7 @@ func Apply(changes []FileChange, opts ApplyOptions) ([]AppliedChange, error) {
 			if err := fsutil.RemoveIfExists(ch.File.Path); err != nil {
 				return out, fmt.Errorf("remove %s: %w", ch.File.Path, err)
 			}
-			opts.reporter().Infof("已删除 %s", ch.File.Path)
+			opts.reporter().Infof("removed %s", ch.File.Path)
 		default:
 			if opts.BackupDir != "" && fsutil.FileExists(ch.File.Path) {
 				path, err := fsutil.Backup(ch.File.Path, opts.BackupDir, opts.Timestamp)
@@ -160,7 +160,7 @@ func Apply(changes []FileChange, opts ApplyOptions) ([]AppliedChange, error) {
 			if err := writeManagedFile(ch.File); err != nil {
 				return out, fmt.Errorf("write %s: %w", ch.File.Path, err)
 			}
-			opts.reporter().Infof("已写入 %s", ch.File.Path)
+			opts.reporter().Infof("wrote %s", ch.File.Path)
 		}
 		out = append(out, applied)
 	}
@@ -168,7 +168,7 @@ func Apply(changes []FileChange, opts ApplyOptions) ([]AppliedChange, error) {
 	// 可能含 registry 凭据/CA 材料。清理失败只告警，不影响本次应用。
 	if len(out) > 0 && opts.BackupDir != "" {
 		if err := fsutil.PruneTimestampedDirs(opts.BackupDir, fsutil.DefaultBackupKeep); err != nil {
-			opts.reporter().Warnf("清理旧备份失败：%v", err)
+			opts.reporter().Warnf("failed to prune old backups: %v", err)
 		}
 	}
 	return out, nil

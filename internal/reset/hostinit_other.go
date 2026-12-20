@@ -23,5 +23,5 @@ func newHostInitReverter(_ output.Reporter) HostInitReverter {
 
 // Revert 实现 HostInitReverter。
 func (unsupportedHostInitReverter) Revert(context.Context, constants.Paths) error {
-	return fmt.Errorf("在 %s 上不能还原主机初始化改动：这些动作只在 linux 上有意义", runtime.GOOS)
+	return fmt.Errorf("on %s: cannot revert host-init changes; these actions only make sense on linux", runtime.GOOS)
 }

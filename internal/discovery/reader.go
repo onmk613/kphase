@@ -52,15 +52,15 @@ func (r *clientReader) ClusterInfo(ctx context.Context, server string) (*corev1.
 	}
 	client, err := newClient(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("连接 %s 失败: %w", server, err)
+		return nil, fmt.Errorf("failed to connect to %s: %w", server, err)
 	}
 	cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
 	if err != nil {
 		if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
-			return nil, fmt.Errorf("匿名读取 %s/%s 被拒绝（旧集群请先在 master 执行 kphase node repair 更新 cluster-info RBAC；新版本不再在 TLS 校验前发送引导令牌）: %w",
+			return nil, fmt.Errorf("anonymous read of %s/%s was denied (for older clusters, run kphase node repair on a master first to update the cluster-info RBAC; new versions no longer send the bootstrap token before TLS verification): %w",
 				constants.KubePublicNamespace, constants.ClusterInfoName, err)
 		}
-		return nil, fmt.Errorf("从 %s 读取 %s/%s 失败: %w", server, constants.KubePublicNamespace, constants.ClusterInfoName, err)
+		return nil, fmt.Errorf("failed to read %s (%s/%s): %w", server, constants.KubePublicNamespace, constants.ClusterInfoName, err)
 	}
 	return cm, nil
 }

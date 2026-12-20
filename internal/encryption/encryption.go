@@ -52,7 +52,7 @@ type secretboxKey struct {
 func generateKey() ([]byte, error) {
 	key := make([]byte, keySize)
 	if _, err := rand.Read(key); err != nil {
-		return nil, fmt.Errorf("生成静态加密密钥失败: %w", err)
+		return nil, fmt.Errorf("failed to generate encryption-at-rest key: %w", err)
 	}
 	return key, nil
 }
@@ -62,7 +62,7 @@ func generateKey() ([]byte, error) {
 // identity 只作为"无法解密时明文的兜底"。
 func render(key []byte) ([]byte, error) {
 	if len(key) != keySize {
-		return nil, fmt.Errorf("静态加密密钥长度必须是 %d 字节，实际 %d", keySize, len(key))
+		return nil, fmt.Errorf("encryption-at-rest key must be %d bytes, got %d", keySize, len(key))
 	}
 	cfg := encryptionConfig{
 		APIVersion: "apiserver.config.k8s.io/v1",
@@ -82,7 +82,7 @@ func render(key []byte) ([]byte, error) {
 	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("序列化静态加密配置失败: %w", err)
+		return nil, fmt.Errorf("failed to marshal encryption-at-rest configuration: %w", err)
 	}
 	return data, nil
 }
@@ -95,10 +95,10 @@ func loadKey(path string) ([]byte, error) {
 	}
 	cfg := &encryptionConfig{}
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("解析 %s 失败: %w", path, err)
+		return nil, fmt.Errorf("failed to parse %s: %w", path, err)
 	}
 	if cfg.APIVersion != "apiserver.config.k8s.io/v1" || cfg.Kind != "EncryptionConfiguration" {
-		return nil, fmt.Errorf("加密配置的 apiVersion/kind 必须是 apiserver.config.k8s.io/v1 / EncryptionConfiguration")
+		return nil, fmt.Errorf("encryption configuration apiVersion/kind must be apiserver.config.k8s.io/v1 / EncryptionConfiguration")
 	}
 	for _, resource := range []string{"secrets", "configmaps"} {
 		var group *resourceGroup
@@ -109,10 +109,10 @@ func loadKey(path string) ([]byte, error) {
 			}
 		}
 		if group == nil {
-			return nil, fmt.Errorf("加密配置没有覆盖资源 %s", resource)
+			return nil, fmt.Errorf("encryption configuration does not cover resource %s", resource)
 		}
 		if len(group.Providers) == 0 || group.Providers[0].Secretbox == nil || len(group.Providers[0].Secretbox.Keys) == 0 {
-			return nil, fmt.Errorf("资源 %s 的首个 provider 必须是带密钥的 secretbox（否则写入会落到 identity 明文）", resource)
+			return nil, fmt.Errorf("the first provider for resource %s must be secretbox with a key (otherwise writes fall back to plaintext identity)", resource)
 		}
 	}
 	return keyFromConfig(cfg)
@@ -140,16 +140,16 @@ func keyFromConfig(cfg *encryptionConfig) ([]byte, error) {
 			for _, k := range p.Secretbox.Keys {
 				raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(k.Secret))
 				if err != nil {
-					return nil, fmt.Errorf("密钥 %s 不是合法的 base64: %w", k.Name, err)
+					return nil, fmt.Errorf("key %s is not valid base64: %w", k.Name, err)
 				}
 				if len(raw) != keySize {
-					return nil, fmt.Errorf("密钥 %s 长度必须是 %d 字节，实际 %d", k.Name, keySize, len(raw))
+					return nil, fmt.Errorf("key %s must be %d bytes, got %d", k.Name, keySize, len(raw))
 				}
 				return raw, nil
 			}
 		}
 	}
-	return nil, fmt.Errorf("配置里没有 secretbox 密钥")
+	return nil, fmt.Errorf("configuration has no secretbox key")
 }
 
 // EnsureConfig 确保 path 上存在静态加密配置。
@@ -160,10 +160,10 @@ func keyFromConfig(cfg *encryptionConfig) ([]byte, error) {
 func EnsureConfig(path string, allowCreate bool) (bool, error) {
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
-			return false, fmt.Errorf("静态加密配置 %s 必须是普通文件（当前 mode=%s）", path, info.Mode().Type())
+			return false, fmt.Errorf("encryption-at-rest configuration %s must be a regular file (current mode=%s)", path, info.Mode().Type())
 		}
 		if info.Mode().Perm()&0o077 != 0 {
-			return false, fmt.Errorf("静态加密配置 %s 的权限是 %04o，必须仅 root 可读（0600）", path, info.Mode().Perm())
+			return false, fmt.Errorf("encryption-at-rest configuration %s has permissions %04o; it must be readable only by root (0600)", path, info.Mode().Perm())
 		}
 	}
 	if fsutil.FileExists(path) {
@@ -175,20 +175,20 @@ func EnsureConfig(path string, allowCreate bool) (bool, error) {
 			if !fsutil.FileExists(backup) {
 				if data, readErr := os.ReadFile(path); readErr == nil {
 					if writeErr := fsutil.WriteFileAtomic(backup, data, 0o600); writeErr != nil {
-						return false, fmt.Errorf("备份不可用的加密配置失败: %w", writeErr)
+						return false, fmt.Errorf("failed to back up unusable encryption configuration: %w", writeErr)
 					}
 				}
 			}
 			return false, fmt.Errorf(
-				"现有静态加密配置 %s 不可用（%v）；为避免轮换密钥导致已有 Secret 永久无法解密，"+
-					"kphase 不会自动重建。请恢复该文件；确认集群没有任何加密数据时，可先移走 %s 再重试",
+				"existing encryption-at-rest configuration %s is unusable (%v); to avoid rotating the key and making existing Secrets permanently undecryptable, "+
+					"kphase will not rebuild it automatically. Restore the file; if you are sure the cluster has no encrypted data, move %s aside and retry",
 				path, err, path)
 		}
 	}
 	if !allowCreate {
-		return false, fmt.Errorf("静态加密配置 %s 不存在；已安装/加入中的 master 不会自动生成新密钥"+
-			"（会让已有 Secret 永久无法解密）。请从备份或证书包恢复该文件；确认集群没有任何加密数据后，"+
-			"在首次 init 时重新生成", path)
+		return false, fmt.Errorf("encryption-at-rest configuration %s does not exist; an installed or joining master will not generate a new key automatically "+
+			"(that would make existing Secrets permanently undecryptable). Restore the file from a backup or certificate bundle; if you are sure the cluster has no encrypted data, "+
+			"regenerate it during the initial init", path)
 	}
 	key, err := generateKey()
 	if err != nil {
@@ -199,7 +199,7 @@ func EnsureConfig(path string, allowCreate bool) (bool, error) {
 		return false, err
 	}
 	if err := fsutil.WriteFileAtomic(path, content, 0o600); err != nil {
-		return false, fmt.Errorf("写入 %s 失败: %w", path, err)
+		return false, fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	return true, nil
 }

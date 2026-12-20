@@ -77,11 +77,11 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 
 func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane.Runner) (bool, error) {
 	if pending := phase.HasPendingRestart(c, restartMarkerName); pending {
-		c.Reporter().Debugf("控制面有待完成的证书/配置重启，需要重跑")
+		c.Reporter().Debugf("control plane has a pending certificate/config restart; rerun required")
 		return false, nil
 	}
 	if patchUpgrade(c) {
-		c.Reporter().Debugf("release 变化（%s → %s）：控制面二进制已变化，需要重启以加载新二进制", c.PreviousRelease, c.Release)
+		c.Reporter().Debugf("release changed (%s -> %s): control plane binaries changed; restart is required to load the new binaries", c.PreviousRelease, c.Release)
 		return false, nil
 	}
 	spec, err := p.desiredSpec(c)
@@ -92,7 +92,7 @@ func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane
 	changes := render.ComputeChanges(render.OverlayLive(nil, managed), managed)
 	if len(changes) > 0 {
 		for _, ch := range changes {
-			c.Reporter().Debugf("控制面文件需要更新：%s（%s）", ch.File.Path, ch.Kind)
+			c.Reporter().Debugf("control plane file needs to be updated: %s (%s)", ch.File.Path, ch.Kind)
 		}
 		return false, nil
 	}
@@ -107,7 +107,7 @@ func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane
 	if c.IsMaster() {
 		enc := c.Paths.EncryptionConfig() + "/" + constants.EncryptionConfigName
 		if !fsutil.FileExists(enc) {
-			c.Reporter().Debugf("静态加密配置缺失：%s", enc)
+			c.Reporter().Debugf("encryption config is missing: %s", enc)
 			return false, nil
 		}
 	}
@@ -124,7 +124,7 @@ func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane
 				return false, err
 			}
 			if !enabled {
-				c.Reporter().Debugf("%s.service 未设置开机自启，需要重跑", component)
+				c.Reporter().Debugf("%s.service is not enabled; rerun required", component)
 				return false, nil
 			}
 		}
@@ -142,7 +142,7 @@ func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane
 func (p *Phase) installedBinariesMatch(ctx context.Context, c *phase.Context) bool {
 	meta, err := artifact.LoadMetaOptional(c.Paths.ArtifactDir(c.Release))
 	if err != nil {
-		c.Reporter().Debugf("读取控制面物料清单失败：%v", err)
+		c.Reporter().Debugf("failed to read control plane artifact manifest: %v", err)
 		return false
 	}
 	if meta == nil {
@@ -152,7 +152,7 @@ func (p *Phase) installedBinariesMatch(ctx context.Context, c *phase.Context) bo
 	for _, component := range p.components(c) {
 		ok, err := inst.Verify(ctx, string(component))
 		if err != nil || !ok {
-			c.Reporter().Debugf("控制面二进制 %s 与物料不一致，需要重装", component)
+			c.Reporter().Debugf("control plane binary %s does not match the artifact; reinstall required", component)
 			return false
 		}
 	}
@@ -165,14 +165,14 @@ func patchUpgrade(c *phase.Context) bool {
 }
 
 // DescribeDryRun 实现 phase.DryRunDescriber：只读预览每个组件将写入还是重启。
-func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string, error) {
+func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, error) {
 	spec, err := p.desiredSpec(c)
 	if err != nil {
 		return nil, err
 	}
-	lines := []string{"将安装 kubectl 与控制面二进制（release " + c.Release + "）"}
+	lines := []string{"will install kubectl and control plane binaries (release " + c.Release + ")"}
 	for _, ch := range render.ComputeChanges(render.OverlayLive(nil, p.sideFiles(c, spec)), p.sideFiles(c, spec)) {
-		lines = append(lines, fmt.Sprintf("将写入 %s（%04o）", ch.File.Path, ch.File.Mode))
+		lines = append(lines, fmt.Sprintf("will write %s (%04o)", ch.File.Path, ch.File.Mode))
 	}
 	upgrade := patchUpgrade(c)
 	pending := phase.HasPendingRestart(c, restartMarkerName)
@@ -185,19 +185,19 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 		why := ""
 		switch {
 		case unitChanged(unitPath, file.Content):
-			why = "unit 内容变化，restart"
+			why = "unit content changed, restart"
 		case upgrade:
-			why = "release 变化：二进制已变化，restart"
+			why = "release changed: binaries changed, restart"
 		case pending:
-			why = "上一次重启未完成，restart"
+			why = "previous restart did not complete, restart"
 		default:
-			lines = append(lines, fmt.Sprintf("%s 已是期望内容，不重启", component))
+			lines = append(lines, fmt.Sprintf("%s already matches desired content; not restarting", component))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("将应用 %s（%s）", component, why))
+		lines = append(lines, fmt.Sprintf("will apply %s (%s)", component, why))
 	}
 	if c.IsMaster() {
-		lines = append(lines, fmt.Sprintf("将确保静态加密配置存在：%s/%s", c.Paths.EncryptionConfig(), constants.EncryptionConfigName))
+		lines = append(lines, fmt.Sprintf("will ensure the encryption config exists: %s/%s", c.Paths.EncryptionConfig(), constants.EncryptionConfigName))
 	}
 	return lines, nil
 }
@@ -234,7 +234,7 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, runner controlplane.R
 	// 先落“待重启”标记，再写任何文件：如果进程在写文件与重启之间被杀，
 	// 下一次 Check 必须知道还有组件没加载新配置。
 	if err := phase.WriteRestartMarker(c, restartMarkerName, p.componentNames(c),
-		"控制面文件已更新，等待组件重启"); err != nil {
+		"control plane files updated; waiting for components to restart"); err != nil {
 		return err
 	}
 	// 附属文件（审计策略等）必须先于 apiserver 就位：apiserver 启动时立刻读
@@ -266,9 +266,9 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, runner controlplane.R
 		if created, err := encryption.EnsureConfig(path, c.IsInitNode); err != nil {
 			return err
 		} else if created {
-			report.Infof("已生成静态加密配置 %s（密钥只保存在本机）", path)
+			report.Infof("generated encryption config %s (the key is stored only on this host)", path)
 		} else {
-			report.Debugf("静态加密配置已存在，复用原密钥：%s", path)
+			report.Debugf("encryption config already exists; reusing the existing key: %s", path)
 		}
 	}
 	for _, component := range p.components(c) {
@@ -284,9 +284,9 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, runner controlplane.R
 				(component == controlplane.ComponentAPIServer && sideRestart),
 		}
 		if err := runner.Apply(ctx, rs); err != nil {
-			return fmt.Errorf("应用 %s: %w", component, err)
+			return fmt.Errorf("failed to apply %s: %w", component, err)
 		}
-		report.Infof("%s 已生效", component)
+		report.Infof("%s is in effect", component)
 	}
 	if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
 		return err
@@ -299,7 +299,7 @@ func (p *Phase) installBinary(ctx context.Context, c *phase.Context, component s
 	changed, err := kubeletpkg.InstallComponentChanged(ctx, c.Paths, c.Release, c.BOM,
 		func(format string, args ...any) { c.Reporter().Infof(format, args...) }, component)
 	if err != nil {
-		return false, fmt.Errorf("安装 %s 二进制失败：%w", component, err)
+		return false, fmt.Errorf("failed to install %s binary: %w", component, err)
 	}
 	return changed, nil
 }
@@ -386,7 +386,7 @@ func (p *Phase) applySideFiles(c *phase.Context, spec *render.Spec) (bool, error
 	report := c.Reporter()
 	// render.ApplyChanges 已经为每个落盘文件打印“已写入 …”，这里不再重复。
 	if _, err := render.ApplyChanges(changes, c.Paths, c.Clock(), report); err != nil {
-		return false, fmt.Errorf("写入控制面附属文件失败：%w", err)
+		return false, fmt.Errorf("failed to write control plane side files: %w", err)
 	}
 	actions := render.PendingActions(changes)
 	action := actions[constants.ComponentAPIServer]

@@ -19,11 +19,11 @@ import (
 func (p *Phase) runJoin(ctx context.Context, c *phase.Context, prov etcdapi.Provider) (err error) {
 	local := prov.Local()
 	if !local.Member {
-		return fmt.Errorf("本机 %q 在配置里不是 etcd 成员（%s）：本地 etcd 需要 master 角色", local.Name, prov.Form())
+		return fmt.Errorf("host %q is not an etcd member in the configuration (%s): local etcd requires the master role", local.Name, prov.Form())
 	}
 	if !configuredMember(prov, local.Name) &&
 		(local.Name != c.NodeName() || !configuredMember(prov, c.ConfigName())) {
-		return fmt.Errorf("本机 %q 不在集群配置声明的 etcd 成员里（%v）：先在 cluster.yaml 的 cluster.hosts 里加入该节点并下发新配置，再执行 etcd join",
+		return fmt.Errorf("host %q is not among the etcd members declared in the cluster configuration (%v): add the node to cluster.hosts in cluster.yaml, deploy the new configuration, then run etcd join",
 			local.Name, prov.ConfiguredNames())
 	}
 	cli, err := p.client(c, prov)
@@ -33,7 +33,7 @@ func (p *Phase) runJoin(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 	defer cli.Close()
 	members, err := cli.Members(ctx)
 	if err != nil {
-		return fmt.Errorf("%w；加入前必须能从已有成员读取集群状态（先在任一 master 上用 etcdctl（带集群证书）执行 endpoint health）", err)
+		return fmt.Errorf("%w; joining requires reading cluster state from an existing member (first run `etcdctl endpoint health` with the cluster certificates on any master)", err)
 	}
 	member, isMember, err := etcdapi.FindMember(members, local.Name, local.PeerURLs)
 	if err != nil {
@@ -42,8 +42,8 @@ func (p *Phase) runJoin(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 	if isMember && !member.IsLearner && !p.dataInitialized(prov) {
 		// 投票成员还在集群里，但本机数据目录没了（重装/手工删除）：空数据目录的
 		// 成员不能以 existing 状态重新加入，必须先移除旧成员再作为新成员加入。
-		return fmt.Errorf("本机 etcd 数据目录 %s 不存在，但集群里仍有同名投票成员 %s（id %x，peer %s）："+
-			"请先在任一 master 上执行 `etcdctl member remove %x`（带集群证书），再重新执行 join",
+		return fmt.Errorf("local etcd data directory %s does not exist, but a voting member with the same name %s (id %x, peer %s) is still in the cluster: "+
+			"run `etcdctl member remove %x` on any master (with the cluster certificates), then rerun join",
 			local.DataDir, local.Name, member.ID, member.PeerURL(), member.ID)
 	}
 	var id uint64
@@ -52,9 +52,9 @@ func (p *Phase) runJoin(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 	case isMember:
 		id = member.ID
 		if member.IsLearner {
-			c.Reporter().Infof("learner %s（id %x）已存在，继续等待追平并 promote", local.Name, id)
+			c.Reporter().Infof("learner %s (id %x) already exists; continuing to wait for catch-up and promote", local.Name, id)
 		} else {
-			c.Reporter().Infof("成员 %s（id %x）已是投票成员，只做启动与健康检查", local.Name, id)
+			c.Reporter().Infof("member %s (id %x) is already a voting member; only start and health checks needed", local.Name, id)
 		}
 	default:
 		id, err = cli.AddLearner(ctx, local.Name, local.PeerURLs)
@@ -89,7 +89,7 @@ func (p *Phase) runJoin(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 		return err
 	}
 	if isMember && !member.IsLearner {
-		c.Reporter().Infof("成员 %s 已经是投票成员，无需 promote", local.Name)
+		c.Reporter().Infof("member %s is already a voting member; promote not needed", local.Name)
 		return nil
 	}
 	return p.waitAndPromote(ctx, c, prov, cli, id)
@@ -106,7 +106,7 @@ func (p *Phase) waitAndPromote(ctx context.Context, c *phase.Context, prov etcda
 	err := phase.Poll(ctx, opts, func() (bool, error) {
 		if members, err := cli.Members(ctx); err == nil {
 			if m, ok := etcdapi.MemberByID(members, id); ok && !m.IsLearner {
-				c.Reporter().Infof("成员 %x 已是投票成员", id)
+				c.Reporter().Infof("member %x is already a voting member", id)
 				return true, nil
 			}
 		}
@@ -119,13 +119,13 @@ func (p *Phase) waitAndPromote(ctx context.Context, c *phase.Context, prov etcda
 			return false, err
 		}
 		if st.RaftIndex < target {
-			c.Reporter().Debugf("等待追平：本机 raftIndex=%d，leader=%d", st.RaftIndex, target)
-			return false, fmt.Errorf("本机 raftIndex %d 落后 leader %d", st.RaftIndex, target)
+			c.Reporter().Debugf("waiting for catch-up: local raftIndex=%d, leader=%d", st.RaftIndex, target)
+			return false, fmt.Errorf("local raftIndex %d is behind leader %d", st.RaftIndex, target)
 		}
 		if err := cli.Promote(ctx, id); err != nil {
 			return false, err
 		}
-		c.Reporter().Infof("成员 %x 已 promote 为投票成员（raftIndex=%d）", id, st.RaftIndex)
+		c.Reporter().Infof("member %x promoted to voting member (raftIndex=%d)", id, st.RaftIndex)
 		return true, nil
 	})
 	if err == nil {
@@ -134,8 +134,8 @@ func (p *Phase) waitAndPromote(ctx context.Context, c *phase.Context, prov etcda
 	if ctx.Err() != nil {
 		return err
 	}
-	return fmt.Errorf("等待 learner 追平并 promote 超时（%s）：%w；本次加入的 learner 已回滚（成员已移除、数据目录已删除），"+
-		"用 etcdctl member list / endpoint status 查看 RaftIndex 差距并修复后重新执行 join（会作为新 learner 从头加入）",
+	return fmt.Errorf("timed out waiting for the learner to catch up and be promoted (%s): %w; the learner added by this join has been rolled back (member removed, data directory deleted); "+
+		"inspect the RaftIndex gap with etcdctl member list / endpoint status, fix the issue, and rerun join (it will rejoin from scratch as a new learner)",
 		timeout, err)
 }
 
@@ -148,20 +148,20 @@ func (p *Phase) waitAndPromote(ctx context.Context, c *phase.Context, prov etcda
 // 不覆盖原始错误。
 func (p *Phase) cleanupFailedJoin(ctx context.Context, c *phase.Context, cli etcdapi.API, id uint64, local etcdapi.Local, cause error) {
 	report := c.Reporter()
-	report.Warnf("join 失败（%v），开始回滚 learner %x", cause, id)
+	report.Warnf("join failed (%v); rolling back learner %x", cause, id)
 	if err := p.services().Action(ctx, local.ServiceName, "stop"); err != nil {
-		report.Warnf("回滚：停止 %s 失败：%v；请手工执行 systemctl stop %s", local.ServiceName, err, local.ServiceName)
+		report.Warnf("rollback: failed to stop %s: %v; run systemctl stop %s manually", local.ServiceName, err, local.ServiceName)
 	}
 	if err := p.local().RemoveDir(local.DataDir); err != nil {
-		report.Warnf("回滚：删除数据目录 %s 失败：%v；请手工删除后再重试", local.DataDir, err)
+		report.Warnf("rollback: failed to delete data directory %s: %v; delete it manually and retry", local.DataDir, err)
 	} else {
-		report.Infof("回滚：已删除本次 join 写入的数据目录 %s", local.DataDir)
+		report.Infof("rollback: deleted data directory %s written by this join", local.DataDir)
 	}
 	if err := cli.RemoveMember(ctx, id); err != nil {
-		report.Warnf("回滚：移除 learner %x 失败：%v；请手工执行 etcdctl member remove %x 后再重试", id, err, id)
+		report.Warnf("rollback: failed to remove learner %x: %v; run etcdctl member remove %x manually and retry", id, err, id)
 		return
 	}
-	report.Infof("回滚：已移除未完成的 learner %x；修复原因后重新执行 join", id)
+	report.Infof("rollback: removed incomplete learner %x; fix the cause and rerun join", id)
 }
 
 // leaderRaftIndex 返回 leader 当前的 RaftIndex。
@@ -191,7 +191,7 @@ func (p *Phase) leaderRaftIndex(ctx context.Context, cli etcdapi.API, prov etcda
 		return best, nil
 	}
 	if lastErr == nil {
-		lastErr = errors.New("所有 endpoint 都没有报告 leader")
+		lastErr = errors.New("no endpoint reported a leader")
 	}
-	return 0, fmt.Errorf("无法读取 leader 的 raftIndex：%w", lastErr)
+	return 0, fmt.Errorf("failed to read the leader's raftIndex: %w", lastErr)
 }

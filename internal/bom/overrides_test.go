@@ -67,7 +67,7 @@ func TestWithVersionOverrides(t *testing.T) {
 	if len(warnings) < 2 {
 		t.Fatalf("expected at least two warnings, got %v", warnings)
 	}
-	if !strings.Contains(strings.Join(warnings, "\n"), "非默认版本") {
+	if !strings.Contains(strings.Join(warnings, "\n"), "non-default version") {
 		t.Fatalf("warnings do not mention non-default version: %v", warnings)
 	}
 	// base 不能被修改。
@@ -131,7 +131,7 @@ func TestWithVersionOverridesKubernetesPatch(t *testing.T) {
 	if effective.Release != wantRelease {
 		t.Errorf("release = %s, want %s", effective.Release, wantRelease)
 	}
-	if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, "\n"), "整组固定") {
+	if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, "\n"), "pinned as a group") {
 		t.Fatalf("缺少整组固定的告警: %v", warnings)
 	}
 	// 基线不能被改写。
@@ -234,7 +234,7 @@ func TestWithVersionOverridesAcceptsBelowOldFloor(t *testing.T) {
 	if got := effective.ComponentVersion("coredns"); got != "v1.10.0" {
 		t.Fatalf("coredns = %s, want v1.10.0", got)
 	}
-	if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, "\n"), "非默认版本") {
+	if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, "\n"), "non-default version") {
 		t.Fatalf("非默认版本应告警: %v", warnings)
 	}
 }

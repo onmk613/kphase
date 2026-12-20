@@ -61,7 +61,7 @@ func (p *Phase) desired(c *phase.Context) (*render.Spec, []loadbalancer.Backend,
 	}
 	spec := &render.Spec{Node: c.NodeName()}
 	if err := lp.Render(rc, spec); err != nil {
-		return nil, nil, fmt.Errorf("渲染本地代理失败：%w", err)
+		return nil, nil, fmt.Errorf("failed to render local proxy: %w", err)
 	}
 	spec.Sort()
 	return spec, lp.Backends(rc), nil
@@ -104,14 +104,14 @@ func (p *Phase) remove(c *phase.Context) error {
 	}
 	changes := render.ComputeChanges(old, &render.Spec{Node: c.NodeName()})
 	if len(changes) == 0 {
-		report.Infof("本地代理已禁用，且没有遗留文件")
+		report.Infof("local proxy is disabled and no files remain")
 		return nil
 	}
 	_, err := render.ApplyChanges(changes, c.Paths, c.Clock(), report)
 	if err != nil {
-		return fmt.Errorf("删除本地代理遗留文件失败：%w", err)
+		return fmt.Errorf("failed to remove leftover local proxy files: %w", err)
 	}
-	report.Infof("本地代理已禁用：已删除 %d 个遗留文件", len(changes))
+	report.Infof("local proxy disabled: removed %d leftover files", len(changes))
 	return nil
 }
 
@@ -142,7 +142,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return true, nil
 	}
 	if err := p.checkBackends(c, desiredBackends); err != nil {
-		c.Reporter().Debugf("本地代理后端列表与期望不一致：%v", err)
+		c.Reporter().Debugf("local proxy backend list does not match desired state: %v", err)
 		return false, nil
 	}
 	drift, err := render.Drift(spec)
@@ -153,7 +153,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return false, nil
 	}
 	if err := p.checkHealth(ctx); err != nil {
-		c.Reporter().Debugf("本地代理进程尚未就绪（不影响本 phase；kubelet phase 会等待）：%v", err)
+		c.Reporter().Debugf("local proxy process not ready yet (does not affect this phase; the kubelet phase will wait): %v", err)
 	}
 	return true, nil
 }
@@ -163,7 +163,7 @@ func (p *Phase) checkBackends(c *phase.Context, desired []loadbalancer.Backend) 
 	configPath := loadbalancer.LocalProxyConfigPath(c.RenderContext())
 	content, err := os.ReadFile(configPath)
 	if err != nil {
-		return fmt.Errorf("读取 %s 失败：%w", configPath, err)
+		return fmt.Errorf("failed to read %s: %w", configPath, err)
 	}
 	live := loadbalancer.LocalProxyBackendsFromConfig(string(content))
 	if !loadbalancer.BackendsEqual(desired, live) {
@@ -183,7 +183,7 @@ func (p *Phase) checkHealth(ctx context.Context) error {
 			return err
 		}
 		if status != 200 {
-			return fmt.Errorf("http://127.0.0.1:%d/stats 返回 HTTP %d", port, status)
+			return fmt.Errorf("http://127.0.0.1:%d/stats returned HTTP %d", port, status)
 		}
 		return nil
 	}
@@ -195,10 +195,10 @@ func (p *Phase) checkHealth(ctx context.Context) error {
 }
 
 // DescribeDryRun 实现 phase.DryRunDescriber：只读预览将要写入/删除的本地代理文件。
-func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string, error) {
+func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, error) {
 	host, ok := c.Self()
 	if ok && host.IsMaster() {
-		return []string{"本节点是 master：kubelet/kcm/scheduler 直连本机 apiserver，不需要本地代理"}, nil
+		return []string{"this node is a master: kubelet/kcm/scheduler connect directly to the local apiserver; no local proxy is needed"}, nil
 	}
 	if !localProxyEnabled(c) {
 		old := &render.Spec{Node: c.NodeName()}
@@ -210,12 +210,12 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 				old.Files = append(old.Files, render.File{Path: path, Component: constants.ComponentLocalProxy, Kind: render.KindOther})
 			}
 		}
-		lines := []string{}
+		var lines []string
 		for _, ch := range render.ComputeChanges(old, &render.Spec{Node: c.NodeName()}) {
-			lines = append(lines, fmt.Sprintf("将删除 %s", ch.File.Path))
+			lines = append(lines, fmt.Sprintf("will delete %s", ch.File.Path))
 		}
 		if len(lines) == 0 {
-			return []string{"本地代理已禁用，且没有遗留文件"}, nil
+			return []string{"local proxy is disabled and no files remain"}, nil
 		}
 		return lines, nil
 	}
@@ -224,21 +224,21 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 		return nil, err
 	}
 	if spec == nil || len(spec.Files) == 0 {
-		return []string{"没有需要应用的本地代理文件"}, nil
+		return []string{"no local proxy files to apply"}, nil
 	}
-	lines := []string{}
+	var lines []string
 	changes := render.ComputeChanges(render.OverlayLive(render.SelectComponents(c.PreviousSpec(), spec), spec), spec)
 	if len(changes) == 0 {
-		lines = append(lines, "本地代理配置已是最新")
+		lines = append(lines, "local proxy configuration is up to date")
 	}
 	for _, ch := range changes {
-		lines = append(lines, fmt.Sprintf("将写入 %s（%04o）", ch.File.Path, ch.File.Mode))
+		lines = append(lines, fmt.Sprintf("will write %s (%04o)", ch.File.Path, ch.File.Mode))
 	}
-	return append(lines, "haproxy 由 kubelet 作为静态 Pod 拉起；就绪由 kubelet phase 等待"), nil
+	return append(lines, "haproxy is launched by kubelet as a static Pod; readiness is waited on by the kubelet phase"), nil
 }
 
 // Run 应用本节点的本地代理配置。
-func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
+func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 	report := c.Reporter()
 	host, _ := c.Self()
 	if host != nil && host.IsMaster() {
@@ -246,7 +246,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		if c.Cluster != nil {
 			port = c.Cluster.APIServerPort()
 		}
-		report.Infof("本节点是 master：kubelet/kcm/scheduler 直连 127.0.0.1:%d（本机 apiserver），不需要本地代理", port)
+		report.Infof("this node is a master: kubelet/kcm/scheduler connect directly to 127.0.0.1:%d (local apiserver); no local proxy is needed", port)
 		return nil
 	}
 	if !localProxyEnabled(c) {
@@ -257,7 +257,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 	if spec == nil || len(spec.Files) == 0 {
-		report.Infof("没有需要应用的本地代理文件")
+		report.Infof("no local proxy files to apply")
 		return nil
 	}
 	// 先看 live 是否已经等于 desired：相等就不写、不 reload。
@@ -265,7 +265,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if drift, err := render.Drift(spec); err != nil {
 		return err
 	} else if len(drift) == 0 {
-		report.Infof("本地代理配置已是最新，无需 reload")
+		report.Infof("local proxy configuration is up to date; no reload needed")
 		return nil
 	}
 	// 快照是整机共享的：先按本 phase 负责的组件过滤，否则会把别的组件的文件
@@ -273,8 +273,8 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	changes := render.ComputeChanges(render.OverlayLive(render.SelectComponents(c.PreviousSpec(), spec), spec), spec)
 	_, err = render.ApplyChanges(changes, c.Paths, c.Clock(), report)
 	if err != nil {
-		return fmt.Errorf("应用本地代理配置失败：%w", err)
+		return fmt.Errorf("failed to apply local proxy configuration: %w", err)
 	}
-	report.Infof("本地代理配置已更新：清单已替换，kubelet 会重建 haproxy pod")
+	report.Infof("local proxy configuration updated: manifest replaced; kubelet will recreate the haproxy pod")
 	return nil
 }

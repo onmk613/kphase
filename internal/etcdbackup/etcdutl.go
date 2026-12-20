@@ -18,7 +18,7 @@ const EtcdUtlBinary = "etcdutl"
 // ErrEtcdUtlNotFound 表示本机找不到 etcdutl。
 // 单独成哨兵：CLI 用 errors.Is 把“工具缺失”与“快照损坏”区分开——前者提示
 // bundle load，后者提示重新快照，两者的下一步完全不同。
-var ErrEtcdUtlNotFound = errors.New("找不到 etcdutl")
+var ErrEtcdUtlNotFound = errors.New("etcdutl not found")
 
 // ResolveEtcdUtl 定位 etcdutl：优先物料安装目录 <binDir>/etcdutl，其次 PATH。
 // etcdutl 由 BOM 的 etcd 组件随 bundle load 安装到 /usr/local/bin，所以正常
@@ -33,7 +33,7 @@ func ResolveEtcdUtl(binDir string) (string, error) {
 	if p, err := exec.LookPath(EtcdUtlBinary); err == nil {
 		return p, nil
 	}
-	return "", fmt.Errorf("%w（已查找 %s 与 PATH）：请先执行 kphase bundle load 导入物料（etcd 组件提供 etcd/etcdctl/etcdutl）后重试",
+	return "", fmt.Errorf("%w (searched %s and PATH): run kphase bundle load to import the offline artifacts (the etcd component provides etcd/etcdctl/etcdutl), then retry",
 		ErrEtcdUtlNotFound, binDir)
 }
 
@@ -86,7 +86,7 @@ func (u EtcdUtl) runner() Runner {
 func (u EtcdUtl) Status(ctx context.Context, file string) (SnapshotStatus, error) {
 	out, err := u.runner().Run(ctx, u.Path, "snapshot", "status", file, "-w", "json")
 	if err != nil {
-		return SnapshotStatus{}, fmt.Errorf("etcdutl snapshot status %s 失败：%w（输出：%s）；快照可能已损坏或不是 etcd 快照",
+		return SnapshotStatus{}, fmt.Errorf("etcdutl snapshot status %s failed: %w (output: %s); the snapshot may be corrupt or not an etcd snapshot",
 			file, err, strings.TrimSpace(string(out)))
 	}
 	return parseStatusJSON(out)
@@ -103,7 +103,7 @@ func (u EtcdUtl) Verify(ctx context.Context, file string) (supported bool, err e
 	if isUnknownCommand(out, err) {
 		return false, nil
 	}
-	return true, fmt.Errorf("etcdutl snapshot verify %s 未通过：%w（输出：%s）", file, err, strings.TrimSpace(string(out)))
+	return true, fmt.Errorf("etcdutl snapshot verify %s failed: %w (output: %s)", file, err, strings.TrimSpace(string(out)))
 }
 
 // RestoreArgs 是 etcdutl snapshot restore 需要的参数。
@@ -132,7 +132,7 @@ func (u EtcdUtl) Restore(ctx context.Context, args RestoreArgs) error {
 		"--initial-cluster", args.InitialCluster,
 		"--initial-advertise-peer-urls", args.PeerURLs)
 	if err != nil {
-		return fmt.Errorf("etcdutl snapshot restore 失败：%w（输出：%s）", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("etcdutl snapshot restore failed: %w (output: %s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -161,7 +161,7 @@ func parseStatusJSON(out []byte) (SnapshotStatus, error) {
 			return st, nil
 		}
 	}
-	return SnapshotStatus{}, fmt.Errorf("etcdutl snapshot status 的输出不是预期的 JSON（输出：%s）", strings.TrimSpace(string(out)))
+	return SnapshotStatus{}, fmt.Errorf("unexpected etcdutl snapshot status output (output: %s)", strings.TrimSpace(string(out)))
 }
 
 // isUnknownCommand 报告 etcdutl 的失败是否只是“没有这个子命令”。

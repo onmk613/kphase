@@ -55,47 +55,47 @@ func addFlags(fs *pflag.FlagSet, opts *GlobalOptions, set Flags) {
 	// 注册时用字段当前值作为默认值：多个子命令共享同一份 GlobalOptions，
 	// 若无条件写回零值，后注册的命令会把调用方预设的值清掉。
 	if set&ConfigFlag != 0 {
-		fs.StringVarP(&opts.ConfigPath, "config", "f", opts.ConfigPath, "cluster 配置文件（默认 "+constants.ClusterConfigFile+"）")
+		fs.StringVarP(&opts.ConfigPath, "config", "f", opts.ConfigPath, "cluster configuration file (default "+constants.ClusterConfigFile+")")
 	}
 	if set&OutputFlag != 0 {
 		def := opts.Output
 		if def == "" {
 			def = "table"
 		}
-		fs.StringVar(&opts.Output, "output", def, "输出格式：table|json|yaml")
+		fs.StringVar(&opts.Output, "output", def, "output format: table|json|yaml")
 	}
 	if set&NodeFlag != 0 {
-		fs.StringVar(&opts.Node, "node", opts.Node, "显式指定本机在配置中的节点名")
+		fs.StringVar(&opts.Node, "node", opts.Node, "explicitly set this host's node name in the configuration")
 	}
 	if set&AssumeYesFlag != 0 {
-		fs.BoolVarP(&opts.AssumeYes, "assume-yes", "y", false, "跳过交互确认（不改变任何检查）")
+		fs.BoolVarP(&opts.AssumeYes, "assume-yes", "y", false, "skip interactive confirmation (does not change any checks)")
 	}
 	if set&AllowAddressMismatchFlag != 0 {
 		fs.BoolVar(&opts.AllowAddressMismatch, "allow-address-mismatch", false,
-			"允许 --node 的地址不在本机网卡上（NAT 场景）")
+			"allow the --node address to be absent from this host's interfaces (NAT)")
 	}
 	if set&DryRunFlag != 0 {
-		fs.BoolVar(&opts.DryRun, "dry-run", false, "只显示将要执行的变更")
+		fs.BoolVar(&opts.DryRun, "dry-run", false, "show the changes without applying them")
 	}
 	if set&WaitFlag != 0 {
 		def := opts.Wait
 		if def <= 0 {
 			def = constants.DefaultInstallWait
 		}
-		fs.DurationVar(&opts.Wait, "wait", def, "阻塞操作的最长等待时间")
+		fs.DurationVar(&opts.Wait, "wait", def, "maximum time to wait for blocking operations")
 	}
 	if set&KubeconfigFlag != 0 {
-		fs.StringVar(&opts.KubeconfigPath, "kubeconfig", opts.KubeconfigPath, "集群级命令使用的 kubeconfig（默认 master 上的 "+constants.KubeconfigAdminPath+"）")
+		fs.StringVar(&opts.KubeconfigPath, "kubeconfig", opts.KubeconfigPath, "kubeconfig used by cluster-level commands (default: "+constants.KubeconfigAdminPath+" on the master)")
 	}
 	if set&APIEndpointFlag != 0 {
 		fs.StringVar(&opts.APIEndpoint, "api-server-endpoint", opts.APIEndpoint,
-			"覆盖 kubeconfig 的 apiserver 地址（host:port）；local-proxy 故障时直连一台 master")
+			"override the kubeconfig apiserver address (host:port); connects directly to a master when local-proxy is unavailable")
 	}
 	if set&VerboseFlag != 0 {
-		fs.BoolVarP(&opts.Verbose, "verbose", "v", false, "输出调试信息")
+		fs.BoolVarP(&opts.Verbose, "verbose", "v", false, "enable debug output")
 	}
 	if set&DataDirFlag != 0 {
-		fs.StringVar(&opts.DataDir, "data-dir", opts.DataDir, "kphase 自身数据目录（默认 "+constants.KphaseDir+"）")
+		fs.StringVar(&opts.DataDir, "data-dir", opts.DataDir, "kphase data directory (default "+constants.KphaseDir+")")
 	}
 }
 

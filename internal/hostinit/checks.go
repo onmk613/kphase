@@ -15,18 +15,18 @@ func (o *PreflightOptions) checkPorts(ctx context.Context) Result {
 		free, err := o.PortChecker.Free(ctx, p.Protocol, p.Port)
 		switch {
 		case err != nil:
-			unknown = append(unknown, fmt.Sprintf("%s（%v）", describePort(p), err))
+			unknown = append(unknown, fmt.Sprintf("%s (%v)", describePort(p), err))
 		case !free:
 			busy = append(busy, describePort(p))
 		}
 	}
 	switch {
 	case len(busy) > 0:
-		return result(CheckPorts, Fail, "端口已被占用："+strings.Join(busy, "、"))
+		return result(CheckPorts, Fail, "ports already in use: "+strings.Join(busy, ", "))
 	case len(unknown) > 0:
-		return result(CheckPorts, Warn, "无法确认以下端口是否空闲："+strings.Join(unknown, "、"))
+		return result(CheckPorts, Warn, "cannot confirm the following ports are free: "+strings.Join(unknown, ", "))
 	default:
-		return result(CheckPorts, Pass, fmt.Sprintf("%d 个端口全部空闲", len(ports)))
+		return result(CheckPorts, Pass, fmt.Sprintf("all %d ports are free", len(ports)))
 	}
 }
 
@@ -37,28 +37,28 @@ func (o *PreflightOptions) checkKernel() Result {
 		major, minor, ok = parseKernelVersion(o.Facts.KernelVersion)
 	}
 	if !ok {
-		return result(CheckKernel, Warn, "无法确定内核版本")
+		return result(CheckKernel, Warn, "cannot determine the kernel version")
 	}
 	version := fmt.Sprintf("%d.%d", major, minor)
 	// nftables 模式在上游有硬性内核要求（>= 5.13），不能像 RHEL 8 那样只告警。
 	if o.KubeProxyMode == "nftables" && !kernelAtLeast(major, minor, MinNFTablesKernelMajor, MinNFTablesKernelMinor) {
 		return result(CheckKernel, Fail,
-			fmt.Sprintf("内核 %s 不支持 kube-proxy nftables 模式（需要 %d.%d+）",
+			fmt.Sprintf("kernel %s does not support kube-proxy nftables mode (requires %d.%d+)",
 				version, MinNFTablesKernelMajor, MinNFTablesKernelMinor))
 	}
 	if o.Facts.OSFamily == OSFamilyRHEL && o.Facts.OSMajorVersion() == 8 {
 		if !kernelAtLeast(major, minor, DefaultStreamKernelMajor, DefaultStreamKernelMinor) {
 			return result(CheckKernel, Warn,
-				fmt.Sprintf("RHEL/Rocky 8 系列内核 %s 低于建议的 %d.%d，请确认 ipvs/nft 特性已经回移植",
+				fmt.Sprintf("RHEL/Rocky 8 kernel %s is below the recommended %d.%d; verify that the ipvs/nft features are backported",
 					version, DefaultStreamKernelMajor, DefaultStreamKernelMinor))
 		}
-		return result(CheckKernel, Pass, "内核 "+version)
+		return result(CheckKernel, Pass, "kernel "+version)
 	}
 	if !kernelAtLeast(major, minor, DefaultMinKernelMajor, DefaultMinKernelMinor) {
 		return result(CheckKernel, Fail,
-			fmt.Sprintf("内核 %s 低于最低要求 %d.%d", version, DefaultMinKernelMajor, DefaultMinKernelMinor))
+			fmt.Sprintf("kernel %s is below the minimum required %d.%d", version, DefaultMinKernelMajor, DefaultMinKernelMinor))
 	}
-	return result(CheckKernel, Pass, "内核 "+version)
+	return result(CheckKernel, Pass, "kernel "+version)
 }
 
 // kernelAtLeast 报告 major.minor 是否不低于 minMajor.minMin。
@@ -74,24 +74,24 @@ func kernelAtLeast(major, minor, minMajor, minMin int) bool {
 func (o *PreflightOptions) checkCgroup() Result {
 	switch o.Facts.CgroupVersion {
 	case CgroupV2:
-		return result(CheckCgroup, Pass, "使用 cgroup v2")
+		return result(CheckCgroup, Pass, "using cgroup v2")
 	case CgroupV1:
 		if !o.AllowCgroupV1 {
 			return result(CheckCgroup, Fail,
-				"使用 cgroup v1：Kubernetes v1.35 起 kubelet 默认 failCgroupV1=true，不会在 cgroup v1 节点上启动；请切换到 cgroup v2（内核启动参数 systemd.unified_cgroup_hierarchy=1）")
+				"using cgroup v1: since Kubernetes v1.35 kubelet defaults to failCgroupV1=true and will not start on cgroup v1 nodes; switch to cgroup v2 (kernel boot parameter systemd.unified_cgroup_hierarchy=1)")
 		}
-		return result(CheckCgroup, Warn, "使用 cgroup v1（当前 Kubernetes 版本仍允许），建议切换到 v2")
+		return result(CheckCgroup, Warn, "using cgroup v1 (still allowed by the current Kubernetes version); switching to v2 is recommended")
 	default:
-		return result(CheckCgroup, Fail, "/sys/fs/cgroup 缺失或无法识别 cgroup 版本")
+		return result(CheckCgroup, Fail, "/sys/fs/cgroup is missing or the cgroup version cannot be identified")
 	}
 }
 
 // checkContainer 检查是否运行在容器里。
 func (o *PreflightOptions) checkContainer() Result {
 	if o.Facts.Containerized {
-		return result(CheckContainer, Warn, "检测到容器环境，主机初始化可能不适用")
+		return result(CheckContainer, Warn, "container environment detected; host init may not apply")
 	}
-	return result(CheckContainer, Pass, "未检测到容器环境")
+	return result(CheckContainer, Pass, "no container environment detected")
 }
 
 // checkCommands 检查依赖命令是否存在。
@@ -103,9 +103,9 @@ func (o *PreflightOptions) checkCommands() Result {
 		}
 	}
 	if len(missing) > 0 {
-		return result(CheckCommands, Fail, "缺少必需命令："+strings.Join(missing, "、"))
+		return result(CheckCommands, Fail, "missing required commands: "+strings.Join(missing, ", "))
 	}
-	return result(CheckCommands, Pass, fmt.Sprintf("%d 个必需命令均存在", len(o.RequiredCommands)))
+	return result(CheckCommands, Pass, fmt.Sprintf("all %d required commands are present", len(o.RequiredCommands)))
 }
 
 // describePort 渲染 "6443/tcp (kube-apiserver)"。

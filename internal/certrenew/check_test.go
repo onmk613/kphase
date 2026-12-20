@@ -126,7 +126,7 @@ func TestCheckExpirationExpired(t *testing.T) {
 		if !status.Expired {
 			t.Fatalf("certificate %s must be reported as expired: %+v", status.Path, status)
 		}
-		if !strings.Contains(status.Remaining, "已过期") {
+		if !strings.Contains(status.Remaining, "expired") {
 			t.Fatalf("remaining = %q, want an expired marker", status.Remaining)
 		}
 		expired++

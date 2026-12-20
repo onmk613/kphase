@@ -9,29 +9,29 @@ package render
 // kube-system/kube-public，凭据类读取由下面的 Metadata 规则统一覆盖。
 const auditPolicyYAML = `apiVersion: audit.k8s.io/v1
 kind: Policy
-# 已知的、不需要审计的只读请求。
+# Known read-only requests that do not need to be audited.
 omitStages:
   - RequestReceived
 rules:
-  # ① 准入策略的修改属于重点事件。
+  # 1. Changes to admission policies are high-priority events.
   - level: Request
     verbs: [create, update, patch, delete]
     resources:
       - group: admissionregistration.k8s.io
         resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings", "validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
-  # ② 集群配置与 RBAC 的修改。
+  # 2. Changes to cluster configuration and RBAC.
   - level: Request
     verbs: [create, update, patch, delete]
     resources:
       - group: rbac.authorization.k8s.io
         resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
-  # ③ 凭据类资源的读取：只记录元数据（谁读了哪个对象）。
+  # 3. Reads of credential resources: record metadata only (who read which object).
   - level: Metadata
     resources:
       - group: ""
         resources: [secrets, serviceaccounts, "serviceaccounts/token"]
       - group: certificates.k8s.io
         resources: ["certificatesigningrequests"]
-  # ④ 其余请求不记录 body，避免审计日志变成数据副本。
+  # 4. All other requests omit the body so the audit log does not become a copy of cluster data.
   - level: Metadata
 `

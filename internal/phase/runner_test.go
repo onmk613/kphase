@@ -274,7 +274,7 @@ func TestRunnerDoesNotRepeatAcknowledgedPendingWarning(t *testing.T) {
 	if _, err := r.Run(context.Background(), c, DefaultOptions("install")); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if strings.Contains(buf.String(), "未收敛") {
+	if strings.Contains(buf.String(), "not yet converged") {
 		t.Fatalf("已解释过的 pending 不应再打印通用未收敛警告：%s", buf.String())
 	}
 }

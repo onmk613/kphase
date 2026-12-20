@@ -131,7 +131,7 @@ func (e portEntry) portFor(cfg *clusterconfig.Cluster) int {
 func portCatalog() []portEntry {
 	return []portEntry{
 		{PortSpec{constants.APIServerPort, "tcp", constants.ComponentAPIServer},
-			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
+			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
 		{PortSpec{constants.APIServerPort, "tcp", constants.ComponentLocalProxy},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && !host.IsMaster() && cfg.ControlPlane.LocalProxyEnabled()
@@ -149,9 +149,9 @@ func portCatalog() []portEntry {
 				return host.IsMaster() && !cfg.ControlPlane.Etcd.IsExternal()
 			}},
 		{PortSpec{constants.KubeletPort, "tcp", "kubelet"},
-			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
+			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
 		{PortSpec{constants.KubeletHealthzPort, "tcp", "kubelet healthz"},
-			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
+			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
 		{PortSpec{haproxyStatsPort, "tcp", constants.ComponentLocalProxy + " stats"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && !host.IsMaster() && cfg.ControlPlane.LocalProxyEnabled()
@@ -168,9 +168,9 @@ func portCatalog() []portEntry {
 				return host.IsWorker() && cfg.KubeProxyEnabled()
 			}},
 		{PortSpec{constants.ControllerManagerPort, "tcp", "kube-controller-manager"},
-			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
+			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
 		{PortSpec{constants.SchedulerPort, "tcp", "kube-scheduler"},
-			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
+			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
 		{PortSpec{constants.BGPPort, "tcp", "kube-router BGP"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && runRouter(cfg)
@@ -181,7 +181,7 @@ func portCatalog() []portEntry {
 			}},
 		// IP 协议 4（IPIP）不是 socket 端口，用 Port=0、Protocol="ipip" 表示，
 		// 端口检查会跳过它。
-		{PortSpec{0, "ipip", "kube-router overlay（IP 协议 4）"},
+		{PortSpec{0, "ipip", "kube-router overlay (IP protocol 4)"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && overlayEnabled(cfg)
 			}},
@@ -313,11 +313,11 @@ type checkSpec struct {
 // remediations 是每项检查的修复建议；表与检查函数分开，避免 check 函数
 // 经 result 反向依赖这张表。
 var remediations = map[string]string{
-	CheckPorts:     "停止占用端口的进程，或调整端口后再安装",
-	CheckKernel:    "升级内核（最低 5.4；kube-proxy nftables 模式需要 5.13+；RHEL/Rocky 8 系列请确认回移植特性）",
-	CheckCgroup:    "在 /etc/default/grub 增加 systemd.unified_cgroup_hierarchy=1 并重启",
-	CheckContainer: "在物理机或虚拟机上安装，不要在容器里执行 host init",
-	CheckCommands:  "安装缺失命令所在的软件包",
+	CheckPorts:     "Stop the process using the port, or change the port and install again",
+	CheckKernel:    "Upgrade the kernel (minimum 5.4; kube-proxy nftables mode requires 5.13+; for RHEL/Rocky 8, verify the backported features)",
+	CheckCgroup:    "Add systemd.unified_cgroup_hierarchy=1 to /etc/default/grub and reboot",
+	CheckContainer: "Install on a physical host or VM; do not run host init in a container",
+	CheckCommands:  "Install the packages that provide the missing commands",
 }
 
 // preflightChecks 是声明顺序即执行顺序的唯一表；RunPreflight 从它派生，
@@ -337,7 +337,7 @@ func RunPreflight(ctx context.Context, opts *PreflightOptions) []Result {
 		results := make([]Result, 0, len(preflightChecks))
 		for _, c := range preflightChecks {
 			results = append(results, Result{
-				Name: c.name, Status: Fail, Message: "缺少主机事实（facts）", Remediation: c.failure,
+				Name: c.name, Status: Fail, Message: "missing host facts", Remediation: c.failure,
 			})
 		}
 		return results

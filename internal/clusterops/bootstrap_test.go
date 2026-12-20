@@ -417,7 +417,7 @@ func TestApplyPolicyUpdateCarriesResourceVersion(t *testing.T) {
 	// fake clientset 不会像 apiserver 那样给对象分配 resourceVersion，
 	// 而生产代码正是靠 Get 拿到的 RV 去 Update 的：这里先补上 create 赋 RV 的行为，
 	// 再在 update 上强制要求它（否则测不出真实约束）。
-	assign := func(kind string) k8stesting.ReactionFunc {
+	assign := func() k8stesting.ReactionFunc {
 		return func(action k8stesting.Action) (bool, runtime.Object, error) {
 			obj := action.(k8stesting.CreateAction).GetObject()
 			accessor, err := meta.Accessor(obj)
@@ -428,8 +428,8 @@ func TestApplyPolicyUpdateCarriesResourceVersion(t *testing.T) {
 			return false, nil, nil
 		}
 	}
-	client.PrependReactor("create", "validatingadmissionpolicies", assign("validatingadmissionpolicies"))
-	client.PrependReactor("create", "validatingadmissionpolicybindings", assign("validatingadmissionpolicybindings"))
+	client.PrependReactor("create", "validatingadmissionpolicies", assign())
+	client.PrependReactor("create", "validatingadmissionpolicybindings", assign())
 	client.PrependReactor("update", "validatingadmissionpolicies", checkRVOnUpdate(t, "validatingadmissionpolicies"))
 	client.PrependReactor("update", "validatingadmissionpolicybindings", checkRVOnUpdate(t, "validatingadmissionpolicybindings"))
 

@@ -98,11 +98,11 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return true, nil
 	}
 	if pending := phase.HasPendingRestart(c, restartMarkerName); pending {
-		c.Reporter().Debugf("etcd 有待完成的重启，需要重跑")
+		c.Reporter().Debugf("etcd has a pending restart; rerun the phase")
 		return false, nil
 	}
 	if patchUpgrade(c) {
-		c.Reporter().Debugf("release 变化（%s → %s）：etcd 二进制已变化，需要重启以加载新二进制", c.PreviousRelease, c.Release)
+		c.Reporter().Debugf("release changed (%s -> %s): etcd binary changed; restart to load the new binary", c.PreviousRelease, c.Release)
 		return false, nil
 	}
 	// 正常 bundle load 的物料带逐文件 sha256；同 release 重新打包或安装的
@@ -110,7 +110,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	if meta, err := artifact.LoadMetaOptional(c.Paths.ArtifactDir(c.Release)); err == nil && meta != nil {
 		inst := &kubeletpkg.BinaryInstaller{Paths: c.Paths, Release: c.Release, BOM: c.BOM}
 		if ok, err := inst.Verify(ctx, constants.ComponentEtcd); err != nil || !ok {
-			c.Reporter().Debugf("etcd 二进制与物料不一致，需要重装")
+			c.Reporter().Debugf("etcd binary does not match the artifacts; reinstall required")
 			return false, nil
 		}
 	}
@@ -118,7 +118,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	// etcd 也没启动，Members 只会打一轮连接失败日志再超时。
 	if !p.dataInitialized(prov) {
 		if _, err := os.Stat(p.localArtifactPath(c)); errors.Is(err, fs.ErrNotExist) {
-			c.Reporter().Debugf("本机 etcd unit 尚未写入，需要执行 etcd phase")
+			c.Reporter().Debugf("local etcd unit not written yet; run the etcd phase")
 			return false, nil
 		}
 	}
@@ -129,7 +129,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	defer cli.Close()
 	members, err := cli.Members(ctx)
 	if err != nil {
-		c.Reporter().Debugf("etcd 还未就绪：%v", err)
+		c.Reporter().Debugf("etcd is not ready yet: %v", err)
 		return false, nil
 	}
 	member, ok, err := etcdapi.FindMember(members, local.Name, local.PeerURLs)
@@ -141,12 +141,12 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return false, nil
 	}
 	if p.mode(c) == modeJoin && member.IsLearner {
-		c.Reporter().Debugf("本机还是 learner，等待追平后 promote")
+		c.Reporter().Debugf("local member is still a learner; waiting for catch-up before promotion")
 		return false, nil
 	}
 	st, err := cli.Status(ctx, local.ClientURL)
 	if err != nil || !st.Healthy {
-		c.Reporter().Debugf("本机 etcd endpoint %s 还不健康：%v", local.ClientURL, err)
+		c.Reporter().Debugf("local etcd endpoint %s is not healthy yet: %v", local.ClientURL, err)
 		return false, nil
 	}
 	initialized := p.dataInitialized(prov)
@@ -158,7 +158,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		if disabled, err := p.unitEnabled(ctx, local.ServiceName); err != nil {
 			return false, err
 		} else if !disabled {
-			c.Reporter().Debugf("%s 未设置开机自启，需要重跑", local.ServiceName)
+			c.Reporter().Debugf("%s is not enabled at boot; rerun the phase", local.ServiceName)
 			return false, nil
 		}
 	}
@@ -171,7 +171,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return false, nil
 	}
 	if !etcdArtifactMatches(live, expected, initialized) {
-		c.Reporter().Debugf("本机 etcd 文件与期望不一致（%s），需要重写", p.localArtifactPath(c))
+		c.Reporter().Debugf("local etcd files do not match the expected state (%s); rewrite required", p.localArtifactPath(c))
 		return false, nil
 	}
 	return true, nil
@@ -208,36 +208,36 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 	}
 	local := prov.Local()
 	if !local.Member {
-		return []string{"本机不运行 etcd 成员，无需变更"}, nil
+		return []string{"this host does not run an etcd member; no changes needed"}, nil
 	}
 	lines := []string{
-		fmt.Sprintf("将安装 etcd 二进制（release %s）", c.Release),
-		fmt.Sprintf("将准备数据目录 %s（0700）并写入 %s", local.DataDir, p.localArtifactPath(c)),
-		fmt.Sprintf("将设置 %s 开机自启并启动（unit 或二进制变化时为 restart）", local.ServiceName),
+		fmt.Sprintf("will install the etcd binary (release %s)", c.Release),
+		fmt.Sprintf("will prepare data directory %s (0700) and write %s", local.DataDir, p.localArtifactPath(c)),
+		fmt.Sprintf("will enable %s at boot and start it (restart if the unit or binary changed)", local.ServiceName),
 	}
 	if p.mode(c) != modeJoin {
-		lines = append(lines, "init：不做成员变更，等待本机 endpoint 健康")
+		lines = append(lines, "init: no membership changes; waiting for the local endpoint to become healthy")
 		return lines, nil
 	}
 	cli, err := p.client(c, prov)
 	if err != nil {
-		return append(lines, "join：当前无法连接 etcd 集群，无法预览成员变更（只读查询）"), nil
+		return append(lines, "join: cannot reach the etcd cluster now; cannot preview membership changes (read-only query)"), nil
 	}
 	defer cli.Close()
 	members, err := cli.Members(ctx)
 	if err != nil {
-		return append(lines, "join：当前无法读取 etcd 成员表，无法预览成员变更（只读查询）"), nil
+		return append(lines, "join: cannot read the etcd member list now; cannot preview membership changes (read-only query)"), nil
 	}
 	member, ok, err := etcdapi.FindMember(members, local.Name, local.PeerURLs)
 	switch {
 	case err != nil:
-		lines = append(lines, "join："+err.Error())
+		lines = append(lines, "join: "+err.Error())
 	case ok && !member.IsLearner:
-		lines = append(lines, fmt.Sprintf("join：成员 %s（id %x）已是投票成员，只做启动与健康检查", local.Name, member.ID))
+		lines = append(lines, fmt.Sprintf("join: member %s (id %x) is already a voting member; only start and health checks needed", local.Name, member.ID))
 	case ok:
-		lines = append(lines, fmt.Sprintf("join：learner %s（id %x）已存在，等待追平后 promote", local.Name, member.ID))
+		lines = append(lines, fmt.Sprintf("join: learner %s (id %x) already exists; waiting for catch-up before promotion", local.Name, member.ID))
 	default:
-		lines = append(lines, fmt.Sprintf("join：将以 learner 身份加入集群（peer %v），追平后 promote", local.PeerURLs))
+		lines = append(lines, fmt.Sprintf("join: will join the cluster as a learner (peer %v) and promote after catch-up", local.PeerURLs))
 	}
 	return lines, nil
 }
@@ -260,7 +260,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 func (p *Phase) runInit(ctx context.Context, c *phase.Context, prov etcdapi.Provider) error {
 	local := prov.Local()
 	if !local.Member {
-		return fmt.Errorf("本机 %q 不运行 etcd 成员（%s）：本地 etcd 需要 master 角色；外部 etcd 由用户管理，请用 etcdctl", local.Name, prov.Form())
+		return fmt.Errorf("host %q does not run an etcd member (%s): local etcd requires the master role; external etcd is managed by the user, use etcdctl", local.Name, prov.Form())
 	}
 	cli, err := p.client(c, prov)
 	if err != nil {
@@ -282,14 +282,14 @@ func (p *Phase) runInit(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 	}
 	members, err := cli.Members(ctx)
 	if err != nil {
-		c.Reporter().Warnf("读取成员列表失败（%v）：etcd 已就绪，成员变更由各节点的 join 完成", err)
+		c.Reporter().Warnf("failed to read member list (%v): etcd is ready; membership changes are handled by each node's join", err)
 		return nil
 	}
 	switch {
 	case len(members) <= 1:
-		c.Reporter().Infof("单节点 etcd（成员 %s）：无需成员操作", local.Name)
+		c.Reporter().Infof("single-node etcd (member %s): no membership operations needed", local.Name)
 	default:
-		c.Reporter().Infof("集群已有 %d 个成员：init 只负责启动本机成员，其他成员由各自节点的 etcd join 加入", len(members))
+		c.Reporter().Infof("cluster already has %d members: init only starts the local member; other members join through etcd join on their own nodes", len(members))
 	}
 	return nil
 }
@@ -314,7 +314,7 @@ func (p *Phase) provider(c *phase.Context) (etcdapi.Provider, error) {
 		return p.ProviderFactory(c)
 	}
 	if c == nil || c.Cluster == nil {
-		return nil, errors.New("etcd phase 需要集群配置（cluster.yaml）")
+		return nil, errors.New("etcd phase requires cluster configuration (cluster.yaml)")
 	}
 	host, _ := c.Self()
 	return etcdapi.NewProvider(c.Cluster, host, c.Paths, c.NodeName())
@@ -382,7 +382,7 @@ func (p *Phase) spec(c *phase.Context) (*render.Spec, error) {
 func (p *Phase) render(rc *render.Context) (*render.Spec, error) {
 	spec, err := render.Render(rc, render.DefaultBuilders()...)
 	if err != nil {
-		return nil, fmt.Errorf("渲染本机 etcd desired 失败：%w", err)
+		return nil, fmt.Errorf("failed to render desired state for local etcd: %w", err)
 	}
 	return spec, nil
 }
@@ -404,7 +404,7 @@ func (p *Phase) localArtifact(c *phase.Context) (render.File, error) {
 	path := p.localArtifactPath(c)
 	f, ok := spec.Find(path)
 	if !ok {
-		return render.File{}, fmt.Errorf("渲染结果里没有 %s：etcd-member builder 应为本节点渲染 etcd.service", path)
+		return render.File{}, fmt.Errorf("rendered spec has no %s: the etcd-member builder should render etcd.service for this node", path)
 	}
 	return f, nil
 }
@@ -438,7 +438,7 @@ func (p *Phase) expectedArtifact(ctx context.Context, c *phase.Context, prov etc
 		return render.File{}, nil, err
 	}
 	if len(initialCluster) == 0 {
-		return render.File{}, nil, errors.New("etcd: --initial-cluster 列表为空：先确认集群成员（`etcdctl member list`）")
+		return render.File{}, nil, errors.New("etcd: --initial-cluster list is empty: check the cluster members first (`etcdctl member list`)")
 	}
 	// 走同一套 builders，只覆盖结构化 flags；这样 unit 的描述、ExtraArgs
 	// 与 control-plane 渲染完全一致，也不会出现第二份 unit 渲染逻辑。
@@ -453,13 +453,13 @@ func (p *Phase) expectedArtifact(ctx context.Context, c *phase.Context, prov etc
 	}
 	file, ok := spec.Find(p.localArtifactPath(c))
 	if !ok {
-		return render.File{}, nil, fmt.Errorf("渲染结果里没有 %s", p.localArtifactPath(c))
+		return render.File{}, nil, fmt.Errorf("rendered spec has no %s", p.localArtifactPath(c))
 	}
 	if !strings.Contains(string(file.Content), "--initial-cluster="+strings.Join(initialCluster, ",")) {
-		return render.File{}, nil, fmt.Errorf("渲染结果里没有期望的 --initial-cluster：确认 profile 的 etcd.flags 模板")
+		return render.File{}, nil, fmt.Errorf("rendered spec is missing the expected --initial-cluster: check the profile's etcd.flags template")
 	}
 	if !strings.Contains(string(file.Content), "--initial-cluster-state=existing") {
-		return render.File{}, nil, fmt.Errorf("渲染结果里没有 --initial-cluster-state=existing：确认 profile 的 etcd.flags 模板")
+		return render.File{}, nil, fmt.Errorf("rendered spec is missing --initial-cluster-state=existing: check the profile's etcd.flags template")
 	}
 	return file, file.Content, nil
 }
@@ -490,7 +490,7 @@ func (p *Phase) applyLocal(c *phase.Context, file render.File, content []byte) e
 		Reporter:  c.Reporter(),
 	})
 	if err != nil {
-		return fmt.Errorf("写入 %s 失败：%w", out.Path, err)
+		return fmt.Errorf("failed to write %s: %w", out.Path, err)
 	}
 	return nil
 }
@@ -508,7 +508,7 @@ func (p *Phase) installBinary(ctx context.Context, c *phase.Context) (bool, erro
 	changed, err := kubeletpkg.InstallComponentChanged(ctx, c.Paths, c.Release, c.BOM,
 		func(format string, args ...any) { c.Reporter().Infof(format, args...) }, constants.ComponentEtcd)
 	if err != nil {
-		return false, fmt.Errorf("安装 etcd 二进制失败：%w", err)
+		return false, fmt.Errorf("failed to install etcd binary: %w", err)
 	}
 	return changed, nil
 }
@@ -524,7 +524,7 @@ func (p *Phase) startLocal(ctx context.Context, c *phase.Context, prov etcdapi.P
 		return err
 	}
 	if err := p.local().PrepareDir(local.DataDir, 0o700); err != nil {
-		return fmt.Errorf("准备数据目录 %s 失败：%w；确认 /var/lib 可写且分区有足够空间", local.DataDir, err)
+		return fmt.Errorf("failed to prepare data directory %s: %w; confirm /var/lib is writable and the partition has enough space", local.DataDir, err)
 	}
 	live, hadLive := render.ReadLive(file)
 	unitChanged := !hadLive || string(live.Content) != string(content)
@@ -532,17 +532,17 @@ func (p *Phase) startLocal(ctx context.Context, c *phase.Context, prov etcdapi.P
 	services := p.services()
 	active, activeErr := services.IsActive(ctx, local.ServiceName)
 	if err := phase.WriteRestartMarker(c, restartMarkerName, []string{local.ServiceName},
-		"etcd 文件已更新，等待 etcd 重启"); err != nil {
+		"etcd files updated; waiting for etcd restart"); err != nil {
 		return err
 	}
 	if err := p.applyLocal(c, file, content); err != nil {
 		return err
 	}
 	if err := services.DaemonReload(ctx); err != nil {
-		return fmt.Errorf("%w；确认 %s 语法正确", err, file.Path)
+		return fmt.Errorf("%w; confirm %s has valid syntax", err, file.Path)
 	}
 	if err := services.Action(ctx, local.ServiceName, "enable"); err != nil {
-		return fmt.Errorf("设置 %s 开机自启失败：%w", local.ServiceName, err)
+		return fmt.Errorf("failed to enable %s at boot: %w", local.ServiceName, err)
 	}
 	// unit 内容变化、二进制变化（release 变化）、或上一次重启未完成，且 etcd 已在
 	// 运行时必须 restart：start 对 active unit 是 no-op，新 flag/新二进制永远不生效。
@@ -550,12 +550,12 @@ func (p *Phase) startLocal(ctx context.Context, c *phase.Context, prov etcdapi.P
 	action := "start"
 	if restartNeeded && activeErr == nil && active {
 		if binaryChanged && !unitChanged {
-			c.Reporter().Infof("etcd 二进制已更新，重启 %s 以加载新版本", local.ServiceName)
+			c.Reporter().Infof("etcd binary updated; restarting %s to load the new version", local.ServiceName)
 		}
 		action = "restart"
 	}
 	if err := services.Action(ctx, local.ServiceName, action); err != nil {
-		return fmt.Errorf("%s %s 失败：%w；查看 journalctl -u %s", action, local.ServiceName, err, local.ServiceName)
+		return fmt.Errorf("failed to %s %s: %w; see journalctl -u %s", action, local.ServiceName, err, local.ServiceName)
 	}
 	return nil
 }
@@ -569,12 +569,12 @@ func (p *Phase) waitHealthyLocal(ctx context.Context, c *phase.Context, prov etc
 		st, err := cli.Status(ctx, local.ClientURL)
 		switch {
 		case err == nil && st.Healthy:
-			c.Reporter().Infof("本机 etcd 已就绪（%s，raftIndex=%d）", local.ClientURL, st.RaftIndex)
+			c.Reporter().Infof("local etcd is ready (%s, raftIndex=%d)", local.ClientURL, st.RaftIndex)
 			return true, nil
 		case err != nil:
 			return false, err
 		default:
-			return false, fmt.Errorf("自报错误：%s", strings.Join(st.Errors, "; "))
+			return false, fmt.Errorf("self-reported error: %s", strings.Join(st.Errors, "; "))
 		}
 	})
 	if err == nil {
@@ -583,7 +583,7 @@ func (p *Phase) waitHealthyLocal(ctx context.Context, c *phase.Context, prov etc
 	if ctx.Err() != nil {
 		return err
 	}
-	return fmt.Errorf("本机 etcd 在 %s 内没有就绪（%s）：%w；用 journalctl -u %s 查看 etcd 日志，确认数据目录与证书可读",
+	return fmt.Errorf("local etcd was not ready within %s (%s): %w; check etcd logs with journalctl -u %s and confirm the data directory and certificates are readable",
 		timeout, local.ClientURL, err, local.ServiceName)
 }
 

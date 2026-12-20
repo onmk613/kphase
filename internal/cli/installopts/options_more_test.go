@@ -107,7 +107,7 @@ func TestRunInstallPlanFollowsProgressStream(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("计划不应写到 stdout:\n%s", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "执行顺序") {
+	if !strings.Contains(stderr.String(), "Phase order:") {
 		t.Fatalf("计划应写到 stderr:\n%s", stderr.String())
 	}
 }

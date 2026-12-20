@@ -58,7 +58,7 @@ func TestPruneCommandDryRunAndReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prune --dry-run: %v", err)
 	}
-	if !strings.Contains(out, "将清理 2 个") || !strings.Contains(out, expired.ID) || !strings.Contains(out, missing.ID) {
+	if !strings.Contains(out, "Would prune 2") || !strings.Contains(out, expired.ID) || !strings.Contains(out, missing.ID) {
 		t.Fatalf("dry-run 输出不正确:\n%s", out)
 	}
 	got, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).
@@ -74,7 +74,7 @@ func TestPruneCommandDryRunAndReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prune: %v", err)
 	}
-	if !strings.Contains(out, "已清理 2 个") {
+	if !strings.Contains(out, "Pruned 2") {
 		t.Fatalf("prune 输出不正确:\n%s", out)
 	}
 	got, err = client.CoreV1().ConfigMaps(constants.KubePublicNamespace).
@@ -93,7 +93,7 @@ func TestPruneCommandDryRunAndReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("第二次 prune: %v", err)
 	}
-	if !strings.Contains(out, "没有需要清理") {
+	if !strings.Contains(out, "no expired/invalid token entries to prune") {
 		t.Fatalf("无过期条目时应明确说明:\n%s", out)
 	}
 }

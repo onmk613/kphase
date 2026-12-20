@@ -9,7 +9,7 @@ import (
 // 组件隔离，否则 kubelet 与 etcd 复用同一份数据后会拿到 apiserver 专属
 // flag（例如 --audit-log-format），启动即失败；同时自己的 extraArgs 被忽略。
 func TestExtraArgsAreIsolatedPerComponent(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.ControlPlane.APIServer.ExtraArgs = map[string]string{
 		"audit-log-format": "json",
 	}
@@ -50,7 +50,7 @@ func TestExtraArgsAreIsolatedPerComponent(t *testing.T) {
 // extraArgs 值里的 "$" 与 "%" 不含空白、能通过校验，但直接写进 unit 会被
 // systemd 当作环境变量展开 / 说明符；渲染必须把它们转义成 "$$"、"%%"。
 func TestExtraArgsWithSystemdSpecialsSurviveUnitFile(t *testing.T) {
-	cluster := clusterFor("staticpod")
+	cluster := clusterFor()
 	cluster.ControlPlane.APIServer.ExtraArgs = map[string]string{"event-ttl": "1h$X%Y"}
 	c := builderContext(t, cluster, "m1")
 	spec := renderAll(t, c)

@@ -30,12 +30,12 @@ import (
 // 调用方（Run）只在 plan.Action == ActionJoin 时进入，因此这里不重复判断动作。
 func (o *Options) prepareJoin(ctx context.Context) error {
 	if o.JoinSecret == nil {
-		return fmt.Errorf("加入集群需要 --token：master 还需要 --control-plane 与 --certificate-key；" +
-			"如果这是第一台 master，请先执行 kphase init")
+		return fmt.Errorf("joining a cluster requires --token: a master also needs --control-plane and --certificate-key; " +
+			"if this is the first master, run kphase init first")
 	}
 	token, err := bootstrap.ParseToken(o.JoinSecret.Token)
 	if err != nil {
-		return fmt.Errorf("引导令牌无效: %w", err)
+		return fmt.Errorf("invalid bootstrap token: %w", err)
 	}
 
 	if err := o.validateJoinRole(); err != nil {
@@ -53,15 +53,15 @@ func (o *Options) prepareJoin(ctx context.Context) error {
 func (o *Options) validateJoinRole() error {
 	if o.isWorkerOnly() {
 		if o.JoinSecret.Role != clusterconfig.RoleWorker {
-			return fmt.Errorf("纯 worker 不能以 master 身份加入：不要使用 --control-plane")
+			return fmt.Errorf("a worker-only node cannot join as a master: do not use --control-plane")
 		}
 		if o.JoinSecret.CertificateKey != "" {
-			return fmt.Errorf("纯 worker 不能携带 certificateKey：不要传 --certificate-key")
+			return fmt.Errorf("a worker-only node cannot carry a certificateKey: do not pass --certificate-key")
 		}
 		return nil
 	}
 	if o.JoinSecret.Role != clusterconfig.RoleMaster || o.JoinSecret.CertificateKey == "" {
-		return fmt.Errorf("master/etcd 加入需要 --control-plane 与 --certificate-key")
+		return fmt.Errorf("master/etcd join requires --control-plane and --certificate-key")
 	}
 	return nil
 }
@@ -89,16 +89,16 @@ func (o *Options) retryJoin(ctx context.Context, fn func() error) error {
 			return lastErr
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("等待集群加入应答超时（%s）：%w", wait, lastErr)
+			return fmt.Errorf("timed out waiting for a join response from the cluster (%s): %w", wait, lastErr)
 		}
 		if attempt == 0 {
-			o.Report.Infof("集群暂不可用，开始等待（最长 %s）：%v", wait, lastErr)
+			o.Report.Infof("cluster is not available yet; waiting (up to %s): %v", wait, lastErr)
 		}
 		interval := 5 * time.Second
 		if remaining := time.Until(deadline); remaining < interval {
 			interval = remaining
 		}
-		o.Report.Infof("等待集群可用：%v（%s 后重试）", lastErr, interval.Round(time.Second))
+		o.Report.Infof("waiting for the cluster to become available: %v (retrying in %s)", lastErr, interval.Round(time.Second))
 		o.Sleep(interval)
 	}
 }
@@ -144,10 +144,10 @@ func (o *Options) fetchClusterCA(ctx context.Context, token bootstrap.Token) err
 	}
 	info, err := discovery.Probe(ctx, o.discoveryOptions(token, endpoints, 10*time.Second))
 	if err != nil {
-		return fmt.Errorf("发现集群失败: %w", err)
+		return fmt.Errorf("failed to discover the cluster: %w", err)
 	}
 	if info == nil {
-		return fmt.Errorf("没有探测到可加入的集群：请确认 master 已就绪，且 bootstrap token 未过期")
+		return fmt.Errorf("no joinable cluster was discovered: make sure a master is ready and the bootstrap token has not expired")
 	}
 	if err := o.verifyConfigDigest(info); err != nil {
 		return err
@@ -157,13 +157,13 @@ func (o *Options) fetchClusterCA(ctx context.Context, token bootstrap.Token) err
 	}
 	target := o.Paths.CertPath(constants.CACertName)
 	if existing, err := os.ReadFile(target); err == nil && string(existing) == string(info.CA) {
-		o.Report.Debugf("集群 CA 已是最新：%s", target)
+		o.Report.Debugf("cluster CA is already up to date: %s", target)
 		return nil
 	}
 	if err := fsutil.WriteFileAtomic(target, info.CA, 0o644); err != nil {
-		return fmt.Errorf("写入集群 CA %s: %w", target, err)
+		return fmt.Errorf("failed to write cluster CA %s: %w", target, err)
 	}
-	o.Report.Infof("已从 %s 取得并校验集群 CA", info.Endpoint)
+	o.Report.Infof("fetched and verified the cluster CA from %s", info.Endpoint)
 	return nil
 }
 
@@ -174,7 +174,7 @@ func (o *Options) fetchClusterCA(ctx context.Context, token bootstrap.Token) err
 func (o *Options) fetchCertificateBundle(ctx context.Context, token bootstrap.Token) error {
 	certKey, err := certs.DecodeKey(o.JoinSecret.CertificateKey)
 	if err != nil {
-		return fmt.Errorf("certificateKey 无效（master 需要它）: %w", err)
+		return fmt.Errorf("invalid certificateKey (required for master): %w", err)
 	}
 	client, info, err := o.bootstrapClient(ctx, token)
 	if err != nil {
@@ -197,17 +197,17 @@ func (o *Options) fetchCertificateBundle(ctx context.Context, token bootstrap.To
 		return err
 	}
 	if err := o.adoptClusterID(bundle.ClusterID); err != nil {
-		return fmt.Errorf("证书包 clusterID 校验失败: %w", err)
+		return fmt.Errorf("certificate bundle clusterID verification failed: %w", err)
 	}
 	// 证书包里的 ca.crt 必须与 join 命令的 CA pin 一致：cluster-info 的 CA
 	// 已经过 JWS 校验，证书包是另一条通道，两条通道必须指向同一个信任根。
 	if err := bootstrap.VerifyCACertHashes(bundle.Files[certs.FileCACert], o.joinCACertHashes()); err != nil {
-		return fmt.Errorf("证书包里的 CA 与 --discovery-token-ca-cert-hash 不一致：%w", err)
+		return fmt.Errorf("the CA in the certificate bundle does not match --discovery-token-ca-cert-hash: %w", err)
 	}
 	if err := bundle.WriteTo(o.Paths, o.ReplacePKI, o.Report.Infof); err != nil {
 		return err
 	}
-	o.Report.Infof("已取得并解密集群证书包（%d 个文件）", len(bundle.Files))
+	o.Report.Infof("fetched and decrypted the cluster certificate bundle (%d files)", len(bundle.Files))
 	return nil
 }
 
@@ -221,29 +221,29 @@ func (o *Options) verifyConfigDigest(info *discovery.Info) error {
 	}
 	shared, err := clusterconfig.SharedConfigDigest(o.Cluster)
 	if err != nil {
-		return fmt.Errorf("计算本机共享配置摘要失败: %w", err)
+		return fmt.Errorf("failed to compute the local shared config digest: %w", err)
 	}
 	if info.SharedConfigDigest == "" {
-		return fmt.Errorf("cluster-info 未发布 %s：请先在 master 上执行 node repair 让 cluster-init 发布配置摘要",
+		return fmt.Errorf("cluster-info has not published %s: run node repair on a master first so cluster-init publishes the config digest",
 			discovery.SharedConfigDigestKey)
 	}
 	if info.SharedConfigDigest != shared {
-		return fmt.Errorf("cluster.yaml 的共享字段与集群发布值不一致：本机 %s，集群 %s。"+
-			"请先在所有 master 上统一 master hosts、externalEndpoints、apiServer.port、kubernetesVersion、network.* 与 images.*（共享内容见 config validate）",
+		return fmt.Errorf("cluster.yaml shared fields do not match the values published by the cluster: local %s, cluster %s. "+
+			"First make master hosts, externalEndpoints, apiServer.port, kubernetesVersion, network.* and images.* consistent on all masters (see config validate for the shared fields)",
 			shared, info.SharedConfigDigest)
 	}
 	if o.JoinSecret != nil && o.JoinSecret.Role == clusterconfig.RoleMaster {
 		master, err := clusterconfig.MasterConfigDigest(o.Cluster)
 		if err != nil {
-			return fmt.Errorf("计算本机 master 共享配置摘要失败: %w", err)
+			return fmt.Errorf("failed to compute the local master shared config digest: %w", err)
 		}
 		if info.MasterConfigDigest == "" {
-			return fmt.Errorf("cluster-info 未发布 %s：请先在 master 上执行 node repair 让 cluster-init 发布配置摘要",
+			return fmt.Errorf("cluster-info has not published %s: run node repair on a master first so cluster-init publishes the config digest",
 				discovery.MasterConfigDigestKey)
 		}
 		if info.MasterConfigDigest != master {
-			return fmt.Errorf("cluster.yaml 的 controlPlane/addons 与集群发布值不一致：本机 %s，集群 %s。"+
-				"请先在所有 master 上统一 controlPlane.* 与 addons.*", master, info.MasterConfigDigest)
+			return fmt.Errorf("cluster.yaml controlPlane/addons do not match the values published by the cluster: local %s, cluster %s. "+
+				"First make controlPlane.* and addons.* consistent on all masters", master, info.MasterConfigDigest)
 		}
 	}
 	return nil
@@ -264,8 +264,8 @@ func (o *Options) bootstrapClient(ctx context.Context, token bootstrap.Token) (k
 		return nil, nil, err
 	}
 	if len(o.joinCACertHashes()) == 0 {
-		o.Report.Warnf("没有 --discovery-token-ca-cert-hash：首跳无法校验服务端证书，" +
-			"引导令牌只能依赖后续 JWS 保证安全（建议重新签发 join 命令）")
+		o.Report.Warnf("no --discovery-token-ca-cert-hash: the server certificate cannot be verified on the first hop, " +
+			"so the bootstrap token relies solely on the subsequent JWS; consider issuing a new join command")
 	}
 	cfg, err := joinRESTConfig(info, token)
 	if err != nil {
@@ -287,7 +287,7 @@ func (o *Options) adoptClusterID(id string) error {
 		return nil
 	}
 	if o.ClusterID != "" && o.ClusterID != id {
-		return fmt.Errorf("本机准备加入集群 %s，但发现到的集群是 %s：拒绝混用物料", o.ClusterID, id)
+		return fmt.Errorf("this machine is configured to join cluster %s, but the discovered cluster is %s: refusing to mix artifacts", o.ClusterID, id)
 	}
 	o.ClusterID = id
 	return nil
@@ -299,10 +299,10 @@ func (o *Options) adoptClusterID(id string) error {
 // 所以 caCertHashes 不能直接当服务端证书 pin 使用。
 func joinRESTConfig(info *discovery.Info, token bootstrap.Token) (*rest.Config, error) {
 	if info == nil || strings.TrimSpace(info.Endpoint) == "" {
-		return nil, fmt.Errorf("没有 master 返回可用的 cluster-info")
+		return nil, fmt.Errorf("no master returned a usable cluster-info")
 	}
 	if len(info.CA) == 0 {
-		return nil, fmt.Errorf("cluster-info 没有携带集群 CA，拒绝加入")
+		return nil, fmt.Errorf("cluster-info does not contain the cluster CA; refusing to join")
 	}
 	return &rest.Config{
 		Host:        info.Endpoint,
@@ -318,7 +318,7 @@ func joinRESTConfig(info *discovery.Info, token bootstrap.Token) (*rest.Config, 
 func validateJoinEndpoints(endpoints []string) error {
 	for _, ep := range endpoints {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ep)), "http://") {
-			return fmt.Errorf("拒绝使用明文 http:// 端点 %q 发起加入：引导令牌会以明文传输，请改用 https://", ep)
+			return fmt.Errorf("refusing to join via plaintext http:// endpoint %q: the bootstrap token would be sent in plaintext; use https:// instead", ep)
 		}
 	}
 	return nil
@@ -328,7 +328,7 @@ func validateJoinEndpoints(endpoints []string) error {
 func (o *Options) joinServer(ctx context.Context, token bootstrap.Token) (*discovery.Info, error) {
 	endpoints := o.joinEndpoints()
 	if len(endpoints) == 0 {
-		return nil, fmt.Errorf("集群配置里没有可用的 master 或 externalEndpoints，无法发起加入请求")
+		return nil, fmt.Errorf("cluster configuration has no usable master or externalEndpoints; cannot start the join request")
 	}
 	if err := validateJoinEndpoints(endpoints); err != nil {
 		return nil, err
@@ -338,7 +338,7 @@ func (o *Options) joinServer(ctx context.Context, token bootstrap.Token) (*disco
 		return nil, err
 	}
 	if info == nil || strings.TrimSpace(info.Endpoint) == "" {
-		return nil, fmt.Errorf("没有 master 返回可用的 cluster-info")
+		return nil, fmt.Errorf("no master returned a usable cluster-info")
 	}
 	return info, nil
 }

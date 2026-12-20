@@ -69,5 +69,5 @@ func CheckRoot(cmd *cobra.Command) error {
 	if !required || os.Geteuid() == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s 需要以 root 运行（它会写 /etc/kubernetes、/usr/local/kphase 并管理系统服务）：请用 sudo kphase …", cmd.CommandPath())
+	return fmt.Errorf("%s must run as root (it writes /etc/kubernetes and /usr/local/kphase and manages system services): use sudo kphase ...", cmd.CommandPath())
 }

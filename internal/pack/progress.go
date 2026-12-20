@@ -19,11 +19,11 @@ func downloadProgressMessage(label string, p artifact.DownloadProgress) string {
 	elapsed := p.Elapsed.Round(time.Second)
 
 	if p.Total < 0 {
-		return fmt.Sprintf("下载 %s：已下载 %s，%s，已用时 %s（服务器未提供总大小）",
+		return fmt.Sprintf("downloading %s: %s downloaded, %s, elapsed %s (server did not provide total size)",
 			label, formatProgressBytes(p.Completed), rate, elapsed)
 	}
 	if p.Total == 0 {
-		return fmt.Sprintf("下载 %s：%s / %s（100%%），%s，已用时 %s",
+		return fmt.Sprintf("downloading %s: %s / %s (100%%), %s, elapsed %s",
 			label, formatProgressBytes(p.Completed), formatProgressBytes(p.Total), rate, elapsed)
 	}
 	percent := float64(p.Completed) * 100 / float64(p.Total)
@@ -31,14 +31,14 @@ func downloadProgressMessage(label string, p artifact.DownloadProgress) string {
 		percent = 100
 	}
 	if p.Completed >= p.Total {
-		return fmt.Sprintf("下载 %s：%s / %s（100%%），平均 %s，用时 %s",
+		return fmt.Sprintf("downloading %s: %s / %s (100%%), average %s, elapsed %s",
 			label, formatProgressBytes(p.Completed), formatProgressBytes(p.Total), rate, elapsed)
 	}
-	eta := "未知"
+	eta := "unknown"
 	if speed > 0 {
 		eta = time.Duration(float64(p.Total-p.Completed) / speed * float64(time.Second)).Round(time.Second).String()
 	}
-	return fmt.Sprintf("下载 %s：%s / %s（%.0f%%），%s，已用时 %s，预计剩余 %s",
+	return fmt.Sprintf("downloading %s: %s / %s (%.0f%%), %s, elapsed %s, eta %s",
 		label, formatProgressBytes(p.Completed), formatProgressBytes(p.Total), percent,
 		rate, elapsed, eta)
 }
@@ -54,7 +54,7 @@ func downloadProgressBarMessage(p artifact.DownloadProgress) string {
 	rate := formatProgressBytes(int64(speed)) + "/s"
 	elapsed := p.Elapsed.Round(time.Second)
 	if p.Total < 0 {
-		return fmt.Sprintf("已下载 %s  %s  用时 %s（总大小未知）",
+		return fmt.Sprintf("downloaded %s  %s  elapsed %s (total size unknown)",
 			formatProgressBytes(p.Completed), rate, elapsed)
 	}
 	const width = 20
@@ -74,14 +74,14 @@ func downloadProgressBarMessage(p artifact.DownloadProgress) string {
 	}
 	bar := strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
 	if p.Completed >= p.Total {
-		return fmt.Sprintf("[%s] 100%%  %s  平均 %s  用时 %s",
+		return fmt.Sprintf("[%s] 100%%  %s  avg %s  elapsed %s",
 			bar, formatProgressBytes(p.Total), rate, elapsed)
 	}
-	eta := "未知"
+	eta := "unknown"
 	if speed > 0 {
 		eta = time.Duration(float64(p.Total-p.Completed) / speed * float64(time.Second)).Round(time.Second).String()
 	}
-	return fmt.Sprintf("[%s] %.0f%%  %s / %s  %s  剩余 %s",
+	return fmt.Sprintf("[%s] %.0f%%  %s / %s  %s  remaining %s",
 		bar, percent, formatProgressBytes(p.Completed), formatProgressBytes(p.Total), rate, eta)
 }
 

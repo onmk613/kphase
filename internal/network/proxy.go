@@ -35,7 +35,7 @@ const (
 // serviceAccountKubeconfig 返回 hostNetwork Pod 用 SA token 访问本机 apiserver 的 kubeconfig。
 // 使用 127.0.0.1 避免依赖 ClusterIP；文件不含密钥，可放入 ConfigMap。
 func serviceAccountKubeconfig(user, server string) []byte {
-	return []byte(fmt.Sprintf(`# %s 以 hostNetwork 运行：服务端固定为 %s，身份是 Pod 自己的 ServiceAccount token。
+	return []byte(fmt.Sprintf(`# %s runs with hostNetwork: server is fixed to %s; identity is the Pod's own ServiceAccount token.
 apiVersion: v1
 kind: Config
 clusters:
@@ -99,7 +99,7 @@ func ManagedSelector() string {
 
 func Build(c *render.Context) (*Plan, error) {
 	if c == nil || c.Cluster == nil {
-		return nil, fmt.Errorf("network: 缺少集群配置")
+		return nil, fmt.Errorf("network: missing cluster configuration")
 	}
 	cfg := c.Cluster.Network
 
@@ -125,7 +125,7 @@ func Build(c *render.Context) (*Plan, error) {
 	case clusterconfig.PluginNone:
 		// CNI 完全由用户部署的插件管理，kphase 不创建 kube-router。
 	default:
-		return nil, fmt.Errorf("未知的 network.plugin %q：期望 %s 或 %s", cfg.Plugin, clusterconfig.PluginKubeRouter, clusterconfig.PluginNone)
+		return nil, fmt.Errorf("unknown network.plugin %q: expected %s or %s", cfg.Plugin, clusterconfig.PluginKubeRouter, clusterconfig.PluginNone)
 	}
 
 	// ---- Service 代理 ----
@@ -164,7 +164,7 @@ func dedupObjects(in []render.Object) ([]render.Object, error) {
 		sum := fsutil.SHA256Bytes(data)
 		if prev, ok := seen[o.Ref()]; ok {
 			if prev != sum {
-				return nil, fmt.Errorf("network: 集群对象 %s 被渲染了两次且内容不一致", o.Ref())
+				return nil, fmt.Errorf("network: cluster object %s was rendered twice with different content", o.Ref())
 			}
 			continue
 		}

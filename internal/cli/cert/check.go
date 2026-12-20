@@ -43,7 +43,7 @@ func (v *certDuration) Type() string { return "duration" }
 // kubeconfig 引用与期望不一致的条目单独成行，并在表格下方给出原因。
 func renderCertStatuses(statuses []certrenew.CertStatus) string {
 	if len(statuses) == 0 {
-		return "没有找到任何证书（检查 <root>/etc/kubernetes/pki、etcd PKI 与 kubeconfig）\n"
+		return "No certificates found (checked <root>/etc/kubernetes/pki, etcd PKI, and kubeconfig)\n"
 	}
 	rows := make([][]string, 0, len(statuses))
 	for _, status := range statuses {
@@ -71,7 +71,7 @@ func renderCertStatuses(statuses []certrenew.CertStatus) string {
 	out := term.Table([]string{"SOURCE", "PATH", "CN", "NOT AFTER", "REMAINING", "STATUS", "USED BY"}, rows)
 	for _, status := range statuses {
 		if status.Mismatch != "" {
-			out += fmt.Sprintf("  不一致：%s：%s\n", status.Path, status.Mismatch)
+			out += fmt.Sprintf("  Mismatch: %s: %s\n", status.Path, status.Mismatch)
 		}
 	}
 	return out
@@ -87,7 +87,7 @@ func usedBy(kubeconfigs []string) string {
 	case 2:
 		return filepath.Base(kubeconfigs[0]) + "," + filepath.Base(kubeconfigs[1])
 	default:
-		return fmt.Sprintf("%d 个 kubeconfig", len(kubeconfigs))
+		return fmt.Sprintf("%d kubeconfigs", len(kubeconfigs))
 	}
 }
 
@@ -107,24 +107,26 @@ func certStatusError(statuses []certrenew.CertStatus) error {
 	}
 	switch {
 	case len(expired) > 0:
-		return fmt.Errorf("%d 张证书已过期：%s", len(expired), strings.Join(expired, "、"))
+		return fmt.Errorf("%d certificates have expired: %s", len(expired), strings.Join(expired, ", "))
 	case len(broken) > 0:
-		return fmt.Errorf("%d 个证书无法解析：%s", len(broken), strings.Join(broken, "、"))
+		return fmt.Errorf("%d certificates could not be parsed: %s", len(broken), strings.Join(broken, ", "))
 	case len(mismatch) > 0:
-		return fmt.Errorf("%d 张证书与 kubeconfig 引用不一致：%s", len(mismatch), strings.Join(mismatch, "、"))
+		return fmt.Errorf("%d certificates do not match their kubeconfig references: %s", len(mismatch), strings.Join(mismatch, ", "))
 	}
 	return nil
 }
 
 // checkLong 是 `kphase cert check-expiration` 的帮助说明。
-const checkLong = `只读扫描本机证书并列出剩余有效期。
+const checkLong = `Read-only scan of this host's certificates showing remaining validity.
 
-结果按证书身份聚合：同一张 CA 被多个 kubeconfig 引用只显示一行，USED BY 列
-给出引用数量。kubeconfig 引用的证书与 kphase 期望不一致时（路径不对、内嵌证书
-不同、集群 CA 不同）单独成行并标 mismatch，表格下方给出原因。
+Results are aggregated by certificate identity: the same CA referenced by multiple kubeconfigs appears on one row,
+and the USED BY column counts the references. When a kubeconfig reference does not match what kphase expects
+(wrong path, different embedded certificate, different cluster CA), it gets its own row marked "mismatch" with
+the reason below the table.
 
-默认把 30 天内到期的证书标为 warn；已过期、无法解析或与 kubeconfig 不一致时
-返回非零退出码，--fail-on-warn 让进入续期窗口也返回非零，便于 cron/监控告警。`
+By default certificates expiring within 30 days are marked "warn"; expired, unparseable, or kubeconfig-mismatched
+certificates return a non-zero exit code. --fail-on-warn also returns non-zero when a certificate enters the renewal
+window, which is useful for cron/monitoring alerts.`
 
 func newCertCheckExpirationCmd(opts *options.GlobalOptions) *cobra.Command {
 	var (
@@ -133,7 +135,7 @@ func newCertCheckExpirationCmd(opts *options.GlobalOptions) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "check-expiration",
-		Short: "检查所有组件证书的剩余有效期",
+		Short: "Check the remaining validity of all component certificates",
 		Long:  checkLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -158,13 +160,13 @@ func newCertCheckExpirationCmd(opts *options.GlobalOptions) *cobra.Command {
 			}
 			if failOnWarn {
 				if expiring := certrenew.Expiring(statuses); len(expiring) > 0 {
-					return fmt.Errorf("%d 张证书已进入续期窗口或已过期", len(expiring))
+					return fmt.Errorf("%d certificates are in the renewal window or have expired", len(expiring))
 				}
 			}
 			return certStatusError(statuses)
 		},
 	}
-	cmd.Flags().Var(&warnBefore, "warn-before", "续期告警窗口（如 720h 或 30d；默认 30 天）")
-	cmd.Flags().BoolVar(&failOnWarn, "fail-on-warn", false, "进入告警窗口也返回非零退出码")
+	cmd.Flags().Var(&warnBefore, "warn-before", "renewal warning window (for example 720h or 30d; default 30 days)")
+	cmd.Flags().BoolVar(&failOnWarn, "fail-on-warn", false, "also exit non-zero when certificates enter the warning window")
 	return options.Add(cmd, opts, options.OutputFlag|options.DataDirFlag)
 }

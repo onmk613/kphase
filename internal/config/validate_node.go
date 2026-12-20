@@ -51,7 +51,7 @@ func validateRuntime(res *ValidationResult, c *Cluster, spec *field.Path) {
 		// 要么都给，要么都不给（只用 CA / skipVerify 的仓库不受影响）。
 		if (auth.Username == "") != (auth.Password == "") {
 			res.Errors = append(res.Errors, field.Invalid(key, host,
-				"username 与 password 必须成对配置（只写其中一个会让 containerd 认证失败）"))
+				"username and password must be set together (setting only one makes containerd authentication fail)"))
 		}
 	}
 }
@@ -113,15 +113,15 @@ var reservedContainerdPatchKeys = []reservedContainerdPatchKey{
 	{
 		`plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options.SystemdCgroup`,
 		[]string{"plugins", "io.containerd.grpc.v1.cri", "containerd", "runtimes", "runc", "options", "SystemdCgroup"},
-		"请用 node.runtime.containerd.systemdCgroup（必须与 kubelet 的 cgroupDriver 一致）",
+		"use node.runtime.containerd.systemdCgroup (it must match kubelet's cgroupDriver)",
 	},
 	{
 		`plugins."io.containerd.grpc.v1.cri".sandbox_image`,
 		[]string{"plugins", "io.containerd.grpc.v1.cri", "sandbox_image"},
-		"由 BOM 的 pause 镜像决定；换镜像请用 images.components.pause",
+		"determined by the BOM pause image; use images.components.pause to change the image",
 	},
-	{`root`, []string{"root"}, "请用 node.runtime.containerd.root（路径逻辑依赖它）"},
-	{`version`, []string{"version"}, "固定为 2（containerd 配置 schema 版本）"},
+	{`root`, []string{"root"}, "use node.runtime.containerd.root (path logic depends on it)"},
+	{`version`, []string{"version"}, "fixed to 2 (containerd configuration schema version)"},
 }
 
 // validateContainerdConfigPatch 解析 TOML 补丁并拒绝保留键。
@@ -136,7 +136,7 @@ func validateContainerdConfigPatch(res *ValidationResult, p *field.Path, patch s
 			continue
 		}
 		res.Errors = append(res.Errors, field.Forbidden(p.Key(key.display),
-			"该键由 kphase 管理，不能通过 configPatch 覆盖："+key.reason))
+			"this key is managed by kphase and cannot be overridden via configPatch: "+key.reason))
 	}
 }
 
@@ -165,18 +165,18 @@ func nestedMapHas(m map[string]any, keys []string) bool {
 // 以及 kphase 的健康检查与 apiserver 的 exec 通道依赖的端口与地址。
 // 这些值不是“调优”，覆盖会直接拆掉安全基线或让 kphase 的接线失效。
 var reservedKubeletConfigPatch = map[string]string{
-	"authentication":           "固定为 x509 + webhook（安全基线）",
-	"authorization":            "固定为 Webhook（安全基线）",
-	"cgroupDriver":             "由 node.runtime 决定",
-	"clusterDomain":            "由 network.dnsDomain 决定",
-	"containerRuntimeEndpoint": "由 node.runtime 决定",
-	"healthzBindAddress":       "固定为 127.0.0.1（kphase 的健康检查走本机）",
-	"healthzPort":              "固定为 10248（kphase 的健康检查端口）",
-	"port":                     "固定为 10250（apiserver exec/logs/port-forward 通道）",
-	"readOnlyPort":             "固定为 0（关闭只读端口）",
-	"serverTLSBootstrap":       "固定为 true（kubelet serving 证书走 CSR，由 apiserver 的 --kubelet-certificate-authority 校验）",
-	"staticPodPath":            "固定为 /etc/kubernetes/manifests",
-	"staticPodURL":             "固定不设置（静态 Pod 只来自本机 manifests 目录）",
+	"authentication":           "fixed to x509 + webhook (security baseline)",
+	"authorization":            "fixed to Webhook (security baseline)",
+	"cgroupDriver":             "determined by node.runtime",
+	"clusterDomain":            "determined by network.dnsDomain",
+	"containerRuntimeEndpoint": "determined by node.runtime",
+	"healthzBindAddress":       "fixed to 127.0.0.1 (kphase health checks go through localhost)",
+	"healthzPort":              "fixed to 10248 (kphase health check port)",
+	"port":                     "fixed to 10250 (apiserver exec/logs/port-forward channel)",
+	"readOnlyPort":             "fixed to 0 (read-only port disabled)",
+	"serverTLSBootstrap":       "fixed to true (kubelet serving certificates are issued via CSR and verified by the apiserver --kubelet-certificate-authority)",
+	"staticPodPath":            "fixed to /etc/kubernetes/manifests",
+	"staticPodURL":             "fixed to unset (static pods come only from the local manifests directory)",
 }
 
 func validateKubelet(res *ValidationResult, c *Cluster, spec *field.Path) {
@@ -186,7 +186,7 @@ func validateKubelet(res *ValidationResult, c *Cluster, spec *field.Path) {
 		if reason := reservedKubeletConfigPatch[key]; reason != "" {
 			res.Errors = append(res.Errors, field.Forbidden(
 				patch.Key(key),
-				"该字段由 kphase 管理，不能通过 configPatch 覆盖："+reason))
+				"this field is managed by kphase and cannot be overridden via configPatch: "+reason))
 		}
 	}
 }

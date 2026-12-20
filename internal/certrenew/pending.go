@@ -38,7 +38,7 @@ func readPending(paths constants.Paths) ([]string, error) {
 	}
 	var p pendingFile
 	if err := jsonx.Unmarshal(data, &p); err != nil {
-		return nil, fmt.Errorf("解析证书待重启标记 %s 失败: %w", pendingPath(paths), err)
+		return nil, fmt.Errorf("failed to parse certificate pending-restart marker %s: %w", pendingPath(paths), err)
 	}
 	return p.Components, nil
 }

@@ -3,9 +3,9 @@ package render
 import (
 	"fmt"
 
-	"github.com/onmk613/kphase/internal/util/fsutil"
-
 	"sigs.k8s.io/yaml"
+
+	"github.com/onmk613/kphase/internal/util/fsutil"
 )
 
 // Object 是组件必须通过 apiserver 创建的集群级对象
@@ -65,15 +65,15 @@ func (o ClusterObject) Namespace() string { return o.NS }
 // 判断不稳定。先序列化再反序列化一次即可得到干净的声明式文档。
 func (o ClusterObject) Data() ([]byte, error) {
 	if o.Value == nil {
-		return nil, fmt.Errorf("render: %s 没有内容", o.Ref())
+		return nil, fmt.Errorf("render: %s has no content", o.Ref())
 	}
 	raw, err := yaml.Marshal(o.Value)
 	if err != nil {
-		return nil, fmt.Errorf("render: 序列化 %s 失败: %w", o.Ref(), err)
+		return nil, fmt.Errorf("render: failed to marshal %s: %w", o.Ref(), err)
 	}
 	var generic map[string]any
 	if err := yaml.Unmarshal(raw, &generic); err != nil {
-		return nil, fmt.Errorf("render: 归一化 %s 失败: %w", o.Ref(), err)
+		return nil, fmt.Errorf("render: failed to normalize %s: %w", o.Ref(), err)
 	}
 	delete(generic, "status")
 	if meta, ok := generic["metadata"].(map[string]any); ok {
@@ -81,7 +81,7 @@ func (o ClusterObject) Data() ([]byte, error) {
 	}
 	data, err := yaml.Marshal(generic)
 	if err != nil {
-		return nil, fmt.Errorf("render: 序列化 %s 失败: %w", o.Ref(), err)
+		return nil, fmt.Errorf("render: failed to marshal %s: %w", o.Ref(), err)
 	}
 	return fsutil.EnsureTrailingNewline(data), nil
 }

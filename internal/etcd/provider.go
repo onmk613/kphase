@@ -43,7 +43,7 @@ type Provider interface {
 // endpoints 与证书路径；与“本机成员”相关的判断一律为 false。
 func NewProvider(cluster *clusterconfig.Cluster, host *clusterconfig.Host, paths constants.Paths, localNodeName ...string) (Provider, error) {
 	if cluster == nil {
-		return nil, fmt.Errorf("etcd: 缺少集群配置，无法确定 etcd 形态")
+		return nil, fmt.Errorf("etcd: cluster configuration is missing; cannot determine the etcd form")
 	}
 	base := providerBase{cluster: cluster, host: host, paths: paths}
 	if len(localNodeName) > 0 {
@@ -136,7 +136,7 @@ func (b providerBase) clientConfig(form Form, endpoints []string, tls TLSFiles, 
 		}
 	}
 	if len(endpoints) == 0 {
-		return Config{}, fmt.Errorf("etcd: %s 形态没有可用的 endpoints：stacked 需要 master 角色，external 需要 controlPlane.etcd.external.endpoints", form)
+		return Config{}, fmt.Errorf("etcd: the %s form has no available endpoints: stacked requires the master role, external requires controlPlane.etcd.external.endpoints", form)
 	}
 	return Config{Endpoints: endpoints, TLS: tls}, nil
 }
@@ -231,7 +231,7 @@ func (p *unmanagedProvider) ClientConfig() (Config, error) {
 	ext := p.cluster.ControlPlane.Etcd.External
 	tls := TLSFiles{CAFile: ext.CAFile, CertFile: ext.CertFile, KeyFile: ext.KeyFile}
 	if tls.Empty() {
-		return Config{}, fmt.Errorf("etcd: external+unmanaged 需要 controlPlane.etcd.external.caFile/certFile/keyFile；如证书缺失，先由管理员把证书放到本机")
+		return Config{}, fmt.Errorf("etcd: external+unmanaged requires controlPlane.etcd.external.caFile/certFile/keyFile; if the certificates are missing, have an administrator place them on this host first")
 	}
 	return p.clientConfig(FormExternalUnmanaged, append([]string(nil), ext.Endpoints...), tls, false)
 }

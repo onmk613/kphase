@@ -139,9 +139,9 @@ func (o *GlobalOptions) LockForWrite() (*lock.Lock, error) {
 	lk, err := lock.Acquire(path)
 	if err != nil {
 		if errors.Is(err, lock.ErrBusy) {
-			return nil, fmt.Errorf("%w；请等另一个 init/join/node repair/cert renew/reset 结束后重试", err)
+			return nil, fmt.Errorf("%w; wait for the running init/join/node repair/cert renew/reset operation to finish and retry", err)
 		}
-		return nil, fmt.Errorf("获取写锁 %s 失败（目录不可写通常是权限问题：写命令需要 root）: %w", path, err)
+		return nil, fmt.Errorf("failed to acquire write lock %s (an unwritable directory usually means missing permissions; mutating commands require root): %w", path, err)
 	}
 	return lk, nil
 }

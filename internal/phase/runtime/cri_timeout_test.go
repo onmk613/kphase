@@ -19,7 +19,7 @@ func TestPhaseCRITimeoutNamesSocket(t *testing.T) {
 	installDir := filepath.Join(root, "usr", "local", "bin")
 	cluster := testCluster(t)
 	c := testPhaseContext(t, cluster, root, &recordingReporter{})
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	fp.statusErr = errors.New("dial unix /run/containerd/containerd.sock: connect: no such file or directory")
 	svc := newPhaseServices()
 
@@ -38,7 +38,7 @@ func TestPhaseCRITimeoutNamesSocket(t *testing.T) {
 		t.Fatal("CRI 无应答时应超时报错")
 	}
 	msg := err.Error()
-	for _, want := range []string{kphaseruntime.DefaultCRISocket, "应答", "journalctl", "/var/lib/containerd"} {
+	for _, want := range []string{kphaseruntime.DefaultCRISocket, "did not respond within", "journalctl", "/var/lib/containerd"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("超时错误应包含 %q: %v", want, msg)
 		}

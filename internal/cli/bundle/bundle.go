@@ -9,7 +9,7 @@ import (
 func New(opts *options.GlobalOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "bundle",
-		Short: "Offline Assets",
+		Short: "Manage offline artifact bundles",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()

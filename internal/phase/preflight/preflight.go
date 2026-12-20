@@ -57,11 +57,11 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 		lines = append(lines, fmt.Sprintf("[%s] %s: %s", r.Status, r.Name, msg))
 	}
 	if failed > 0 {
-		lines = append(lines, fmt.Sprintf("预检将失败：%d 项不通过，%d 项警告（修复后重新执行）", failed, warned))
+		lines = append(lines, fmt.Sprintf("preflight will fail: %d checks failed, %d warnings (fix them and rerun)", failed, warned))
 	} else if warned > 0 {
-		lines = append(lines, fmt.Sprintf("预检将通过，但有 %d 项警告", warned))
+		lines = append(lines, fmt.Sprintf("preflight will pass with %d warnings", warned))
 	} else {
-		lines = append(lines, fmt.Sprintf("预检将通过（%d 项检查）", len(results)))
+		lines = append(lines, fmt.Sprintf("preflight will pass (%d checks)", len(results)))
 	}
 	return lines, nil
 }
@@ -93,12 +93,12 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		}
 	}
 	if failed > 0 {
-		return fmt.Errorf("预检失败：%d 项不通过，%d 项警告（修复后重新执行）", failed, warned)
+		return fmt.Errorf("preflight failed: %d checks failed, %d warnings (fix them and rerun)", failed, warned)
 	}
 	if warned > 0 {
-		report.Warnf("预检通过，但有 %d 项警告", warned)
+		report.Warnf("preflight passed with %d warnings", warned)
 	} else {
-		report.Result(true, "预检通过（%d 项检查）", len(results))
+		report.Result(true, "preflight passed (%d checks)", len(results))
 	}
 	return nil
 }
@@ -110,10 +110,10 @@ func (p *Phase) collect(ctx context.Context, c *phase.Context) (*hostinit.Facts,
 	}
 	facts, err := hostinit.Collect(ctx, hostinit.NewCollector())
 	if err != nil {
-		return nil, fmt.Errorf("采集主机信息失败: %w", err)
+		return nil, fmt.Errorf("failed to collect host information: %w", err)
 	}
 	p.Facts = facts
-	c.Reporter().Debugf("主机信息：%s %s，内核 %s，cgroup %s，%d CPU，%s 内存",
+	c.Reporter().Debugf("host info: %s %s, kernel %s, cgroup %s, %d CPUs, %s memory",
 		facts.OSName, facts.OSVersion, facts.KernelVersion, facts.CgroupVersion,
 		facts.CPUs, hostinit.FormatBytes(facts.MemoryBytes))
 	return facts, nil
@@ -142,7 +142,7 @@ func remediation(r hostinit.Result) string {
 	if r.Remediation == "" {
 		return ""
 	}
-	return "（" + r.Remediation + "）"
+	return " (" + r.Remediation + ")"
 }
 
 // kubernetesMinor 从生效 BOM 的 Kubernetes 版本解析 minor 号。

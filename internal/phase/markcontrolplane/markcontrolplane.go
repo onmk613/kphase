@@ -57,7 +57,7 @@ func (p *Phase) client(c *phase.Context) (kubernetes.Interface, error) {
 	}
 	client, err := c.KubeClient()
 	if err != nil {
-		return nil, fmt.Errorf("mark-control-plane: %w（节点注册后才能打标签）", err)
+		return nil, fmt.Errorf("mark-control-plane: %w (node must register before it can be labeled)", err)
 	}
 	return client, nil
 }
@@ -66,7 +66,7 @@ func (p *Phase) client(c *phase.Context) (kubernetes.Interface, error) {
 func desiredLabels(c *phase.Context) (map[string]string, error) {
 	host, ok := c.Self()
 	if !ok {
-		return nil, fmt.Errorf("mark-control-plane: 无法确定本机在集群配置中的条目")
+		return nil, fmt.Errorf("mark-control-plane: cannot resolve this host in the cluster configuration")
 	}
 	out := map[string]string{}
 	if host.IsMaster() {
@@ -87,14 +87,14 @@ func desiredLabels(c *phase.Context) (map[string]string, error) {
 func desiredTaints(c *phase.Context) ([]corev1.Taint, error) {
 	host, ok := c.Self()
 	if !ok {
-		return nil, fmt.Errorf("mark-control-plane: 无法确定本机在集群配置中的条目")
+		return nil, fmt.Errorf("mark-control-plane: cannot resolve this host in the cluster configuration")
 	}
 	out := make([]corev1.Taint, 0, len(host.Taints))
 	seen := map[string]bool{}
 	for _, raw := range host.Taints {
 		taint, err := parseTaint(raw)
 		if err != nil {
-			return nil, fmt.Errorf("hosts[].taints 条目 %q: %w", raw, err)
+			return nil, fmt.Errorf("hosts[].taints entry %q: %w", raw, err)
 		}
 		id := taintIdentity(taint)
 		if seen[id] {
@@ -194,12 +194,12 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if err != nil {
 		if apierrors.IsForbidden(err) && strings.Contains(err.Error(), "not allowed to modify taints") {
 			// system:node 身份受 NodeRestriction 限制，不能修改自身 taints。
-			return fmt.Errorf("污点变更需要 admin 凭据（NodeRestriction 禁止 system:node 修改自身 taints）："+
-				"请用 --kubeconfig /etc/kubernetes/admin.conf 重新执行，或重新加入节点: %w", err)
+			return fmt.Errorf("taint changes require admin credentials (NodeRestriction forbids system:node from modifying its own taints): "+
+				"rerun with --kubeconfig /etc/kubernetes/admin.conf, or rejoin the node: %w", err)
 		}
-		return fmt.Errorf("更新节点 %s 的标签/污点: %w", c.NodeName(), err)
+		return fmt.Errorf("failed to update labels/taints for node %s: %w", c.NodeName(), err)
 	}
-	c.Reporter().Infof("已收敛节点 %s 的标签与污点", c.NodeName())
+	c.Reporter().Infof("node %s labels and taints converged", c.NodeName())
 	return nil
 }
 
@@ -268,12 +268,12 @@ func (p *Phase) waitRegistered(ctx context.Context, c *phase.Context, client kub
 			return true, nil
 		}
 		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
-			fatal = fmt.Errorf("读取节点 %s 被拒绝：%w（master 需要 admin.conf，worker 需要自己的 kubelet.conf）", name, err)
+			fatal = fmt.Errorf("access to node %s was denied: %w (a master needs admin.conf; a worker needs its own kubelet.conf)", name, err)
 			return true, nil
 		}
 		lastErr = err
 		if !logged {
-			c.Reporter().Infof("等待节点 %s 注册（最长 %s）", name, timeout)
+			c.Reporter().Infof("waiting for node %s to register (up to %s)", name, timeout)
 			logged = true
 		}
 		return false, err
@@ -287,5 +287,5 @@ func (p *Phase) waitRegistered(ctx context.Context, c *phase.Context, client kub
 	if ctx.Err() != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf("等待节点 %s 注册超时（%s）：最后一次错误 %v。请查看 `journalctl -u kubelet`，worker 还需确认 CSR 已批准（kubectl get csr）", name, timeout, lastErr)
+	return nil, fmt.Errorf("timed out waiting for node %s to register (%s): last error: %v. Check `journalctl -u kubelet`; on a worker, also confirm the CSR is approved (kubectl get csr)", name, timeout, lastErr)
 }

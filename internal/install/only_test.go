@@ -28,11 +28,11 @@ func TestSelectPhasesKeepsPlanOrder(t *testing.T) {
 func TestSelectPhasesRejectsUnknownAndEmpty(t *testing.T) {
 	planned := []string{"kubeconfig", "local-proxy"}
 	if _, err := selectPhases(planned, []string{"etcd"}); err == nil ||
-		!strings.Contains(err.Error(), "不在本机修复计划中") {
+		!strings.Contains(err.Error(), "not in this machine's repair plan") {
 		t.Fatalf("计划外的 phase 必须被拒绝并列出可用项，got %v", err)
 	}
 	if _, err := selectPhases(planned, []string{" ", ""}); err == nil ||
-		!strings.Contains(err.Error(), "至少需要一个 phase") {
+		!strings.Contains(err.Error(), "requires at least one phase name") {
 		t.Fatalf("空的 --only 必须报错，got %v", err)
 	}
 }
@@ -77,7 +77,7 @@ func TestDecideSyncOnlyRejectsPhaseOutsidePlan(t *testing.T) {
 	opts := repairOptions(t)
 	opts.Only = []string{"etcd"}
 	if _, err := Decide(context.Background(), opts); err == nil ||
-		!strings.Contains(err.Error(), "不在本机修复计划中") {
+		!strings.Contains(err.Error(), "not in this machine's repair plan") {
 		t.Fatalf("worker 上 --only etcd 必须被拒绝，got %v", err)
 	}
 }
@@ -152,7 +152,7 @@ func TestDecideOnlyRejectsRebindIdentity(t *testing.T) {
 	opts.RebindIdentity = true
 	opts.Only = []string{"local-proxy"}
 	if _, err := Decide(context.Background(), opts); err == nil ||
-		!strings.Contains(err.Error(), "--only 不能与 --rebind-identity") {
+		!strings.Contains(err.Error(), "--only cannot be combined with --rebind-identity") {
 		t.Fatalf("--only + --rebind-identity 必须在对节点做任何变更前拒绝，got %v", err)
 	}
 }

@@ -52,7 +52,7 @@ func TestEveryPathPayloadIsRelocatedUnderRoot(t *testing.T) {
 func TestRunRefusesPathPrefixWithRealApplier(t *testing.T) {
 	pc := testContext(t)
 	err := (&Phase{}).Run(context.Background(), pc)
-	if err == nil || !strings.Contains(err.Error(), "路径前缀") {
+	if err == nil || !strings.Contains(err.Error(), "path prefix") {
 		t.Fatalf("真实 applier + 路径前缀必须拒绝执行: %v", err)
 	}
 }

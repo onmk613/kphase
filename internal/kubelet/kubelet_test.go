@@ -17,7 +17,7 @@ import (
 )
 
 // clusterForTest 构造一个已填充默认值的两节点集群。
-func clusterForTest(mode string) *clusterconfig.Cluster {
+func clusterForTest() *clusterconfig.Cluster {
 	c := &clusterconfig.Cluster{}
 	c.Cluster.Hosts = []clusterconfig.Host{
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster, clusterconfig.RoleWorker}},
@@ -62,7 +62,7 @@ func TestUnitFileRequiresSpecAndPath(t *testing.T) {
 // TestRenderedKubeletConfigIsParseable 确认本包所断言的渲染流水线仍然产出
 // kubelet.config.k8s.io/v1beta1 文件。
 func TestRenderedKubeletConfigIsParseable(t *testing.T) {
-	rc := renderContextFor(t, clusterForTest("binary"), "m1")
+	rc := renderContextFor(t, clusterForTest(), "m1")
 	spec, err := render.Render(rc, render.DefaultBuilders()...)
 	if err != nil {
 		t.Fatalf("Render: %v", err)

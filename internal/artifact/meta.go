@@ -100,7 +100,7 @@ type ComponentEntry struct {
 func (f FileEntry) FileMode() (fs.FileMode, error) {
 	mode, err := parseFileMode(f.Mode)
 	if err != nil {
-		return 0, fmt.Errorf("artifact: 文件 %s 的模式 %q 非法: %w", f.Path, f.Mode, err)
+		return 0, fmt.Errorf("artifact: file %s has invalid mode %q: %w", f.Path, f.Mode, err)
 	}
 	return mode, nil
 }
@@ -111,14 +111,14 @@ func parseFileMode(s string) (fs.FileMode, error) {
 		return 0o644, nil
 	}
 	if len(s) < 3 || len(s) > 4 {
-		return 0, fmt.Errorf("需要 3–4 位八进制数字")
+		return 0, fmt.Errorf("must be 3-4 octal digits")
 	}
 	n, err := strconv.ParseUint(s, 8, 32)
 	if err != nil {
-		return 0, fmt.Errorf("不是八进制数字")
+		return 0, fmt.Errorf("not a valid octal number")
 	}
 	if n > 0o777 {
-		return 0, fmt.Errorf("超过 0777")
+		return 0, fmt.Errorf("exceeds 0777")
 	}
 	return fs.FileMode(n).Perm(), nil
 }
@@ -182,45 +182,45 @@ func normalizeImages(in []ImageEntry) []ImageEntry {
 // Validate 校验 meta.json 的不变量。
 func (m *Meta) Validate() error {
 	if m == nil {
-		return fmt.Errorf("artifact: meta 为空")
+		return fmt.Errorf("artifact: meta is empty")
 	}
 	if m.FormatVersion != FormatVersion {
-		return fmt.Errorf("artifact: 不支持的物料格式版本 %d，本版本只支持 %d（旧包必须重新打包）", m.FormatVersion, FormatVersion)
+		return fmt.Errorf("artifact: unsupported artifact format version %d (this version supports only %d; old artifacts must be repacked)", m.FormatVersion, FormatVersion)
 	}
 	if m.Release == "" {
-		return fmt.Errorf("artifact: meta 缺少 release")
+		return fmt.Errorf("artifact: meta is missing release")
 	}
 	rel, err := bom.ParseRelease(m.Release)
 	if err != nil {
-		return fmt.Errorf("artifact: meta release 非法: %w", err)
+		return fmt.Errorf("artifact: invalid meta release: %w", err)
 	}
 	if m.Kubernetes == "" {
-		return fmt.Errorf("artifact: meta 缺少 kubernetes")
+		return fmt.Errorf("artifact: meta is missing kubernetes")
 	}
 	if m.Kubernetes != rel.Kubernetes {
-		return fmt.Errorf("artifact: meta release=%s 对应 Kubernetes=%s，但 meta 的 Kubernetes 声明为 %s",
+		return fmt.Errorf("artifact: meta release=%s corresponds to Kubernetes=%s, but meta declares Kubernetes=%s",
 			m.Release, rel.Kubernetes, m.Kubernetes)
 	}
 	if m.OS == "" || m.Arch == "" {
-		return fmt.Errorf("artifact: meta 缺少 os/arch")
+		return fmt.Errorf("artifact: meta is missing os/arch")
 	}
 	seen := make(map[string]bool, len(m.Files))
 	for _, f := range m.Files {
 		if f.Path == "" {
-			return fmt.Errorf("artifact: meta 中存在空路径条目")
+			return fmt.Errorf("artifact: meta contains an entry with an empty path")
 		}
 		if err := ValidateBundlePath(f.Path); err != nil {
-			return fmt.Errorf("artifact: meta 条目 %q: %w", f.Path, err)
+			return fmt.Errorf("artifact: meta entry %q: %w", f.Path, err)
 		}
 		if IsReservedPath(f.Path) {
-			return fmt.Errorf("artifact: meta 条目 %q 是格式自带文件，不能出现在 files 里", f.Path)
+			return fmt.Errorf("artifact: meta entry %q is reserved by the format and cannot appear in files", f.Path)
 		}
 		if f.Size < 0 {
-			return fmt.Errorf("artifact: 文件 %s 的大小为负数", f.Path)
+			return fmt.Errorf("artifact: file %s has a negative size", f.Path)
 		}
 		if f.SHA256 != "" {
 			if _, err := NormalizeDigest(f.SHA256); err != nil {
-				return fmt.Errorf("artifact: 文件 %s 的 sha256 %q 非法: %w", f.Path, f.SHA256, err)
+				return fmt.Errorf("artifact: file %s has invalid sha256 %q: %w", f.Path, f.SHA256, err)
 			}
 		}
 		// 权限规则只有一份：Validate 与解包/校验都走 FileMode。
@@ -228,23 +228,23 @@ func (m *Meta) Validate() error {
 			return err
 		}
 		if seen[f.Path] {
-			return fmt.Errorf("artifact: meta 中存在重复路径 %q", f.Path)
+			return fmt.Errorf("artifact: meta contains duplicate path %q", f.Path)
 		}
 		seen[f.Path] = true
 	}
 	for _, img := range m.Images {
 		if img.Reference == "" {
-			return fmt.Errorf("artifact: 存在镜像引用为空的条目")
+			return fmt.Errorf("artifact: an image entry has an empty reference")
 		}
 		if img.Digest != "" {
 			if _, err := NormalizeDigest(img.Digest); err != nil {
-				return fmt.Errorf("artifact: 镜像 %s 的摘要 %q 非法: %w", img.Reference, img.Digest, err)
+				return fmt.Errorf("artifact: image %s has invalid digest %q: %w", img.Reference, img.Digest, err)
 			}
 		}
 	}
 	for _, c := range m.Components {
 		if c.Name == "" {
-			return fmt.Errorf("artifact: 存在没有名字的组件条目")
+			return fmt.Errorf("artifact: a component entry has no name")
 		}
 	}
 	return nil
@@ -277,16 +277,16 @@ func (m *Meta) buildIndex() {
 // CheckPlatform 校验物料声明的目标 OS/架构是否与当前节点一致。
 func (m *Meta) CheckPlatform(goos, goarch string) error {
 	if m == nil {
-		return fmt.Errorf("artifact: meta 为空")
+		return fmt.Errorf("artifact: meta is empty")
 	}
 	if m.OS == "" || m.Arch == "" {
-		return fmt.Errorf("artifact: 物料 meta 缺少 os/arch")
+		return fmt.Errorf("artifact: meta is missing os/arch")
 	}
 	if m.OS != goos {
-		return fmt.Errorf("artifact: 物料目标 OS 是 %s，当前节点是 %s", m.OS, goos)
+		return fmt.Errorf("artifact: the artifact targets OS %s, but the current node is %s", m.OS, goos)
 	}
 	if m.Arch != goarch {
-		return fmt.Errorf("artifact: 物料目标架构是 %s，当前节点是 %s；请使用对应架构的物料", m.Arch, goarch)
+		return fmt.Errorf("artifact: the artifact targets architecture %s, but the current node is %s; use an artifact built for this architecture", m.Arch, goarch)
 	}
 	return nil
 }
@@ -317,11 +317,11 @@ func LoadMeta(dir string) (*Meta, error) {
 func LoadMetaFile(p string) (*Meta, error) {
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 读取 %s 失败: %w", p, err)
+		return nil, fmt.Errorf("artifact: failed to read %s: %w", p, err)
 	}
 	m, err := ParseMeta(data)
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 解析 %s 失败: %w", p, err)
+		return nil, fmt.Errorf("artifact: failed to parse %s: %w", p, err)
 	}
 	return m, nil
 }
@@ -331,7 +331,7 @@ func LoadMetaFile(p string) (*Meta, error) {
 // 带未知字段的清单意味着它来自另一个版本的打包器，不能猜它的含义。
 func ParseMeta(data []byte) (*Meta, error) {
 	if len(data) > maxMetaSize {
-		return nil, fmt.Errorf("artifact: meta.json 超过 %d 字节上限", maxMetaSize)
+		return nil, fmt.Errorf("artifact: meta.json exceeds the %d-byte limit", maxMetaSize)
 	}
 	var m Meta
 	if err := jsonx.UnmarshalStrict(data, &m); err != nil {
@@ -351,12 +351,12 @@ func decodeError(err error) error {
 	var sem *jsonx.SemanticError
 	switch {
 	case errors.As(err, &syntax):
-		return fmt.Errorf("不是合法 JSON（偏移 %d）: %w", syntax.ByteOffset, err)
+		return fmt.Errorf("not valid JSON (at offset %d): %w", syntax.ByteOffset, err)
 	case errors.As(err, &sem):
 		if errors.Is(sem, jsonx.ErrUnknownName) {
 			return fmt.Errorf("unknown field %s: %w", sem.JSONPointer, err)
 		}
-		return fmt.Errorf("字段 %s 的类型不对: %w", sem.JSONPointer, err)
+		return fmt.Errorf("field %s has the wrong type: %w", sem.JSONPointer, err)
 	}
 	return err
 }
@@ -364,7 +364,7 @@ func decodeError(err error) error {
 // MarshalMeta 确定性地校验并序列化 meta.json。
 func MarshalMeta(m *Meta) ([]byte, error) {
 	if m == nil {
-		return nil, fmt.Errorf("artifact: meta 为空")
+		return nil, fmt.Errorf("artifact: meta is empty")
 	}
 	clone := *m
 	clone.Normalize()
@@ -379,7 +379,7 @@ func MarshalMeta(m *Meta) ([]byte, error) {
 	}
 	data, err := jsonx.MarshalIndent(&clone)
 	if err != nil {
-		return nil, fmt.Errorf("artifact: 序列化 meta 失败: %w", err)
+		return nil, fmt.Errorf("artifact: failed to serialize meta: %w", err)
 	}
 	return append(data, '\n'), nil
 }
@@ -390,10 +390,10 @@ func NormalizeDigest(sum string) (string, error) {
 	s := strings.ToLower(strings.TrimSpace(sum))
 	s = strings.TrimPrefix(s, "sha256:")
 	if len(s) != 64 {
-		return "", fmt.Errorf("摘要 %q 不是 sha256（需要 64 位十六进制）", sum)
+		return "", fmt.Errorf("digest %q is not a sha256 digest (expected 64 hex characters)", sum)
 	}
 	if _, err := hex.DecodeString(s); err != nil {
-		return "", fmt.Errorf("摘要 %q 不是合法十六进制: %w", sum, err)
+		return "", fmt.Errorf("digest %q is not valid hex: %w", sum, err)
 	}
 	return "sha256:" + s, nil
 }

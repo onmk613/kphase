@@ -12,16 +12,18 @@ import (
 	"github.com/onmk613/kphase/internal/etcdbackup"
 )
 
-const createLong = `在本机堆叠 etcd 成员上创建快照（通过 127.0.0.1:2379 流式拉取），
-随后立即用 etcdutl 校验，并在快照旁边写出 <file>.meta.json（clusterID、成员、revision、hash）。
+const createLong = `Create a snapshot on the local stacked etcd member (streamed from 127.0.0.1:2379),
+then immediately verify it with etcdutl and write <file>.meta.json next to it
+(clusterID, member, revision, hash).
 
-必须在堆叠 etcd 的 master 上执行；external etcd 请用它自己的备份机制。
-已有同名快照不会被覆盖。快照包含集群全部数据（含 Secret），请存放到外部存储。`
+Must be run on a master with stacked etcd; for external etcd, use its own backup mechanism.
+An existing snapshot with the same name is never overwritten. The snapshot contains all cluster
+data (including Secrets); store it on external storage.`
 
 func newCreateCmd(opts *options.GlobalOptions, deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create <file>",
-		Short: "创建本机堆叠 etcd 的快照",
+		Short: "Create a snapshot of the local stacked etcd member",
 		Long:  createLong,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -84,9 +86,9 @@ func printCreate(cmd *cobra.Command, opts *options.GlobalOptions, res *etcdbacku
 		if res.DryRun {
 			return printPlan(w, res.Plan)
 		}
-		state := "是"
+		state := "yes"
 		if !res.Verified {
-			state = "否"
+			state = "no"
 		}
 		_, _ = fmt.Fprint(w, term.KeyValuesOrdered([]term.KeyValue{
 			{Key: "file", Value: res.File},

@@ -25,7 +25,7 @@ func TestBinaryApplyRollsBackUnitOnUnhealthy(t *testing.T) {
 	if err == nil {
 		t.Fatal("健康检查失败必须返回错误")
 	}
-	if !strings.Contains(err.Error(), "回滚") {
+	if !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("错误信息应说明已回滚: %v", err)
 	}
 	restored, _ := os.ReadFile(target)

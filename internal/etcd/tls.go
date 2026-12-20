@@ -40,7 +40,7 @@ func (t TLSFiles) Validate() error {
 		missing = append(missing, "keyFile")
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("etcd TLS 配置不完整，缺少 %v：三件套（CA、客户端证书、私钥）必须同时提供", missing)
+		return fmt.Errorf("etcd TLS configuration is incomplete, missing %v: all three (CA, client certificate, private key) must be provided together", missing)
 	}
 	return nil
 }
@@ -58,16 +58,16 @@ func TLSConfig(files TLSFiles) (*tls.Config, error) {
 	}
 	cert, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
 	if err != nil {
-		return nil, fmt.Errorf("读取 etcd 客户端证书（%s / %s）失败：%w；确认 certs phase 已在本机完成",
+		return nil, fmt.Errorf("failed to load etcd client certificate (%s / %s): %w; verify the certs phase has completed on this host",
 			files.CertFile, files.KeyFile, err)
 	}
 	caData, err := os.ReadFile(files.CAFile)
 	if err != nil {
-		return nil, fmt.Errorf("读取 etcd CA（%s）失败：%w；确认 certs phase 已在本机完成", files.CAFile, err)
+		return nil, fmt.Errorf("failed to read etcd CA (%s): %w; verify the certs phase has completed on this host", files.CAFile, err)
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caData) {
-		return nil, fmt.Errorf("解析 etcd CA %s 失败：文件里没有可用的 PEM 证书", files.CAFile)
+		return nil, fmt.Errorf("failed to parse etcd CA %s: the file contains no usable PEM certificate", files.CAFile)
 	}
 	cfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},

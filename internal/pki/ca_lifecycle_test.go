@@ -79,7 +79,7 @@ func TestIssueClampsLeafToCAExpiry(t *testing.T) {
 	if !issued.Cert.NotAfter.Equal(ca.Cert.NotAfter) {
 		t.Fatalf("NotAfter = %s，期望钳制到 CA 到期时间 %s", issued.Cert.NotAfter, ca.Cert.NotAfter)
 	}
-	if len(issued.Warnings) != 1 || !strings.Contains(issued.Warnings[0], "kube-apiserver") || !strings.Contains(issued.Warnings[0], "钳制") {
+	if len(issued.Warnings) != 1 || !strings.Contains(issued.Warnings[0], "kube-apiserver") || !strings.Contains(issued.Warnings[0], "clamped") {
 		t.Fatalf("钳制必须附带一条说明证书与原因的告警，实际 %v", issued.Warnings)
 	}
 	issued, err = ca.Issue(CertConfig{

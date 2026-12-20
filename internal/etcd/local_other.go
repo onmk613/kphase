@@ -14,7 +14,7 @@ type unsupportedLocalOps struct{}
 
 // PrepareDir 实现 LocalOps。
 func (unsupportedLocalOps) PrepareDir(path string, _ os.FileMode) error {
-	return fmt.Errorf("当前平台不支持准备 etcd 数据目录（%s）：数据目录操作只在 linux 目标上生效", path)
+	return fmt.Errorf("this platform does not support preparing the etcd data directory (%s): data directory operations only work on linux targets", path)
 }
 
 // Exists 实现 LocalOps。
@@ -22,7 +22,7 @@ func (unsupportedLocalOps) Exists(string) bool { return false }
 
 // RemoveDir 实现 LocalOps。
 func (unsupportedLocalOps) RemoveDir(path string) error {
-	return fmt.Errorf("当前平台不支持删除 etcd 数据目录（%s）：数据目录操作只在 linux 目标上生效", path)
+	return fmt.Errorf("this platform does not support removing the etcd data directory (%s): data directory operations only work on linux targets", path)
 }
 
 func defaultLocalOps() LocalOps { return unsupportedLocalOps{} }

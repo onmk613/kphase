@@ -54,7 +54,7 @@ func TestPhaseFreshNodeCheckRunCheck(t *testing.T) {
 	cluster := testCluster(t)
 	report := &recordingReporter{}
 	c := testPhaseContext(t, cluster, root, report)
-	fp := newFakeProvider(cluster, root, installDir)
+	fp := newFakeProvider(root, installDir)
 	svc := newPhaseServices() // 尚未启动 / not started yet
 
 	p := &Phase{
@@ -100,8 +100,8 @@ func TestPhaseRecordsConfigDecision(t *testing.T) {
 		decision kphaseruntime.ConfigDecision
 		wantMsg  string
 	}{
-		{kphaseruntime.DecisionRestart, "重启"},
-		{kphaseruntime.DecisionReload, "热加载"},
+		{kphaseruntime.DecisionRestart, "restart required"},
+		{kphaseruntime.DecisionReload, "hot reload"},
 		{kphaseruntime.DecisionNone, ""},
 	}
 	for _, tc := range cases {
@@ -112,7 +112,7 @@ func TestPhaseRecordsConfigDecision(t *testing.T) {
 			cluster := testCluster(t)
 			report := &recordingReporter{}
 			c := testPhaseContext(t, cluster, root, report)
-			fp := newFakeProvider(cluster, root, installDir)
+			fp := newFakeProvider(root, installDir)
 			fp.decision = tc.decision
 			svc := newPhaseServices()
 

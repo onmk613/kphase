@@ -26,7 +26,7 @@ func Quorum(n int) int {
 // ErrMemberConflict 表示集群里已有同名成员、但 peer URL 与本机不一致：
 // 通常是节点换了地址后重装。此时不能当作“已经是成员”跳过 AddLearner，
 // 否则本机会以新成员 ID 启动却与集群里的旧同名成员冲突，join 永远失败。
-var ErrMemberConflict = errors.New("etcd: 集群里已有同名成员，但 peer URL 与本机不一致")
+var ErrMemberConflict = errors.New("etcd: a member with the same name exists but its peer URL does not match this host")
 
 // FindMember 按名字或 peer URL 查找成员。
 // learner 刚加入、还没上报名字时 Name 为空，因此 peer URL 也是匹配条件。
@@ -43,8 +43,8 @@ func FindMember(members []Member, name string, peerURLs []string) (Member, bool,
 			if len(peerURLs) == 0 || len(m.PeerURLs) == 0 || m.HasPeerURL(peerURLs[0]) {
 				return m, true, nil
 			}
-			return Member{}, false, fmt.Errorf("%w：集群成员 %s（id %x）的 peer URL 是 %s，本机是 %s；"+
-				"请先在任一 master 上执行 `etcdctl member remove %x`（带集群证书），再重新执行 join",
+			return Member{}, false, fmt.Errorf("%w: cluster member %s (id %x) has peer URL %s, but this host has %s; "+
+				"first run `etcdctl member remove %x` on any master (with cluster certificates), then rerun join",
 				ErrMemberConflict, name, m.ID, m.PeerURL(), peerURLs[0], m.ID)
 		}
 	}
@@ -93,7 +93,7 @@ func InitialCluster(members []Member, localName, localPeerURL string) ([]string,
 	for _, m := range members {
 		peer := m.PeerURL()
 		if peer == "" {
-			return nil, fmt.Errorf("成员 %x 没有 peer URL，无法生成 --initial-cluster；先执行 `etcdctl member list` 检查集群状态", m.ID)
+			return nil, fmt.Errorf("member %x has no peer URL; cannot build --initial-cluster; run `etcdctl member list` to check cluster state", m.ID)
 		}
 		name := m.Name
 		if localPeerURL != "" && m.HasPeerURL(localPeerURL) {
@@ -110,7 +110,7 @@ func InitialCluster(members []Member, localName, localPeerURL string) ([]string,
 		out = append(out, name+"="+peer)
 	}
 	if !found {
-		return nil, fmt.Errorf("集群成员里没有 peer URL 为 %s 的成员：先执行 `etcdctl member add`，或确认本机地址与集群配置一致", localPeerURL)
+		return nil, fmt.Errorf("no cluster member has peer URL %s: run `etcdctl member add` first, or check that this host's address matches the cluster configuration", localPeerURL)
 	}
 	sort.Strings(out)
 	return out, nil

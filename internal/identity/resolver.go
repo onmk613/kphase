@@ -106,7 +106,7 @@ func (r *Resolver) Resolve(cfg *clusterconfig.Cluster, override string, force bo
 // warnings 是读取 node.yaml 时产生的非致命提示。
 func (r *Resolver) ResolveWithInstalled(cfg *clusterconfig.Cluster, override string, force bool, installed *clusterconfig.NodeConfig, warnings []string) (*Result, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("集群配置为空，无法识别本机身份")
+		return nil, fmt.Errorf("cluster configuration is empty; cannot determine this machine's identity")
 	}
 	interfaces, err := r.interfaces()
 	if err != nil {
@@ -131,7 +131,7 @@ func (r *Resolver) ResolveWithInstalled(cfg *clusterconfig.Cluster, override str
 func (r *Resolver) resolveOverride(cfg *clusterconfig.Cluster, override string, force bool, interfaces []Interface, installed *clusterconfig.NodeConfig, warnings []string) (*Result, error) {
 	host, ok := cfg.Cluster.Hosts.FindHost(override)
 	if !ok {
-		return nil, fmt.Errorf("配置中没有名为 %q 的节点；可用节点: %s",
+		return nil, fmt.Errorf("no node named %q in configuration; available nodes: %s",
 			override, strings.Join(cfg.Cluster.Hosts.SortedNames(), ", "))
 	}
 	res := &Result{Host: host, Address: normalizeAddress(host.Address)}
@@ -140,14 +140,14 @@ func (r *Resolver) resolveOverride(cfg *clusterconfig.Cluster, override string, 
 	if !containsAddress(local, host.AllAddresses()) {
 		if !force {
 			return nil, fmt.Errorf(
-				"节点 %q 的地址(%s)不在本机网卡上；本机地址: %s。\n"+
-					"若这是 NAT 场景（节点自报地址与网卡地址不同），请加 --allow-address-mismatch 继续；"+
-					"若节点名写错了，请核对配置中的节点列表",
+				"node %q has address (%s) that is not on any local network interface; local addresses: %s.\n"+
+					"If this is a NAT setup (the node's declared address differs from its interface address), add --allow-address-mismatch to continue; "+
+					"if the node name is wrong, check the node list in the configuration",
 				override, strings.Join(hostAddressStrings(host), ", "),
 				joinOrNone(stringsx.DedupSorted(local)))
 		}
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"节点 %q 的地址(%s)不在本机网卡上，已因 --allow-address-mismatch 继续（NAT 场景）",
+			"node %q has address (%s) that is not on any local network interface; continuing because of --allow-address-mismatch (NAT setup)",
 			override, strings.Join(hostAddressStrings(host), ", ")))
 	}
 
@@ -160,7 +160,7 @@ func (r *Resolver) resolveOverride(cfg *clusterconfig.Cluster, override string, 
 		}
 		if installedConfig != host.Name {
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"本机已安装为节点 %q，但 --node 指定了 %q；安装时会覆盖本机身份文件",
+				"this machine is already installed as node %q, but --node specifies %q; installation will overwrite the local identity file",
 				installedConfig, host.Name))
 		}
 	}
@@ -177,8 +177,8 @@ func (r *Resolver) resolveInstalled(cfg *clusterconfig.Cluster, installed *clust
 	host, ok := cfg.Cluster.Hosts.FindHost(configName)
 	if !ok {
 		return nil, fmt.Errorf(
-			"本机身份文件 %s 声明的节点 %q 不在当前配置中；本机不是该集群的成员，"+
-				"或使用了错误的 cluster.yaml（确认后执行 kphase reset 清除本机身份，或用 --node <节点名> 指定）",
+			"local identity file %s declares node %q, which is not in the current configuration; this machine is not a member of this cluster, "+
+				"or the wrong cluster.yaml is in use (after confirming, run kphase reset to clear the local identity, or specify the node with --node <node-name>)",
 			path, configName)
 	}
 
@@ -190,7 +190,7 @@ func (r *Resolver) resolveInstalled(cfg *clusterconfig.Cluster, installed *clust
 	}
 	if installed.Address != "" && normalizeAddress(installed.Address) != normalizeAddress(host.Address) {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"节点 %q 的地址已从 %s 变为 %s，安装时将按配置更新本机身份",
+			"address of node %q changed from %s to %s; installation will update the local identity to match the configuration",
 			host.Name, installed.Address, host.Address))
 	}
 	r.fillNodeName(host, res)
@@ -210,7 +210,7 @@ func (r *Resolver) loadInstalledNodeConfig() (*clusterconfig.NodeConfig, []strin
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, []string{fmt.Sprintf("读取本机身份文件 %s 失败，忽略该文件: %v", path, err)}
+		return nil, []string{fmt.Sprintf("failed to read local identity file %s; ignoring it: %v", path, err)}
 	}
 	return n, nil
 }
@@ -245,7 +245,7 @@ func (r *Resolver) resolveByInterface(cfg *clusterconfig.Cluster, warnings []str
 			continue
 		}
 		if len(names) > 1 {
-			conflicts = append(conflicts, fmt.Sprintf("%s 同时被节点 %s 声明", addr, strings.Join(names, "、")))
+			conflicts = append(conflicts, fmt.Sprintf("%s is declared by multiple nodes: %s", addr, strings.Join(names, ", ")))
 			continue
 		}
 		host, _ := hosts.FindHost(names[0])
@@ -281,8 +281,8 @@ func (r *Resolver) resolveByInterface(cfg *clusterconfig.Cluster, warnings []str
 				addrs = append(addrs, c.address)
 			}
 			res.Warnings = append(res.Warnings,
-				fmt.Sprintf("本机在节点 %s 上匹配到多个声明地址（%s），已选择 %s（address 优先）",
-					m.host.Name, strings.Join(addrs, "、"), m.address))
+				fmt.Sprintf("%s has multiple declared addresses (%s) matching this machine; choosing %s (address takes precedence)",
+					m.host.Name, strings.Join(addrs, ", "), m.address))
 		}
 		r.fillNodeName(m.host, res)
 		return res, nil
@@ -293,24 +293,24 @@ func (r *Resolver) resolveByInterface(cfg *clusterconfig.Cluster, warnings []str
 			for _, m := range ms {
 				addrs = append(addrs, m.address)
 			}
-			names = append(names, fmt.Sprintf("%s(%s)", name, strings.Join(addrs, "、")))
+			names = append(names, fmt.Sprintf("%s(%s)", name, strings.Join(addrs, ", ")))
 		}
 		sort.Strings(names)
 		return nil, fmt.Errorf(
-			"本机地址同时匹配到配置中的多个节点: %s。\n"+
-				"配置存在冲突（同一地址被多个节点声明），或本机网卡上存在多余的集群地址；"+
-				"请修正 cluster.yaml 中的 hosts 地址，或用 --node <节点名> 明确指定本机身份",
-			strings.Join(names, "、"))
+			"local addresses match multiple nodes in the configuration: %s.\n"+
+				"The configuration has a conflict (the same address is declared by multiple nodes), or there are extra cluster addresses on the local interfaces; "+
+				"fix the hosts addresses in cluster.yaml, or specify this machine's identity explicitly with --node <node-name>",
+			strings.Join(names, ", "))
 	case len(conflicts) > 0:
 		return nil, fmt.Errorf(
-			"无法确定本机身份: 本机地址与配置冲突（%s）。\n"+
-				"请修正 cluster.yaml 中的 hosts 地址冲突，或用 --node <节点名> 明确指定本机身份",
-			strings.Join(conflicts, "；"))
+			"cannot determine local identity: local addresses conflict with the configuration (%s).\n"+
+				"fix the hosts address conflict in cluster.yaml, or specify this machine's identity explicitly with --node <node-name>",
+			strings.Join(conflicts, "; "))
 	default:
 		return nil, fmt.Errorf(
-			"无法根据网卡确定本机身份: 本机候选地址: %s；配置中的地址: %s。\n"+
-				"请确认本机地址已写入 cluster.yaml 的 hosts（NAT 场景写 matchAddresses），"+
-				"或用 --node <节点名> 明确指定本机身份",
+			"cannot determine local identity from interfaces: local candidate addresses: %s; configured addresses: %s.\n"+
+				"Make sure the local addresses are listed in cluster.yaml hosts (use matchAddresses for NAT), "+
+				"or specify this machine's identity explicitly with --node <node-name>",
 			joinOrNone(candidateAddresses(interfaces, excluded)),
 			joinOrNone(stringsx.DedupSorted(configuredAddresses(cfg))))
 	}
@@ -319,7 +319,7 @@ func (r *Resolver) resolveByInterface(cfg *clusterconfig.Cluster, warnings []str
 func (r *Resolver) interfaces() ([]Interface, error) {
 	ifaces, err := r.lister()()
 	if err != nil {
-		return nil, fmt.Errorf("枚举本机网卡失败: %w", err)
+		return nil, fmt.Errorf("failed to enumerate local network interfaces: %w", err)
 	}
 	return ifaces, nil
 }
@@ -482,7 +482,7 @@ func hostAddressStrings(h *clusterconfig.Host) []string {
 
 func joinOrNone(items []string) string {
 	if len(items) == 0 {
-		return "（无）"
+		return "(none)"
 	}
 	return strings.Join(items, ", ")
 }
@@ -499,14 +499,14 @@ func DefaultWorkerHost(cfg *clusterconfig.Cluster) (*clusterconfig.Host, error) 
 	}
 	hostname, err := Hostname()
 	if err != nil {
-		return nil, fmt.Errorf("无法确定默认 worker NodeName：%w；请用 --name/--address 指定", err)
+		return nil, fmt.Errorf("cannot determine default worker NodeName: %w; specify it with --name/--address", err)
 	}
 	return defaultWorkerHost(cfg, ifaces, hostname)
 }
 
 func defaultWorkerHost(cfg *clusterconfig.Cluster, ifaces []Interface, hostname string) (*clusterconfig.Host, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("集群配置为空，无法生成默认 worker 身份")
+		return nil, fmt.Errorf("cluster configuration is empty; cannot generate default worker identity")
 	}
 	candidates := candidateAddresses(ifaces, excludedAddressSets(cfg))
 	owners := addressOwners(cfg.Cluster.Hosts)
@@ -516,14 +516,14 @@ func defaultWorkerHost(cfg *clusterconfig.Cluster, ifaces []Interface, hostname 
 		}
 	}
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("无法确定默认 worker 地址：没有可用的本机地址，请用 --name 与 --address 指定")
+		return nil, fmt.Errorf("cannot determine default worker address: no usable local addresses; specify them with --name and --address")
 	}
 	name := strings.TrimSpace(hostname)
 	if name == "" {
-		return nil, fmt.Errorf("本机 hostname 为空，无法生成默认 worker 身份；请用 --name/--address 指定")
+		return nil, fmt.Errorf("local hostname is empty; cannot generate default worker identity; specify one with --name/--address")
 	}
 	if _, exists := cfg.Cluster.Hosts.FindHost(name); exists {
-		return nil, fmt.Errorf("默认 worker 名 %q 已在 cluster.hosts 中但本机地址未与之匹配；请用 --name/--address 明确指定", name)
+		return nil, fmt.Errorf("default worker name %q is already in cluster.hosts but no local address matches it; specify it explicitly with --name/--address", name)
 	}
 	return &clusterconfig.Host{Name: name, Address: candidates[0], Roles: []clusterconfig.Role{clusterconfig.RoleWorker}}, nil
 }

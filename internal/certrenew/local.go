@@ -53,13 +53,13 @@ func loadCAs(paths constants.Paths) ([]caRef, error) {
 		}
 		ca, err := pki.LoadCA(certPath, keyPath)
 		if err != nil {
-			return nil, fmt.Errorf("读取 CA %s 失败: %w", certPath, err)
+			return nil, fmt.Errorf("failed to read CA %s: %w", certPath, err)
 		}
 		out = append(out, caRef{Name: a.CN(), CertPath: certPath, CA: ca})
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("本机没有 CA 私钥（%s 不存在），无法续期；"+
-			"worker 的客户端证书由 TLS bootstrap 自动轮换，服务端证书由 master 签发", paths.PKI())
+		return nil, fmt.Errorf("no CA private key on this host (%s does not exist); cannot renew. "+
+			"Worker client certificates are rotated automatically by TLS bootstrap, and server certificates are issued by the master", paths.PKI())
 	}
 	return out, nil
 }
@@ -86,9 +86,9 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 		report.CAFingerprints[ca.Name] = before[ca.Name]
 	}
 	report.Notes = append(report.Notes,
-		"CA 与 ServiceAccount 密钥不轮换（V1 不支持 CA 轮换）：续期前后 CA 指纹必须一致",
-		"kubelet 客户端证书（TLS bootstrap）与 kubelet serving 证书由 kubelet 自动轮换，不在此处理",
-		"kubeconfig 引用证书文件而不是内嵌，因此续期不需要重写 kubeconfig",
+		"CA and ServiceAccount keys are not rotated (CA rotation is not supported in V1): CA fingerprints must match before and after renewal",
+		"kubelet client certificates (TLS bootstrap) and kubelet serving certificates are rotated automatically by kubelet and are not handled here",
+		"kubeconfigs reference certificate files instead of embedding them, so renewal does not require rewriting kubeconfigs",
 	)
 
 	// 证书选择：未点名时处理全部证书（各角色按存在性自然过滤），
@@ -97,7 +97,7 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 	for _, name := range opts.CertIDs {
 		leaf, ok := pki.DefaultCatalogue.FindLeaf(name)
 		if !ok {
-			return nil, fmt.Errorf("未知证书 %q；可选：%s", name, certNames())
+			return nil, fmt.Errorf("unknown certificate %q; available: %s", name, certNames())
 		}
 		selected[leaf.ID] = true
 	}
@@ -113,7 +113,7 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 		restart[component] = true
 	}
 	if len(pending) > 0 {
-		report.Notes = append(report.Notes, fmt.Sprintf("发现上次未完成的组件重启：%s（本次会重试）", strings.Join(pending, "、")))
+		report.Notes = append(report.Notes, fmt.Sprintf("found component restarts left pending from a previous run: %s (will retry now)", strings.Join(pending, ", ")))
 	}
 	for _, spec := range pki.DefaultCatalogue.AllLeaves() {
 		if len(selected) > 0 && !selected[spec.ID] {
@@ -128,7 +128,7 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 	for _, ca := range cas {
 		if after := fingerprintOfCertFile(ca.CertPath); after != before[ca.Name] {
 			report.failures = append(report.failures,
-				fmt.Errorf("CA %s 在续期过程中发生变化（%s → %s）：这不应该发生，请立即检查",
+				fmt.Errorf("CA %s changed during renewal (%s -> %s): this should not happen; investigate immediately",
 					ca.Name, before[ca.Name], after))
 		}
 	}
@@ -148,17 +148,17 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 			} else {
 				report.Restarted = components
 				if err := clearPending(opts.Paths); err != nil {
-					report.failures = append(report.failures, fmt.Errorf("清理证书待重启标记失败: %w", err))
+					report.failures = append(report.failures, fmt.Errorf("failed to clear the certificate pending-restart marker: %w", err))
 				}
 			}
 		} else {
-			message := fmt.Sprintf("未注入 Restarter：证书已重签，但组件未重启；请手动重启 %s", strings.Join(components, "、"))
+			message := fmt.Sprintf("no Restarter configured: certificates were renewed, but components were not restarted; restart %s manually", strings.Join(components, ", "))
 			opts.Reporter().Warnf("%s", message)
 			report.Notes = append(report.Notes, message)
 		}
 	}
 	if report.Renewed == 0 && report.Failed == 0 {
-		report.Notes = append(report.Notes, fmt.Sprintf("所有证书都在续期窗口（%s）之外，无需续期", opts.warnBefore()))
+		report.Notes = append(report.Notes, fmt.Sprintf("all certificates are outside the renewal window (%s); nothing to renew", opts.warnBefore()))
 	}
 	return report, joinErrors(report.failures)
 }
@@ -178,9 +178,9 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 		}
 		result := CertificateResult{Name: spec.CertFile, Path: certPath, KeyPath: keyPath}
 		if !certExists && !keyExists {
-			result.Error = "本机没有该证书文件"
+			result.Error = "certificate file is missing on this host"
 		} else {
-			result.Error = "证书与私钥必须成对存在（缺少其中一个）"
+			result.Error = "certificate and private key must exist as a pair (one is missing)"
 		}
 		r.fail(result, fmt.Errorf("%s: %s", certPath, result.Error))
 		return nil
@@ -202,9 +202,9 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 		if !pki.CertificatePairMatches(certPath, keyPath) {
 			// 到期窗口的快速路径不能只看证书时间：证书/私钥失配时，旧逻辑
 			// 会 skip 并让损坏的成对状态永久保留。继续走到重签，自愈这对凭据。
-			result.Warnings = append(result.Warnings, "证书与私钥不匹配，进入重签")
+			result.Warnings = append(result.Warnings, "certificate and private key do not match; renewing")
 		} else {
-			result.Skipped = fmt.Sprintf("有效期至 %s，仍在续期窗口（%s）之外",
+			result.Skipped = fmt.Sprintf("valid until %s; still outside the renewal window (%s)",
 				leaf.NotAfter.UTC().Format("2006-01-02"), warnBefore)
 			r.Skipped++
 			r.Results = append(r.Results, result)
@@ -213,7 +213,7 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 	}
 	issuer := findIssuer(cas, leaf)
 	if issuer == nil {
-		result.Error = fmt.Sprintf("找不到签发该证书的 CA（%s 未由本机 CA 签发，可能是企业 CA）", leaf.Issuer.CommonName)
+		result.Error = fmt.Sprintf("cannot find the CA that issued this certificate (%s was not issued by a local CA; it may be an enterprise CA)", leaf.Issuer.CommonName)
 		r.fail(result, fmt.Errorf("%s: %s", certPath, result.Error))
 		return nil
 	}
@@ -223,12 +223,12 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 		result.Renewed = true
 		r.Renewed++
 		r.Results = append(r.Results, result)
-		opts.Reporter().Infof("将重签 %s（CA %s，dry-run）", certPath, issuer.Name)
+		opts.Reporter().Infof("will renew %s (CA %s, dry-run)", certPath, issuer.Name)
 		return nil
 	}
 	issued, err := issuer.CA.Issue(certConfigFromLeaf(leaf, validity))
 	if err != nil {
-		result.Error = fmt.Sprintf("重签失败: %v", err)
+		result.Error = fmt.Sprintf("renewal failed: %v", err)
 		r.fail(result, fmt.Errorf("%s: %v", certPath, err))
 		return nil
 	}
@@ -236,7 +236,7 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 	// cert renew 会因证书已新而 skip，旧进程永远不会被重启。
 	if err := addPending(opts.Paths, spec.Restart); err != nil {
 		result.Error = err.Error()
-		r.fail(result, fmt.Errorf("%s: 记录待重启状态失败，未写新证书: %w", certPath, err))
+		r.fail(result, fmt.Errorf("%s: failed to record pending-restart state; no new certificate was written: %w", certPath, err))
 		return nil
 	}
 	if err := pki.WriteCertAndKey(certPath, keyPath, issued.Cert, issued.Key); err != nil {
@@ -257,7 +257,7 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 	}
 	r.Renewed++
 	r.Results = append(r.Results, result)
-	opts.Reporter().Infof("已重签 %s（%s → %s）", certPath,
+	opts.Reporter().Infof("renewed %s (%s -> %s)", certPath,
 		leaf.NotAfter.UTC().Format("2006-01-02"), issued.Cert.NotAfter.UTC().Format("2006-01-02"))
 	return spec.Restart
 }
@@ -268,9 +268,9 @@ func restartComponents(ctx context.Context, opts Options, components []string) e
 		return nil
 	}
 	if err := opts.Restarter.Restart(ctx, components); err != nil {
-		return fmt.Errorf("重启组件 %s 失败: %w", strings.Join(components, "、"), err)
+		return fmt.Errorf("failed to restart components %s: %w", strings.Join(components, ", "), err)
 	}
-	opts.Reporter().Infof("已重启受影响的组件：%s", strings.Join(components, "、"))
+	opts.Reporter().Infof("restarted affected components: %s", strings.Join(components, ", "))
 	return nil
 }
 
@@ -314,6 +314,6 @@ func joinErrors(errs []error) error {
 		for _, err := range errs {
 			parts = append(parts, err.Error())
 		}
-		return fmt.Errorf("%s", strings.Join(parts, "；"))
+		return fmt.Errorf("%s", strings.Join(parts, "; "))
 	}
 }

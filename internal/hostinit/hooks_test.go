@@ -32,7 +32,7 @@ func TestRunHooksReportsPreviewNotFullCommand(t *testing.T) {
 	const secret = "TOKEN=0123456789abcdef0123456789abcdef-secret"
 	command := "echo " + strings.Repeat("padding ", 10) + "&& export " + secret + "; exit 1"
 	var reports []string
-	err := RunHooks(context.Background(), []string{command}, func(format string, args ...any) {
+	err := RunHooks(context.Background(), []string{command}, func(format string, _ ...any) {
 		reports = append(reports, strings.TrimSpace(format))
 	})
 	if err == nil {

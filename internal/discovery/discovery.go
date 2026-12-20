@@ -36,7 +36,7 @@ type ConfigMapReader interface {
 // ErrUnreachable 表示所有端点都在传输层失败（连接被拒绝、DNS、超时）。
 // 它刻意区别于认证失败或 JWS 失败：前者是"集群还没起来"，可以等待；后者绝
 // 不能被重试，也不能当作"没有集群"。
-var ErrUnreachable = errors.New("discovery: 所有发现端点均不可达")
+var ErrUnreachable = errors.New("discovery: all discovery endpoints are unreachable")
 
 // Info 是已发现集群经过校验的描述。
 type Info struct {
@@ -75,7 +75,7 @@ type Options struct {
 // 而不是错误：调用方据此走 init 或等待逻辑。
 func Probe(ctx context.Context, opts Options) (*Info, error) {
 	if len(opts.Token.ID) == 0 || len(opts.Token.Secret) == 0 {
-		return nil, fmt.Errorf("discovery: 需要引导令牌才能校验 cluster-info 的签名")
+		return nil, fmt.Errorf("discovery: a bootstrap token is required to verify the cluster-info signature")
 	}
 	reader := opts.Reader
 	if reader == nil {
@@ -126,11 +126,11 @@ func Probe(ctx context.Context, opts Options) (*Info, error) {
 	}
 	if len(failures) > 0 {
 		if hardFailures == 0 {
-			return nil, fmt.Errorf("%w：\n  %s", ErrUnreachable, strings.Join(failures, "\n  "))
+			return nil, fmt.Errorf("%w:\n  %s", ErrUnreachable, strings.Join(failures, "\n  "))
 		}
 		// 至少一个端点是“可信失败”（签名/身份/配置错误）：返回硬错误，
 		// 让调用方停止等待并暴露真正的根因。
-		return nil, fmt.Errorf("所有发现端点都失败：\n  %s", strings.Join(failures, "\n  "))
+		return nil, fmt.Errorf("all discovery endpoints failed:\n  %s", strings.Join(failures, "\n  "))
 	}
 	return nil, nil
 }
@@ -161,7 +161,7 @@ func IsUnreachable(err error) bool {
 // verify 校验 JWS 签名并提取可信的集群数据。
 func verify(cm *corev1.ConfigMap, opts Options, endpoint string) (*Info, error) {
 	if cm == nil {
-		return nil, fmt.Errorf("discovery: %s 返回了空的 cluster-info", endpoint)
+		return nil, fmt.Errorf("discovery: %s returned an empty cluster-info", endpoint)
 	}
 	// ① kubeconfig blob 的 JWS（上游约定）：签名通过才信任其中的 CA。
 	ci, err := bootstrap.ParseClusterInfoConfigMap(cm, opts.Token)
@@ -179,18 +179,18 @@ func verify(cm *corev1.ConfigMap, opts Options, endpoint string) (*Info, error) 
 	// ③ 集群身份：必须公布且带 JWS，否则无法防伪造。
 	rawID := strings.TrimSpace(cm.Data[ClusterIDKey])
 	if rawID == "" {
-		return nil, fmt.Errorf("discovery: cluster-info 没有公布 clusterID，拒绝加入")
+		return nil, fmt.Errorf("discovery: cluster-info does not publish a clusterID; refusing to join")
 	}
 	sig, ok := cm.Data[ClusterIDJWSPrefix+opts.Token.ID]
 	if !ok || sig == "" {
-		return nil, fmt.Errorf("discovery: cluster-info 里的集群身份缺少签名，拒绝信任")
+		return nil, fmt.Errorf("discovery: cluster identity in cluster-info has no signature; refusing to trust it")
 	}
 	if !bootstrap.VerifyDetachedSignature(sig, rawID, opts.Token) {
-		return nil, fmt.Errorf("discovery: 集群身份的签名校验失败（可能是被篡改的 cluster-info）")
+		return nil, fmt.Errorf("discovery: cluster identity signature verification failed (the cluster-info may have been tampered with)")
 	}
 	info.ClusterID = rawID
 	if opts.ExpectedClusterID != "" && info.ClusterID != opts.ExpectedClusterID {
-		return nil, fmt.Errorf("discovery: 探测到的集群 clusterID=%s 与期望的 %s 不一致，拒绝加入",
+		return nil, fmt.Errorf("discovery: discovered clusterID=%s does not match expected %s; refusing to join",
 			info.ClusterID, opts.ExpectedClusterID)
 	}
 	return info, nil
@@ -206,7 +206,7 @@ func endpointURL(endpoint string, port int) (string, error) {
 	case strings.HasPrefix(lower, "https://"):
 		return e, nil
 	case strings.HasPrefix(lower, "http://"):
-		return "", fmt.Errorf("discovery: 拒绝明文 http:// 端点 %s：引导令牌会以明文传输，请改用 https://", e)
+		return "", fmt.Errorf("discovery: refusing plaintext http:// endpoint %s: the bootstrap token would be sent in cleartext; use https:// instead", e)
 	}
 	if _, _, err := splitHostPort(e); err == nil {
 		return "https://" + e, nil
