@@ -59,7 +59,7 @@ node:
 
 controlPlane:
   pki:
-    keyAlgorithm: rsa2048              # rsa2048 | ecdsa-p256
+    keyAlgorithm: rsa2048              # rsa2048 | rsa3072 | rsa4096 | ecdsa-p256 | ecdsa-p384
     caValidity: 87600h
     certValidity: 8760h
     # externalCA: { certFile: /root/ca.crt, keyFile: /root/ca.key }         # 导入企业 CA

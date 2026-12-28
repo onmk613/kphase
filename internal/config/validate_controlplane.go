@@ -26,7 +26,7 @@ const minPKIDuration = time.Hour
 
 func validatePKI(res *ValidationResult, c *Cluster, spec *field.Path) {
 	p := spec.Child("pki")
-	validateEnum(res, p.Child("keyAlgorithm"), c.ControlPlane.PKI.KeyAlgorithm, []string{KeyAlgorithmRSA2048, KeyAlgorithmECDSAP256})
+	validateEnum(res, p.Child("keyAlgorithm"), c.ControlPlane.PKI.KeyAlgorithm, KeyAlgorithms)
 	if c.ControlPlane.PKI.CAValidity.D() < minPKIDuration {
 		res.Errors = append(res.Errors, field.Invalid(p.Child("caValidity"), c.ControlPlane.PKI.CAValidity.String(), "must be at least 1h"))
 	}
@@ -114,12 +114,15 @@ func validateControlPlane(res *ValidationResult, c *Cluster, spec *field.Path) {
 			res.warnf("externalEndpoints[%d]=%q has no port; %d is assumed (controlPlane.apiServer.port)", i, ep, port)
 		}
 		host := EndpointHost(ep)
-		if len(c.Cluster.Hosts.Masters()) > 1 {
-			for _, m := range c.Cluster.Hosts.Masters() {
-				if m.Address != "" && strings.EqualFold(host, m.Address) {
+		masters := c.Cluster.Hosts.Masters()
+		for _, m := range masters {
+			if m.Address != "" && strings.EqualFold(host, m.Address) {
+				if len(masters) == 1 {
+					res.warnf("externalEndpoints[%d]=%q is the only master's address, not a VIP/DNS; worker local-proxy is disabled, so adding more masters later will not add API failover until the endpoint is switched to a stable VIP/DNS and nodes are repaired", i, ep)
+				} else {
 					res.warnf("externalEndpoints[%d]=%q is a master address, not a VIP/DNS; kubelet uses only the first endpoint and will not fail over", i, ep)
-					break
 				}
+				break
 			}
 		}
 	}

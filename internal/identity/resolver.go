@@ -336,8 +336,25 @@ func excludedAddressSets(cfg *clusterconfig.Cluster) map[string]struct{} {
 	if cfg == nil {
 		return out
 	}
+	// 单 master 可以用自己的节点地址充当 externalEndpoints（此时 worker 不部署
+	// local-proxy，但也没有 API 故障切换）。这种地址必须继续参与身份匹配，
+	// 否则本机唯一的候选地址会被排除，init 只能靠 --node 才能完成。
+	var singleMasterAddresses map[string]struct{}
+	if masters := cfg.Cluster.Hosts.Masters(); len(masters) == 1 {
+		singleMasterAddresses = map[string]struct{}{}
+		for _, raw := range masters[0].AllAddresses() {
+			if a, ok := parseAddress(raw); ok {
+				singleMasterAddresses[a.String()] = struct{}{}
+			}
+		}
+	}
 	for _, ep := range cfg.ControlPlane.ExternalEndpoints {
 		if h := clusterconfig.EndpointHost(ep); h != "" {
+			if a, ok := parseAddress(h); ok {
+				if _, isSingleMasterAddress := singleMasterAddresses[a.String()]; isSingleMasterAddress {
+					continue
+				}
+			}
 			add(h)
 		}
 	}

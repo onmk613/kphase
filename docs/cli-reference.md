@@ -576,7 +576,7 @@ kphase node repair -f cluster.yaml [flags]
 
 | 角色 | phase 顺序 |
 |---|---|
-| `[master]`（纯控制面） | `host-init` → `certs` → `kubeconfig` → `etcd` → `etcd-health` → `control-plane` → `cluster-init` → `network` → `addon` |
+| `[master]`（纯控制面） | `host-init` → `certs` → `kubeconfig` → `etcd` → `etcd-health` → `control-plane` → `cluster-init` → `serving-csr` → `network` → `addon` |
 | `[master, worker]` | `host-init` → `runtime` → `certs` → `kubeconfig` → `etcd` → `etcd-health` → `control-plane` → `cluster-init` → `kubelet` → `mark-control-plane` → `network` → `addon` |
 | `[worker]` | `host-init` → `runtime` → `kubeconfig` → `local-proxy` → `kubelet` → `mark-control-plane` → `network` |
 
@@ -597,6 +597,7 @@ phase 含义（也用于 `--only` 取值）：
 | `cluster-init` | 引导 RBAC、`cluster-info`、集群状态 ConfigMap（repair 不碰令牌与证书包） |
 | `local-proxy` | worker 本地 haproxy（监听 `127.0.0.1:<apiServer.port>`，转发到 master 同端口） |
 | `kubelet` | kubelet 配置与 unit（在控制面之后、CNI 之前） |
+| `serving-csr` | 纯控制面 master 审批集群积压的 kubelet serving CSR（校验逻辑与 kubelet phase 相同，不需要本机 kubelet） |
 | `mark-control-plane` | 把 `hosts[].labels` / `taints` 写到 Node（只增改，不删除配置里已移除的项） |
 | `network` | kube-router / kube-proxy 集群对象（CNI 配置由插件自己维护） |
 | `addon` | CoreDNS（apply-only：不等待 Deployment 就绪，运行状态交给运维/`status` 观察） |
@@ -673,13 +674,16 @@ kphase node repair -f cluster.yaml --timeout 30m
 - `host-init` 只重跑未通过校验的步骤（文件比内容、目录比权限、sysctl 比当前值、模块看
   `/sys/module`、钩子比 journal 里的命令摘要），已就位的步骤不会重复执行；三类钩子的触发条件见
   `cluster-config.md` §2.2；
-- master 上的 `kubelet` phase 会审批 `kubernetes.io/kubelet-serving` CSR（本机的，以及集群里其它节点
-  积压的）：校验请求者 `system:node:<name>` 与 CSR 的 CN/O 一致；**Node 对象必须存在**；
+- 审批 `kubernetes.io/kubelet-serving` CSR 由 master 负责：混合节点（`[master, worker]`）在
+  `kubelet` phase 中审批本机及集群里其它节点积压的 CSR；纯控制面 master 由 `serving-csr`
+  phase 审批全集群积压的 CSR，不需要本机 kubelet。两种路径复用同一套校验：
+  请求者 `system:node:<name>` 与 CSR 的 CN/O 一致；**Node 对象必须存在**；
   DNS SAN 只能是 localhost、节点名或 Node 上报的 Hostname/InternalDNS/ExternalDNS，不能是
   wildcard、任意子域或 Kubernetes Service 名；IP SAN 属于 Node 地址/podCIDR 且不能落在 ServiceCIDR 内。
   worker 没有审批权限：worker 的 join 会打印一条提示，并把该 phase
   在本地视为完成（审批是 master 的外部动作）；新加入 worker 的 `kubectl logs/exec` 在任一 master
-  执行过一次 `node repair`（或人工 `kubectl certificate approve`）之前会被 apiserver 拒绝；
+  执行过一次 `node repair`（纯 master 也可用 `--only serving-csr`）或人工
+  `kubectl certificate approve` 之前会被 apiserver 拒绝；
 - 运行时的 CRI socket（`unix:///run/containerd/containerd.sock`）与 unit
   （`containerd.service`）是固定值：kphase 只管理托管的 containerd。
 
@@ -1328,7 +1332,8 @@ kphase status --check          # 有问题返回非 0，可接监控/巡检
 
 包含：身份（configName/nodeName/installedNodeName/address/roles）及身份解析警告、installed/release、clusterID、
 desired 快照漂移、`sharedConfigDigest` 与本机共享摘要的对比（`configDigestDrift`）、phase 最近结果（来自 `state/install.json`）、待重启标记、
-证书到期汇总、systemd unit 的 active/enabled/required/result/nextRun，以及（有 kubeconfig 时）Node Ready。
+证书到期汇总、systemd unit 的 active/enabled/required/result/nextRun，以及（有 kubeconfig 且本机不是纯控制面 master 时）Node Ready。
+纯控制面 master 不运行 kubelet、不注册 Node，因此跳过 Node Ready 检查。
 原 `kphase whoami` 已并入本命令：`--node` 覆盖、NAT 地址不匹配、`node.yaml` 与配置漂移都看这里。
 desired 漂移里，已初始化 etcd 的 `etcd.service` 会忽略 `--initial-cluster*` 差异（口径同 §5.6）。
 
@@ -1481,7 +1486,7 @@ kphase reset --leave -y            # 在旧节点上（worker 无凭据则按 §
 | 证书快过期 | `kphase cert check-expiration` → `cert renew` |
 | 物料不完整/被改 | 归档：`kphase bundle load <archive> --check`；已导入的物料库：`kphase bundle verify` |
 | 误删对象 / etcd 数据目录损坏（堆叠 etcd） | `kphase etcd snapshot verify <file>` → `kphase etcd snapshot restore <file>`（先 `--dry-run`；多成员见 §6.6） |
-| worker 刚加入，`kubectl logs/exec` 报 x509 | kubelet serving CSR 尚未签发：在任一 master 上 `kphase node repair`（kubelet phase 会审批），或人工 `kubectl certificate approve <csr>` |
+| worker 刚加入，`kubectl logs/exec` 报 x509 | kubelet serving CSR 尚未签发：在任一 master 上 `kphase node repair`（混合 master 由 kubelet phase、纯 master 由 serving-csr phase 审批），或人工 `kubectl certificate approve <csr>` |
 | `join --replace-pki` 后组件证书报错 | 被替换 CA 签发的本机叶子证书已失效；继续完成 join，或执行 `kphase node repair` 让 `certs`/`kubeconfig` phase 按新 CA 重签 |
 | master join 失败后重试报「成员已存在」 | etcd join 失败即回滚（停 etcd、删数据目录、移除 learner），直接重跑同一条 join；仍报同名投票成员时按提示 `etcdctl member remove <id>` |
 

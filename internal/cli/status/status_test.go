@@ -25,3 +25,25 @@ func TestCollectWithoutConfig(t *testing.T) {
 		t.Fatalf("DataDir %q 未重定位到测试根", rep.DataDir)
 	}
 }
+
+// TestChecksNodeReadyRoles 固定纯控制面 master 不检查 Node Ready；
+// 混合节点与纯 worker 仍要检查。
+func TestChecksNodeReadyRoles(t *testing.T) {
+	cases := []struct {
+		name  string
+		roles []string
+		want  bool
+	}{
+		{"pure master", []string{"master"}, false},
+		{"hybrid master", []string{"master", "worker"}, true},
+		{"worker", []string{"worker"}, true},
+		{"unknown", nil, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := checksNodeReady(tc.roles); got != tc.want {
+				t.Fatalf("checksNodeReady(%v) = %v, want %v", tc.roles, got, tc.want)
+			}
+		})
+	}
+}

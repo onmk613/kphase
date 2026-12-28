@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	clusterconfig "github.com/onmk613/kphase/internal/config"
+	"github.com/onmk613/kphase/internal/constants"
 )
 
 // payloadOf 取出步骤的 typed payload。
@@ -142,6 +143,48 @@ func TestPlanContents(t *testing.T) {
 	}
 	if !strings.Contains(stepIDs(steps)[0], "hook-preHostInit") {
 		t.Fatalf("第一步应是 preHostInit hook: %v", stepIDs(steps))
+	}
+}
+
+// TestPlanDirsRespectRoles 固定：纯控制面 master 不创建 kubelet、containerd
+// 与 CNI 数据目录；worker 和 master+worker 混合节点仍然需要它们。
+func TestPlanDirsRespectRoles(t *testing.T) {
+	cfg := testConfig()
+	cfg.Node.Kubelet.RootDir = "/data/kubelet"
+	cfg.Node.Runtime.Containerd.Root = "/data/containerd"
+	cfg.ControlPlane.Etcd.Local.DataDir = "/data/etcd"
+	cfg.Cluster.Hosts = []clusterconfig.Host{
+		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster}},
+		{Name: "w1", Address: "10.0.0.2", Roles: []clusterconfig.Role{clusterconfig.RoleWorker}},
+		{Name: "mw1", Address: "10.0.0.3", Roles: []clusterconfig.Role{clusterconfig.RoleMaster, clusterconfig.RoleWorker}},
+	}
+	clusterconfig.SetDefaults(cfg)
+
+	workerDirs := []string{
+		cfg.KubeletRootDir(),
+		cfg.Node.Runtime.Containerd.Root,
+		constants.CNIConfigDir,
+		constants.CNIBinDir,
+		constants.CNIDataDir,
+	}
+	for _, host := range cfg.Cluster.Hosts {
+		dirs := section32Dirs(cfg, &host)
+		for _, dir := range workerDirs {
+			_, present := dirs[dir]
+			if present != host.IsWorker() {
+				t.Errorf("%s: directory %s present=%v, want %v", host.Name, dir, present, host.IsWorker())
+			}
+		}
+		_, hasEtcdData := dirs["/data/etcd"]
+		if hasEtcdData != host.IsMaster() {
+			t.Errorf("%s: etcd data dir present=%v, want %v", host.Name, hasEtcdData, host.IsMaster())
+		}
+		// 与角色无关的控制面/数据目录仍必须存在。
+		for _, dir := range []string{constants.KubernetesDir, constants.PKIDir, constants.KphaseDir} {
+			if _, ok := dirs[dir]; !ok {
+				t.Errorf("%s: missing common directory %s", host.Name, dir)
+			}
+		}
 	}
 }
 

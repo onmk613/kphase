@@ -502,10 +502,16 @@ func toKeyAlgorithm(s string) (pki.KeyAlgorithm, error) {
 	switch s {
 	case "", clusterconfig.KeyAlgorithmRSA2048:
 		return pki.RSA2048, nil
+	case clusterconfig.KeyAlgorithmRSA3072:
+		return pki.RSA3072, nil
+	case clusterconfig.KeyAlgorithmRSA4096:
+		return pki.RSA4096, nil
 	case clusterconfig.KeyAlgorithmECDSAP256:
 		return pki.ECDSAP256, nil
+	case clusterconfig.KeyAlgorithmECDSAP384:
+		return pki.ECDSAP384, nil
 	default:
-		return "", fmt.Errorf("unsupported key algorithm %q (options: %s, %s)", s, clusterconfig.KeyAlgorithmRSA2048, clusterconfig.KeyAlgorithmECDSAP256)
+		return "", fmt.Errorf("unsupported key algorithm %q (options: %s)", s, strings.Join(clusterconfig.KeyAlgorithms, ", "))
 	}
 }
 

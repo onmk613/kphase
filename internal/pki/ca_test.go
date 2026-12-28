@@ -27,6 +27,9 @@ func TestNewCA(t *testing.T) {
 	}{
 		{name: "默认算法与默认 10 年", cn: "kubernetes-ca", alg: "", validity: 0, wantAlg: RSA2048, wantValid: constants.DefaultCATTL},
 		{name: "ecdsa 显式有效期", cn: "front-proxy-ca", alg: ECDSAP256, validity: 48 * time.Hour, wantAlg: ECDSAP256, wantValid: 48 * time.Hour},
+		{name: "rsa3072", cn: "kubernetes-ca", alg: RSA3072, validity: 48 * time.Hour, wantAlg: RSA3072, wantValid: 48 * time.Hour},
+		{name: "rsa4096", cn: "kubernetes-ca", alg: RSA4096, validity: 48 * time.Hour, wantAlg: RSA4096, wantValid: 48 * time.Hour},
+		{name: "ecdsa-p384", cn: "front-proxy-ca", alg: ECDSAP384, validity: 48 * time.Hour, wantAlg: ECDSAP384, wantValid: 48 * time.Hour},
 		{name: "负有效期回落到默认", cn: "etcd-ca", alg: ECDSAP256, validity: -time.Hour, wantAlg: ECDSAP256, wantValid: constants.DefaultCATTL},
 		{name: "空 CN", cn: "  ", alg: ECDSAP256, wantErrText: "CN"},
 		{name: "不支持的算法", cn: "kubernetes-ca", alg: KeyAlgorithm("ed25519"), wantErr: errUnknownAlgorithm},
@@ -80,7 +83,7 @@ func TestNewCA(t *testing.T) {
 }
 
 func TestCAWriteToDiskAndLoadCA(t *testing.T) {
-	for _, alg := range []KeyAlgorithm{ECDSAP256, RSA2048} {
+	for _, alg := range testKeyAlgorithms {
 		t.Run(string(alg), func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "nested", "pki")
 			certPath := filepath.Join(dir, constants.CACertName)
@@ -107,6 +110,9 @@ func TestCAWriteToDiskAndLoadCA(t *testing.T) {
 			}
 			if !publicKeysEqual(loaded.Key.Public(), ca.Key.Public()) {
 				t.Fatal("LoadCA 读回的私钥与写入的不一致")
+			}
+			if got, err := keyAlgorithmOf(loaded.Key); err != nil || got != alg {
+				t.Fatalf("LoadCA 识别算法 = %q (%v), 期望 %q", got, err, alg)
 			}
 
 			// 覆盖写：结果仍然完整且没有残留临时文件。
@@ -196,7 +202,7 @@ func TestLoadCAErrors(t *testing.T) {
 }
 
 func TestCASign(t *testing.T) {
-	for _, alg := range []KeyAlgorithm{ECDSAP256, RSA2048} {
+	for _, alg := range testKeyAlgorithms {
 		t.Run(string(alg), func(t *testing.T) {
 			ca := cloneCA(t, alg)
 			validity := 90 * 24 * time.Hour
@@ -213,6 +219,9 @@ func TestCASign(t *testing.T) {
 			cert, key := issued.Cert, issued.Key
 			if key == nil {
 				t.Fatal("PublicKey 为空时应返回新生成的私钥")
+			}
+			if got, err := keyAlgorithmOf(key); err != nil || got != alg {
+				t.Fatalf("叶子私钥算法 = %q (%v), 期望跟随 CA 的 %q", got, err, alg)
 			}
 			if !publicKeysEqual(key.Public(), cert.PublicKey) {
 				t.Fatal("返回的私钥与证书公钥不匹配")

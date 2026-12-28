@@ -49,8 +49,17 @@ const (
 // PKI 密钥算法（controlPlane.pki.keyAlgorithm）。
 const (
 	KeyAlgorithmRSA2048   = "rsa2048"
+	KeyAlgorithmRSA3072   = "rsa3072"
+	KeyAlgorithmRSA4096   = "rsa4096"
 	KeyAlgorithmECDSAP256 = "ecdsa-p256"
+	KeyAlgorithmECDSAP384 = "ecdsa-p384"
 )
+
+// KeyAlgorithms 是 controlPlane.pki.keyAlgorithm 允许的取值。
+var KeyAlgorithms = []string{
+	KeyAlgorithmRSA2048, KeyAlgorithmRSA3072, KeyAlgorithmRSA4096,
+	KeyAlgorithmECDSAP256, KeyAlgorithmECDSAP384,
+}
 
 // Cluster 是 cluster.yaml 的根对象。
 type Cluster struct {

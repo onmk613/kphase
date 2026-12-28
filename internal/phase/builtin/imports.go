@@ -15,4 +15,5 @@ import (
 	_ "github.com/onmk613/kphase/internal/phase/network"
 	_ "github.com/onmk613/kphase/internal/phase/preflight"
 	_ "github.com/onmk613/kphase/internal/phase/runtime"
+	_ "github.com/onmk613/kphase/internal/phase/servingcsr"
 )

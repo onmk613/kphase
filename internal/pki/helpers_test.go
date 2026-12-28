@@ -21,6 +21,9 @@ var (
 	testCACache = map[KeyAlgorithm]*CA{}
 )
 
+// testKeyAlgorithms 是 pki 包支持的全部算法。
+var testKeyAlgorithms = []KeyAlgorithm{RSA2048, RSA3072, RSA4096, ECDSAP256, ECDSAP384}
+
 // sharedCA 返回（必要时创建）指定算法的测试 CA。
 func sharedCA(t *testing.T, alg KeyAlgorithm) *CA {
 	t.Helper()

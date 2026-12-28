@@ -17,8 +17,8 @@ import (
 //     （CNI DaemonSet 需要节点上的 kubelet；CNI 落盘后 containerd 才能启动 Pod）。
 //
 // 纯控制面 master 不运行 runtime/kubelet/local-proxy/mark-control-plane，
-// worker 不运行 etcd/control-plane/cluster-init；phasePlans 只表达适用集合，
-// 真实顺序只看这里。
+// 但会运行 serving-csr 审批 worker 的 kubelet serving CSR；worker 不运行
+// etcd/control-plane/cluster-init；phasePlans 只表达适用集合，真实顺序只看这里。
 var CanonicalOrder = []string{
 	"preflight",
 	"host-init",
@@ -31,6 +31,7 @@ var CanonicalOrder = []string{
 	"cluster-init",
 	"local-proxy",
 	"kubelet",
+	"serving-csr",
 	"mark-control-plane",
 	"network",
 	"addon",

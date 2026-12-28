@@ -112,7 +112,7 @@ func TestDecideDedicatedMasterHasNoKubelet(t *testing.T) {
 			t.Fatalf("纯控制面 master 不应包含 %s：%v", forbidden, plan.Phases)
 		}
 	}
-	for _, required := range []string{"certs", "kubeconfig", "etcd", "control-plane", "cluster-init", "network", "addon"} {
+	for _, required := range []string{"certs", "kubeconfig", "etcd", "control-plane", "cluster-init", "serving-csr", "network", "addon"} {
 		if !strings.Contains(joined, required) {
 			t.Fatalf("纯控制面 master 缺少 %s：%v", required, plan.Phases)
 		}

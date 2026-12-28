@@ -58,3 +58,31 @@ func warningsContain(warnings []string, sub string) bool {
 	}
 	return false
 }
+
+// TestValidateWarnsSingleMasterEndpointIsMasterAddress 固定单 master 把
+// externalEndpoints 写成自身地址的场景：配置合法，但必须提示这等于关闭
+// worker 的 local-proxy，且以后增加 master 也不会因此获得 API 故障切换。
+func TestValidateWarnsSingleMasterEndpointIsMasterAddress(t *testing.T) {
+	c := DefaultCluster()
+	c.Cluster.Hosts = append(c.Cluster.Hosts, Host{
+		Name: "w1", Address: "10.0.0.21", Roles: []Role{RoleWorker},
+	})
+	c.ControlPlane.ExternalEndpoints = []string{c.Cluster.Hosts[0].Address + ":6443"}
+	SetDefaults(c)
+
+	res := Validate(c)
+	if err := res.Err(); err != nil {
+		t.Fatalf("配置应合法（只告警）: %v", err)
+	}
+	if !warningsContain(res.Warnings, "only master's address") ||
+		!warningsContain(res.Warnings, "not a VIP/DNS") {
+		t.Fatalf("缺少单 master endpoint 告警: %v", res.Warnings)
+	}
+	if !warningsContain(res.Warnings, "local-proxy") ||
+		!warningsContain(res.Warnings, "adding more masters later will not add API failover") {
+		t.Fatalf("告警应说明 haproxy 与后续扩容影响: %v", res.Warnings)
+	}
+	if c.ControlPlane.LocalProxyEnabled() {
+		t.Fatal("配置 externalEndpoints 后 LocalProxyEnabled 应为 false")
+	}
+}

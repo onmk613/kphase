@@ -335,8 +335,9 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 		}
 	}
 
-	// Node Ready（可选；没有 kubeconfig 时跳过）。
-	if client, err := utils.NewClusterClient(opts); err == nil && rep.NodeName != "" {
+	// Node Ready（可选；没有 kubeconfig 时跳过）。纯控制面 master 不运行
+	// kubelet，也不注册 Node，因此不能把“没有 Node 对象”当成故障。
+	if client, err := utils.NewClusterClient(opts); err == nil && rep.NodeName != "" && checksNodeReady(rep.Roles) {
 		nodeObj, err := client.CoreV1().Nodes().Get(ctx, rep.NodeName, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err):
@@ -395,6 +396,13 @@ func requiredUnits(cluster *clusterconfig.Cluster, roles []string) map[string]bo
 // hasRole 报告角色列表是否包含 role。
 func hasRole(roles []string, role string) bool {
 	return slices.Contains(roles, role)
+}
+
+// checksNodeReady 报告本机角色是否应该注册并运行 Node。
+// 纯控制面 master（[master]）没有 kubelet，不存在 Node Ready 这一验收项；
+// 混合节点（[master, worker]）与纯 worker 仍需要检查。
+func checksNodeReady(roles []string) bool {
+	return !hasRole(roles, "master") || hasRole(roles, "worker")
 }
 
 // problems 返回 --check 的阻塞项。expiring 只作为警告（timer/人工续期会处理），

@@ -9,6 +9,7 @@
 
 > 命令行怎么用（每条命令的使用场景、必填/可选参数、执行流程）见 [`cli-reference.md`](cli-reference.md)；
 > 组件版本、下载地址与 `bundle pack` 的物料规则见 [`offline-artifact.md`](offline-artifact.md)。
+> kubelet 的 `configPatch` / `extraArgs` 完整字段、嵌套写法与优先级见 [`kubelet-config.md`](kubelet-config.md)。
 
 **怎么读本文**：§1–§7 按段解释字段；§8 是「能改什么、怎么生效」的总览；
 §9 汇总 `extraArgs`/`configPatch`；§10 是校验与常见坑；§11 是可直接复制的完整骨架。
@@ -182,6 +183,7 @@ cluster:
 
 - 至少一个节点必须含 `master`；
 - 纯 master 没有 kubelet，因此不会运行 kube-router 等 DaemonSet；混合节点和 worker 才会；
+- 纯 master 的 `host-init` 也不会创建 kubelet、containerd 与 CNI 的数据目录；
 
 #### `labels` / `taints`
 
@@ -472,6 +474,7 @@ kubelet:
     maxPods: 250
     evictionHard:
       memory.available: "500Mi"
+    mergeDefaultEvictionSettings: true
   extraArgs:
     v: "2"
 ```
@@ -485,6 +488,7 @@ kubelet:
   规则：校验通过就意味着 `reset` 能对它执行；
 - `configPatch` 在 kubelet 配置渲染后合并，嵌套 map 递归覆盖；
 - 不做字段级 schema 校验，最终由 kubelet 启动时校验；
+- 完整字段、嵌套写法、保留键与 `extraArgs` 优先级见 [`kubelet-config.md`](kubelet-config.md)；
 - `extraArgs` 的 key 不以 `-` 开头，value **不能为空**、不能含空白；同名 flag 覆盖 kphase 默认 flag；
   空值（例如 `leader-elect: ""`）会被拒绝而不是静默丢弃：布尔 flag 请显式写 `true`/`false`；
 - 覆盖 `--config`、`--root-dir`、kubeconfig、cgroup 等关键项可能破坏 kphase 的假设；数据目录请用 `rootDir`；
@@ -526,7 +530,7 @@ controlPlane:
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `keyAlgorithm` | string | `rsa2048` | `rsa2048` 或 `ecdsa-p256` |
+| `keyAlgorithm` | string | `rsa2048` | `rsa2048`、`rsa3072`、`rsa4096`、`ecdsa-p256`、`ecdsa-p384` |
 | `caValidity` | duration | `87600h`（10 年） | CA 有效期 |
 | `certValidity` | duration | `8760h`（1 年） | 叶子证书有效期 |
 | `externalCA.certFile` | string | 空 | kubernetes-ca 外部 CA 证书路径（可含中间 CA + 根链） |
@@ -565,6 +569,9 @@ pki:
 - 外部 CA 文件需要在执行 `certs` phase 的 master 上可读；加入 master 时证书包会分发 CA，但 `external*CA` 校验仍会读取配置路径；
 - 导入外部 CA 只能在集群创建时做；已有 CA 的 TTL 不能修改；
 - 当前不支持 CA 轮换；`cert renew` 只重签叶子证书，CA 指纹必须保持不变；
+- `keyAlgorithm` 决定新建集群时 kphase 生成的三套 CA，以及由 CA 现场生成密钥的叶子证书的算法与规格（RSA 位数一致、ECDSA 曲线一致）；导入外部 CA 后由 kphase 生成叶子时，外部 CA 私钥需属于上述受支持算法之一，并按私钥实际的 RSA 位数/ECDSA 曲线生成同规格叶子密钥；
+- kubelet serving 证书由 kubelet 自己生成密钥并通过 CSR 签发，其叶子密钥算法不由 `keyAlgorithm` 决定；ServiceAccount 签名密钥固定为 RSA 2048，也不受该字段控制；
+- RSA-3072/4096 的密钥生成和签名比 RSA-2048 更慢、证书更大；`ecdsa-p384` 在安全强度与性能之间更均衡，切换前请确认所有客户端、负载均衡与网关支持对应算法；
 - `keyAlgorithm`、`caValidity`、三个 `external*CA` 只能在集群创建时设置；`certValidity` 影响后续重签与续期。
 
 > Secret 静态加密固定开启；审计配置见 4.4。不提供 `controlPlane.security` 配置项。
@@ -711,6 +718,11 @@ certSANs:
   **不部署 haproxy**；
 - kubelet 只使用列表中的**第一个** endpoint；多 master 下每个 endpoint 都必须是
   VIP/DNS，不能是某台 master 的地址，否则该 master 故障后 kubelet 不会切换；
+- 单 master 可以把 `externalEndpoints` 写成这台 master 的节点地址：此时 worker 不部署
+  local-proxy，全部直连该地址。配置会给出告警——该地址不是 VIP，以后增加 master 不会自动
+  获得 API 故障切换；需要先改用稳定 VIP/DNS，再对 master 和 worker 执行 repair。
+  单 master 如果希望保留后续扩容/HA 的余地，建议不写 `externalEndpoints`，让 worker 使用
+  local-proxy；
 - externalEndpoints 会进入 apiserver 证书 SAN，并用于 worker/节点连接；
 - 只支持 IPv4；不带端口时按 `controlPlane.apiServer.port`（默认 6443）处理并给出 warning；
   写成某台 master 的地址会 warning
@@ -1188,6 +1200,7 @@ images:
 
 规则：
 
+- `node.kubelet.configPatch` 的完整字段清单、嵌套结构与 `extraArgs` 的优先级见 [`kubelet-config.md`](kubelet-config.md)；
 - 嵌套 map 递归合并，标量覆盖；
 - 不做 schema 校验；
 - `kubelet.configPatch` 的 `authentication`、`authorization`、`serverTLSBootstrap`、

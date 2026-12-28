@@ -52,6 +52,7 @@ worker 可以在 `cluster.hosts` 中省略自己，join 时用 `--name/--address
 
 - [快速开始](docs/getting-started.md)
 - [cluster.yaml 配置参考](docs/cluster-config.md)
+- [kubelet 调优（configPatch / extraArgs）](docs/kubelet-config.md)
 - [命令与参数](docs/cli-reference.md)
 - [离线物料](docs/offline-artifact.md)
 - [etcd 备份与恢复](docs/etcd-backup.md)

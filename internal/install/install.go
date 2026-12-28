@@ -636,12 +636,14 @@ var (
 		"host-init",
 		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane",
 		"cluster-init",
+		"serving-csr",
 		"network", "addon",
 	}
 	// controlPlaneJoinPhases 是加入已有集群的纯控制面 master：不重放 cluster-init。
 	controlPlaneJoinPhases = []string{
 		"host-init",
 		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane",
+		"serving-csr",
 		"network", "addon",
 	}
 	// controlPlaneWorkerPhases 是 master+worker 混合节点。

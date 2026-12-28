@@ -4,6 +4,8 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -18,11 +20,23 @@ import (
 // TestKeyAlgorithmMirrorsV1 锁定 pki 与 v1 的算法字符串一致，
 // 这样 cluster.yaml 的 controlPlane.pki.keyAlgorithm 可以直接交给本包。
 func TestKeyAlgorithmMirrorsV1(t *testing.T) {
-	if got, want := string(RSA2048), clusterconfig.KeyAlgorithmRSA2048; got != want {
-		t.Errorf("RSA2048 = %q, clusterconfig.KeyAlgorithmRSA2048 = %q", got, want)
+	tests := []struct {
+		name string
+		got  KeyAlgorithm
+		want string
+	}{
+		{name: "rsa2048", got: RSA2048, want: clusterconfig.KeyAlgorithmRSA2048},
+		{name: "rsa3072", got: RSA3072, want: clusterconfig.KeyAlgorithmRSA3072},
+		{name: "rsa4096", got: RSA4096, want: clusterconfig.KeyAlgorithmRSA4096},
+		{name: "ecdsa-p256", got: ECDSAP256, want: clusterconfig.KeyAlgorithmECDSAP256},
+		{name: "ecdsa-p384", got: ECDSAP384, want: clusterconfig.KeyAlgorithmECDSAP384},
 	}
-	if got, want := string(ECDSAP256), clusterconfig.KeyAlgorithmECDSAP256; got != want {
-		t.Errorf("ECDSAP256 = %q, clusterconfig.KeyAlgorithmECDSAP256 = %q", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if string(tt.got) != tt.want {
+				t.Errorf("算法常量 = %q, config 中的值 = %q", tt.got, tt.want)
+			}
+		})
 	}
 	if DefaultKeyAlgorithm != RSA2048 {
 		t.Errorf("DefaultKeyAlgorithm = %q, 期望 %q", DefaultKeyAlgorithm, RSA2048)
@@ -36,10 +50,14 @@ func TestKeyAlgorithmValid(t *testing.T) {
 		want bool
 	}{
 		{name: "rsa2048", alg: RSA2048, want: true},
+		{name: "rsa3072", alg: RSA3072, want: true},
+		{name: "rsa4096", alg: RSA4096, want: true},
 		{name: "ecdsa-p256", alg: ECDSAP256, want: true},
+		{name: "ecdsa-p384", alg: ECDSAP384, want: true},
 		{name: "empty", alg: "", want: false},
 		{name: "unknown", alg: "ed25519", want: false},
-		{name: "rsa4096", alg: "rsa4096", want: false},
+		{name: "rsa1024", alg: "rsa1024", want: false},
+		{name: "ecdsa-p521", alg: "ecdsa-p521", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -52,13 +70,17 @@ func TestKeyAlgorithmValid(t *testing.T) {
 
 func TestKeyAlgorithmNewPrivateKey(t *testing.T) {
 	tests := []struct {
-		name     string
-		alg      KeyAlgorithm
-		wantType any
-		wantErr  bool
+		name      string
+		alg       KeyAlgorithm
+		wantRSA   int
+		wantCurve elliptic.Curve
+		wantErr   bool
 	}{
-		{name: "rsa2048", alg: RSA2048, wantType: &rsa.PrivateKey{}},
-		{name: "ecdsa-p256", alg: ECDSAP256, wantType: &ecdsa.PrivateKey{}},
+		{name: "rsa2048", alg: RSA2048, wantRSA: 2048},
+		{name: "rsa3072", alg: RSA3072, wantRSA: 3072},
+		{name: "rsa4096", alg: RSA4096, wantRSA: 4096},
+		{name: "ecdsa-p256", alg: ECDSAP256, wantCurve: elliptic.P256()},
+		{name: "ecdsa-p384", alg: ECDSAP384, wantCurve: elliptic.P384()},
 		{name: "空算法视为默认", alg: "", wantErr: true},
 		{name: "未知算法", alg: KeyAlgorithm("ed25519"), wantErr: true},
 	}
@@ -74,38 +96,48 @@ func TestKeyAlgorithmNewPrivateKey(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewPrivateKey() 失败: %v", err)
 			}
-			switch want := tt.wantType.(type) {
-			case *rsa.PrivateKey:
+			switch {
+			case tt.wantRSA > 0:
 				key, ok := signer.(*rsa.PrivateKey)
 				if !ok {
-					t.Fatalf("类型 = %T, 期望 %T", signer, want)
+					t.Fatalf("类型 = %T, 期望 *rsa.PrivateKey", signer)
 				}
-				if bits := key.N.BitLen(); bits != 2048 {
-					t.Fatalf("RSA 位数 = %d, 期望 2048", bits)
+				if bits := key.N.BitLen(); bits != tt.wantRSA {
+					t.Fatalf("RSA 位数 = %d, 期望 %d", bits, tt.wantRSA)
 				}
-			case *ecdsa.PrivateKey:
+			case tt.wantCurve != nil:
 				key, ok := signer.(*ecdsa.PrivateKey)
 				if !ok {
-					t.Fatalf("类型 = %T, 期望 %T", signer, want)
+					t.Fatalf("类型 = %T, 期望 *ecdsa.PrivateKey", signer)
 				}
-				if key.Curve.Params().BitSize != 256 {
-					t.Fatalf("曲线位数 = %d, 期望 256", key.Curve.Params().BitSize)
+				if key.Curve.Params().Name != tt.wantCurve.Params().Name {
+					t.Fatalf("曲线 = %q, 期望 %q", key.Curve.Params().Name, tt.wantCurve.Params().Name)
 				}
+			default:
+				t.Fatalf("测试用例缺少期望类型: %s", tt.name)
 			}
 		})
 	}
 }
 
 func TestKeyAlgorithmOf(t *testing.T) {
-	rsaKey, err := RSA2048.NewPrivateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ecKey, err := ECDSAP256.NewPrivateKey()
-	if err != nil {
-		t.Fatal(err)
+	keys := make(map[KeyAlgorithm]crypto.Signer, len(testKeyAlgorithms))
+	for _, alg := range testKeyAlgorithms {
+		key, err := alg.NewPrivateKey()
+		if err != nil {
+			t.Fatalf("%s: NewPrivateKey() 失败: %v", alg, err)
+		}
+		keys[alg] = key
 	}
 	_, edKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsa1024, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecP521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +147,13 @@ func TestKeyAlgorithmOf(t *testing.T) {
 		want    KeyAlgorithm
 		wantErr bool
 	}{
-		{name: "rsa", key: rsaKey, want: RSA2048},
-		{name: "ecdsa", key: ecKey, want: ECDSAP256},
+		{name: "rsa2048", key: keys[RSA2048], want: RSA2048},
+		{name: "rsa3072", key: keys[RSA3072], want: RSA3072},
+		{name: "rsa4096", key: keys[RSA4096], want: RSA4096},
+		{name: "ecdsa-p256", key: keys[ECDSAP256], want: ECDSAP256},
+		{name: "ecdsa-p384", key: keys[ECDSAP384], want: ECDSAP384},
+		{name: "rsa1024 不支持", key: rsa1024, wantErr: true},
+		{name: "ecdsa-p521 不支持", key: ecP521, wantErr: true},
 		{name: "ed25519", key: edKey, wantErr: true},
 		{name: "nil", key: nil, wantErr: true},
 	}

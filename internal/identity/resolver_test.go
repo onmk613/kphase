@@ -425,6 +425,15 @@ func TestResolveByInterface(t *testing.T) {
 			wantAddress: "10.0.0.11",
 		},
 		{
+			name:        "single master endpoint may equal its node address",
+			hosts:       []string{"m1 10.0.0.1 master"},
+			ifaces:      []string{"eth0 up 10.0.0.1/24"},
+			hostname:    "m1",
+			endpoints:   []string{"10.0.0.1:6443"},
+			wantNode:    "m1",
+			wantAddress: "10.0.0.1",
+		},
+		{
 			name:     "loopback and link-local addresses are excluded",
 			hosts:    []string{"m1 127.0.0.1 master"},
 			ifaces:   []string{"lo up loopback 127.0.0.1/8", "eth0 up 169.254.10.10/16", "eth1 up fe80::1/64"},

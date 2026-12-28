@@ -15,15 +15,21 @@ import (
 )
 
 // KeyAlgorithm 是证书私钥的生成算法。
-// 取值与 kphase/internal/config 中的 KeyAlgorithmRSA2048 / KeyAlgorithmECDSAP256
-// 完全一致，这样 API 配置可以直接喂给本包。
+// 取值与 kphase/internal/config 中的 KeyAlgorithm* 常量完全一致，
+// 这样 API 配置可以直接喂给本包。
 type KeyAlgorithm string
 
 const (
 	// RSA2048 是默认算法，对应 clusterconfig.KeyAlgorithmRSA2048。
 	RSA2048 KeyAlgorithm = "rsa2048"
+	// RSA3072 对应 clusterconfig.KeyAlgorithmRSA3072。
+	RSA3072 KeyAlgorithm = "rsa3072"
+	// RSA4096 对应 clusterconfig.KeyAlgorithmRSA4096。
+	RSA4096 KeyAlgorithm = "rsa4096"
 	// ECDSAP256 对应 clusterconfig.KeyAlgorithmECDSAP256。
 	ECDSAP256 KeyAlgorithm = "ecdsa-p256"
+	// ECDSAP384 对应 clusterconfig.KeyAlgorithmECDSAP384。
+	ECDSAP384 KeyAlgorithm = "ecdsa-p384"
 	// DefaultKeyAlgorithm 是未显式配置时使用的算法。
 	DefaultKeyAlgorithm = RSA2048
 )
@@ -40,7 +46,7 @@ const (
 // Valid 报告算法是否被本包支持。
 func (a KeyAlgorithm) Valid() bool {
 	switch a {
-	case RSA2048, ECDSAP256:
+	case RSA2048, RSA3072, RSA4096, ECDSAP256, ECDSAP384:
 		return true
 	default:
 		return false
@@ -50,30 +56,63 @@ func (a KeyAlgorithm) Valid() bool {
 // NewPrivateKey 按算法生成一个新的私钥。
 func (a KeyAlgorithm) NewPrivateKey() (crypto.Signer, error) {
 	switch a {
-	case RSA2048:
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
+	case RSA2048, RSA3072, RSA4096:
+		bits := 2048
+		switch a {
+		case RSA3072:
+			bits = 3072
+		case RSA4096:
+			bits = 4096
+		}
+		key, err := rsa.GenerateKey(rand.Reader, bits)
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate RSA-2048 private key: %w", err)
+			return nil, fmt.Errorf("failed to generate RSA-%d private key: %w", bits, err)
 		}
 		return key, nil
-	case ECDSAP256:
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case ECDSAP256, ECDSAP384:
+		curve := elliptic.P256()
+		if a == ECDSAP384 {
+			curve = elliptic.P384()
+		}
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate ECDSA-P256 private key: %w", err)
+			return nil, fmt.Errorf("failed to generate %s private key: %w", a, err)
 		}
 		return key, nil
 	default:
-		return nil, fmt.Errorf("unsupported key algorithm %q: supported values are %s, %s", string(a), RSA2048, ECDSAP256)
+		return nil, fmt.Errorf("unsupported key algorithm %q: supported values are %s, %s, %s, %s, %s",
+			string(a), RSA2048, RSA3072, RSA4096, ECDSAP256, ECDSAP384)
 	}
 }
 
 // keyAlgorithmOf 返回私钥对应的算法，未知类型返回错误。
 func keyAlgorithmOf(key crypto.Signer) (KeyAlgorithm, error) {
-	switch key.(type) {
+	switch k := key.(type) {
 	case *rsa.PrivateKey:
-		return RSA2048, nil
+		switch k.N.BitLen() {
+		case 2048:
+			return RSA2048, nil
+		case 3072:
+			return RSA3072, nil
+		case 4096:
+			return RSA4096, nil
+		default:
+			return "", fmt.Errorf("%w: RSA key is %d bits (supported: %s, %s, %s)",
+				errUnknownAlgorithm, k.N.BitLen(), RSA2048, RSA3072, RSA4096)
+		}
 	case *ecdsa.PrivateKey:
-		return ECDSAP256, nil
+		if k.Curve == nil || k.Curve.Params() == nil {
+			return "", fmt.Errorf("%w: ECDSA key has no curve", errUnknownAlgorithm)
+		}
+		switch name := k.Curve.Params().Name; name {
+		case "P-256":
+			return ECDSAP256, nil
+		case "P-384":
+			return ECDSAP384, nil
+		default:
+			return "", fmt.Errorf("%w: ECDSA curve %q is not supported (supported: %s, %s)",
+				errUnknownAlgorithm, name, ECDSAP256, ECDSAP384)
+		}
 	default:
 		return "", fmt.Errorf("cannot infer key algorithm from %T", key)
 	}
