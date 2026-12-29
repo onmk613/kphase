@@ -34,12 +34,12 @@ func payloadT[T any](t *testing.T, st Step) T {
 
 func testConfig() *clusterconfig.Cluster {
 	c := clusterconfig.DefaultCluster()
-	c.Node.Host.KernelModules = []string{"overlay", "br_netfilter", "zfs", "overlay"}
-	c.Node.Host.Sysctls = map[string]string{
+	c.Node.KernelModules = []string{"overlay", "br_netfilter", "zfs", "overlay"}
+	c.Node.Sysctls = map[string]string{
 		"net.ipv4.ip_forward": "1",
 		"vm.max_map_count":    "262144",
 	}
-	c.Hooks.PreHostInit = []string{"echo hello", "  "}
+	c.Node.Hooks.PreHostInit = []string{"echo hello", "  "}
 	return c
 }
 
@@ -152,8 +152,8 @@ func TestPlanContents(t *testing.T) {
 //   - worker 与 master+worker 混合节点仍需要各自的角色目录。
 func TestPlanDirsRespectRoles(t *testing.T) {
 	cfg := testConfig()
-	cfg.Node.Kubelet.RootDir = "/data/kubelet"
-	cfg.Node.Runtime.Containerd.Root = "/data/containerd"
+	cfg.Worker.Kubelet.RootDir = "/data/kubelet"
+	cfg.Worker.Runtime.Containerd.Root = "/data/containerd"
 	cfg.ControlPlane.Etcd.Local.DataDir = "/data/etcd"
 	cfg.Cluster.Hosts = []clusterconfig.Host{
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster}},
@@ -164,7 +164,7 @@ func TestPlanDirsRespectRoles(t *testing.T) {
 
 	workerDirs := []string{
 		cfg.KubeletRootDir(),
-		cfg.Node.Runtime.Containerd.Root,
+		cfg.Worker.Runtime.Containerd.Root,
 		constants.CNIConfigDir,
 		constants.CNIBinDir,
 		constants.CNIDataDir,
@@ -209,8 +209,8 @@ func TestPlanDirsRespectRoles(t *testing.T) {
 
 func TestPlanEmptyModulesAndSysctls(t *testing.T) {
 	cfg := testConfig()
-	cfg.Node.Host.KernelModules = []string{}
-	cfg.Node.Host.Sysctls = map[string]string{}
+	cfg.Node.KernelModules = []string{}
+	cfg.Node.Sysctls = map[string]string{}
 	steps, err := Plan(cfg, testHost(cfg))
 	if err != nil {
 		t.Fatalf("Plan: %v", err)

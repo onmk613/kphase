@@ -27,10 +27,14 @@ type fakeEtcd struct {
 	canRemoveIDs []uint64
 	canRemoveErr error
 	order        *[]string
+	checkOrder   *[]string
 	err          error
 }
 
 func (f *fakeEtcd) List(context.Context) ([]etcd.Member, error) {
+	if f.checkOrder != nil {
+		*f.checkOrder = append(*f.checkOrder, "etcd-list")
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -38,6 +42,9 @@ func (f *fakeEtcd) List(context.Context) ([]etcd.Member, error) {
 }
 
 func (f *fakeEtcd) CanRemove(_ context.Context, id uint64) error {
+	if f.checkOrder != nil {
+		*f.checkOrder = append(*f.checkOrder, "etcd-check")
+	}
 	f.canRemoveIDs = append(f.canRemoveIDs, id)
 	return f.canRemoveErr
 }
@@ -386,20 +393,71 @@ func TestLeaveChecksEtcdBeforeStoppingKubelet(t *testing.T) {
 	}
 }
 
+// TestLeaveQuorumCheckPrecedesCordon 固定只读 etcd 前置检查先于 cordon：
+// 检查失败（例如移除后不足法定人数）时不能先把节点标成不可调度——旧顺序
+// 会在失败后留下一个不再接新负载、且没有 uncordon 的节点。
+func TestLeaveQuorumCheckPrecedesCordon(t *testing.T) {
+	h := newLeaveHarness(t)
+	h.etcd.members = healthyMembers("m1", "w1")
+	h.etcd.canRemoveErr = errors.New("移除后健康成员不足法定人数")
+
+	res, err := Leave(context.Background(), h.opts)
+	if err == nil {
+		t.Fatal("法定人数不足时 Leave 必须失败")
+	}
+	node, getErr := h.client.CoreV1().Nodes().Get(context.Background(), "w1", metav1.GetOptions{})
+	if getErr != nil {
+		t.Fatalf("读取 Node: %v", getErr)
+	}
+	if node.Spec.Unschedulable {
+		t.Fatal("etcd 前置检查失败时不应 cordon 节点")
+	}
+	if res.NodeDeleted || res.EtcdMemberRemoved || res.Reset || h.reset.calls != 0 {
+		t.Fatalf("前置检查失败时不应有任何变更：res=%+v resetCalls=%d", res, h.reset.calls)
+	}
+
+	// 成功路径的顺序：只读检查 → cordon → 删除 Node → 移除 etcd 成员 → reset。
+	h2 := newLeaveHarness(t, pod("web-1"))
+	h2.etcd.members = healthyMembers("m1", "w1")
+	var order []string
+	h2.etcd.checkOrder = &order
+	h2.etcd.order = &order
+	h2.reset.order = &order
+	h2.client.PrependReactor("update", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		order = append(order, "cordon")
+		return false, nil, nil
+	})
+	h2.client.PrependReactor("delete", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		order = append(order, "node-delete")
+		return false, nil, nil
+	})
+	if _, err := Leave(context.Background(), h2.opts); err != nil {
+		t.Fatalf("Leave: %v", err)
+	}
+	want := []string{"etcd-list", "etcd-check", "cordon", "node-delete", "etcd", "reset"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("执行顺序不符：\n got: %v\nwant: %v", order, want)
+	}
+}
+
 // TestResetOptionsMirrorResetSwitches 固定 leave.LeaveOptions → reset.LeaveOptions 的映射。
 func TestResetOptionsMirrorResetSwitches(t *testing.T) {
 	o := &LeaveOptions{
-		Paths:             constants.Paths{Root: "/tmp/root"},
-		KeepData:          true,
-		KeepHostInit:      true,
-		Purge:             true,
-		ContainerdDataDir: "/srv/containerd",
-		KubeRouterEnabled: new(true),
-		DryRun:            true,
+		Paths:              constants.Paths{Root: "/tmp/root"},
+		KeepData:           true,
+		KeepHostInit:       true,
+		Purge:              true,
+		ContainerdDataDir:  "/srv/containerd",
+		SkipKubeletData:    true,
+		SkipEtcdData:       true,
+		SkipContainerdData: true,
+		KubeRouterEnabled:  new(true),
+		DryRun:             true,
 	}
 	ro := o.resetOptions()
 	if ro.Paths.Root != "/tmp/root" || !ro.KeepData || !ro.KeepHostInit || !ro.Purge ||
-		ro.ContainerdDataDir != "/srv/containerd" || ro.KubeRouterEnabled == nil || !*ro.KubeRouterEnabled || !ro.DryRun {
+		ro.ContainerdDataDir != "/srv/containerd" || !ro.SkipKubeletData || !ro.SkipEtcdData ||
+		!ro.SkipContainerdData || ro.KubeRouterEnabled == nil || !*ro.KubeRouterEnabled || !ro.DryRun {
 		t.Fatalf("映射不完整：%+v", ro)
 	}
 }

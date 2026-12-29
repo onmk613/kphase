@@ -92,17 +92,6 @@ func newNodeRepairCmd(opts *options.GlobalOptions) *cobra.Command {
 			if !ran {
 				return nil
 			}
-			if !diff && len(only) == 0 {
-				// master 的 repair 可能通过 -f/--masters 带来了新 master；把 topology
-				// 也收敛一次，避免后续 token create 拿到旧的 master 列表。
-				if host, ok := cluster.Cluster.Hosts.FindHost(opts.Node); ok && host.IsMaster() {
-					if client, clientErr := utils.InstallClient(opts); clientErr == nil {
-						if topoErr := clusterops.PublishTopology(cmd.Context(), client, cluster); topoErr != nil {
-							opts.ReporterOrDiscard().Warnf("failed to update cluster topology: %v; the next repair on a master will retry", topoErr)
-						}
-					}
-				}
-			}
 			opts.Reporter.Result(true, "Node repair complete (%d phases applied)", len(result.Summary.Applied()))
 			return nil
 		},
@@ -120,8 +109,9 @@ func newNodeRepairCmd(opts *options.GlobalOptions) *cobra.Command {
 }
 
 // checkRepairConfigDigest 在 repair 前比较 cluster.yaml 的共享字段和集群
-// 发布的摘要。worker 不一致必须停下，否则会把另一份 network/images 真正写进
-// 本机 phase；master 允许继续并用随后的 cluster-init 发布新摘要。
+// 发布的摘要。worker 不一致必须停下，否则会把另一份 cluster.network /
+// worker.runtime 物料覆盖真正写进本机 phase；master 允许继续并用随后的
+// cluster-init 发布新摘要。
 func checkRepairConfigDigest(cmd *cobra.Command, opts *options.GlobalOptions, cluster *clusterconfig.Cluster) error {
 	client, err := utils.InstallClient(opts)
 	if err != nil {

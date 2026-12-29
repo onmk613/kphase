@@ -82,6 +82,7 @@ type simRPC struct {
 	leaderID uint64
 
 	getErr        error
+	getErrSeq     []error // 按调用顺序消费，用来模拟单个成员的线性一致读失败。
 	addErr        error
 	addErrButAdds bool
 	promoteErr    error
@@ -322,6 +323,13 @@ func (s *simRPC) Get(context.Context, string, ...clientv3.OpOption) (*clientv3.G
 	s.record("Get")
 	if s.getErr != nil {
 		return nil, s.getErr
+	}
+	if len(s.getErrSeq) > 0 {
+		err := s.getErrSeq[0]
+		s.getErrSeq = s.getErrSeq[1:]
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &clientv3.GetResponse{}, nil
 }

@@ -113,8 +113,8 @@ func renderKubelet(c *Context, spec *Spec, data *profile.KubeletFlags) error {
 	if err != nil {
 		return err
 	}
-	if len(c.Cluster.Node.Kubelet.ConfigPatch) > 0 {
-		rendered, err = MergeConfigPatch(rendered, c.Cluster.Node.Kubelet.ConfigPatch)
+	if len(c.Cluster.Worker.Kubelet.ConfigPatch) > 0 {
+		rendered, err = MergeConfigPatch(rendered, c.Cluster.Worker.Kubelet.ConfigPatch)
 		if err != nil {
 			return fmt.Errorf("failed to merge kubelet.configPatch: %w", err)
 		}

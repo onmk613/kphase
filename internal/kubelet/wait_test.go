@@ -10,6 +10,7 @@ import (
 
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/controlplane"
+	"github.com/onmk613/kphase/internal/kubelet/kubeletfake"
 )
 
 // fakeClock 是一个由 Sleep 推进的确定性时钟。
@@ -106,7 +107,7 @@ func TestWaitForBootstrapScenarios(t *testing.T) {
 				writeKubeletConf(t, paths)
 			}
 			clock := newFakeClock()
-			fake := &FakeNodeClient{Ready: map[string]bool{"w1": tc.ready}}
+			fake := &kubeletfake.FakeNodeClient{Ready: map[string]bool{"w1": tc.ready}}
 			calls := 0
 			health := tc.health
 			if health == nil {
@@ -171,7 +172,7 @@ func TestWaitForBootstrapStopsOnContextCancel(t *testing.T) {
 		Now:    clock.Now,
 		Health: okHealth{},
 		NodeClient: func(context.Context) (NodeClient, error) {
-			return &FakeNodeClient{Ready: map[string]bool{}}, nil
+			return &kubeletfake.FakeNodeClient{Ready: map[string]bool{}}, nil
 		},
 	}
 	err := WaitForBootstrap(ctx, opts)

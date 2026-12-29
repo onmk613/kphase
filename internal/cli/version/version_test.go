@@ -5,11 +5,13 @@ import (
 	"testing"
 
 	"github.com/onmk613/kphase/internal/bom"
+	"github.com/onmk613/kphase/internal/cli"
+	"github.com/onmk613/kphase/internal/cli/clitest"
 )
 
 // TestVersionTextCanonicalOrder 检查文本输出沿用 BOM 的规范组件顺序。
 func TestVersionTextCanonicalOrder(t *testing.T) {
-	out, err := executeRoot(t, "version")
+	out, err := clitest.ExecuteRoot(t, cli.NewRootCmd, "version")
 	if err != nil {
 		t.Fatalf("version: %v\n%s", err, out)
 	}

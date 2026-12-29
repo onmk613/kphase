@@ -69,7 +69,7 @@ func TestRouterConfigHashCoversCNITemplate(t *testing.T) {
 	h1 := daemonSetConfigHash(t, plan1, "kube-router")
 
 	mutated := *cluster
-	mutated.Network.KubeRouter.MTU = 1400
+	mutated.Cluster.Network.KubeRouter.MTU = 1400
 	plan2, err := network.Build(testContext(t, &mutated, "w1", t.TempDir()))
 	if err != nil {
 		t.Fatalf("Build(mutated): %v", err)

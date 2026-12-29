@@ -4,7 +4,7 @@ kphase 是一个面向 Linux 的 Kubernetes 安装与运维工具：**单二进�
 
 ## 特性
 
-- 单/多 master、本地或外部 etcd、kube-router（默认启用，自管 CNI 配置；`network.kubeRouter.enabled: false` 时交给第三方 CNI）
+- 单/多 master、本地或外部 etcd、kube-router（默认启用，自管 CNI 配置；`cluster.network.kubeRouter.enabled: false` 时交给第三方 CNI）
 - 控制面 API 入口支持 kube-vip（宿主机二进制 + systemd，ARP VIP）或用户自备的外部 LB/VIP/DNS
 - 容器运行时固定为 kphase 托管的 containerd（二进制、unit、config.toml、CNI 插件）
 - `init` / `join` / `node repair` / `reset` 等幂等命令，逐台执行

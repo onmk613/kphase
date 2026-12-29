@@ -46,8 +46,8 @@ func TestStaleObjectsDeletedWorkloadsBeforeRBAC(t *testing.T) {
 		t.Fatalf("Run kube-router: %v", err)
 	}
 	// 关闭 kube-router 与 kube-proxy：所有网络对象都变成遗留。
-	c.Cluster.Network.KubeRouter.Enabled = new(false)
-	c.Cluster.Network.KubeProxy.Enabled = new(false)
+	c.Cluster.Cluster.Network.KubeRouter.Enabled = new(false)
+	c.Cluster.Cluster.Network.KubeProxy.Enabled = new(false)
 	if err := p.Run(ctx, c); err != nil {
 		t.Fatalf("Run with kube-router/kube-proxy disabled: %v", err)
 	}

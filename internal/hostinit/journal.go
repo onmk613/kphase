@@ -104,6 +104,40 @@ func (j *Journal) Record(entry Entry) error {
 	if j == nil {
 		return errors.New("hostinit: Journal is nil")
 	}
+	// hook 的身份是 StepID：同一条 hook 的命令可以从 A 改成 B 再改回 A。
+	// Target 只是命令预览，不能参与匹配（否则旧的 A 记录会留在 journal 里）；
+	// 每个 StepID 只保留最新一条 hook 记录，并把 Target/After 一并更新。
+	if entry.StepID != "" && entry.Kind == KindHook {
+		last := -1
+		for i := range j.Entries {
+			e := &j.Entries[i]
+			if e.Kind == KindHook && e.StepID == entry.StepID {
+				last = i
+			}
+		}
+		if last >= 0 {
+			if entry.AppliedAt.IsZero() {
+				entry.AppliedAt = j.Entries[last].AppliedAt
+			}
+			if entry.AppliedAt.IsZero() {
+				entry.AppliedAt = time.Now().UTC()
+			}
+			// 旧版本可能已经为同一 StepID 写过多条 hook 记录：保留最新的
+			// 那条（位置不变），删掉更早的重复项。
+			out := j.Entries[:0]
+			for i, e := range j.Entries {
+				if e.Kind == KindHook && e.StepID == entry.StepID {
+					if i == last {
+						out = append(out, entry)
+					}
+					continue
+				}
+				out = append(out, e)
+			}
+			j.Entries = out
+			return nil
+		}
+	}
 	if entry.StepID != "" {
 		for i := range j.Entries {
 			e := &j.Entries[i]

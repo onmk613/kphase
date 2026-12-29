@@ -83,7 +83,14 @@ type Options struct {
 	Purge bool
 	// ContainerdDataDir 是 containerd 数据目录（--purge 时删除）；空值用默认值。
 	ContainerdDataDir string
-	// KubeRouterEnabled 是集群配置里的 network.kubeRouter.enabled。reset 只删除
+	// SkipKubeletData / SkipEtcdData / SkipContainerdData 表示本机安装角色或
+	// etcd 模式不会使用对应目录。调用方通常在配置里仍有该字段（例如 external
+	// etcd 下残留的 local.dataDir、纯 master 配置里的 worker.*），此时绝不能
+	// 把它当成删除目标。默认 false，保持 reset.Options 的零值行为。
+	SkipKubeletData    bool
+	SkipEtcdData       bool
+	SkipContainerdData bool
+	// KubeRouterEnabled 是集群配置里的 cluster.network.kubeRouter.enabled。reset 只删除
 	// kube-router 启用时 kphase 自管的 CNI 文件；nil（配置不可读）或 false 时跳过，
 	// 绝不整目录删第三方 CNI。
 	KubeRouterEnabled *bool
@@ -118,11 +125,35 @@ func (o *Options) withDefaults() (*Options, error) {
 	// RemoveAll，必须是受管目录。
 	targets := []string{cp.Paths.Kubernetes(), cp.Paths.Kphase()}
 	if !cp.KeepData {
-		targets = append(targets, cp.Paths.Kubelet(), cp.Paths.EtcdData())
+		if !cp.SkipKubeletData {
+			targets = append(targets, cp.Paths.Kubelet())
+		}
+		if !cp.SkipEtcdData {
+			targets = append(targets, cp.Paths.EtcdData())
+		}
 	}
-	targets = append(targets, cp.Paths.Resolve(cp.ContainerdDataDir))
+	if !cp.SkipContainerdData {
+		targets = append(targets, cp.Paths.Resolve(cp.ContainerdDataDir))
+	}
 	if err := assertRemovableAll(cp.Paths, targets...); err != nil {
 		return nil, err
+	}
+	if !cp.KeepData {
+		if !cp.SkipKubeletData {
+			if err := assertDataDir(cp.Paths, cp.Paths.Kubelet()); err != nil {
+				return nil, err
+			}
+		}
+		if !cp.SkipEtcdData {
+			if err := assertDataDir(cp.Paths, cp.Paths.EtcdData()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !cp.SkipContainerdData {
+		if err := assertDataDir(cp.Paths, cp.Paths.Resolve(cp.ContainerdDataDir)); err != nil {
+			return nil, err
+		}
 	}
 
 	defaults := DefaultDeps(cp.Report)
@@ -165,6 +196,17 @@ func assertRemovable(paths constants.Paths, target string) error {
 		return err
 	}
 	return nil
+}
+
+// assertDataDir 与 assertRemovable 使用同一条 logicalPath 规则，但对数据目录
+// 额外拒绝系统配置/用户主目录子树（见 safepath.AssertDataDir）。配置校验与
+// reset 实际删除共用这一语义，避免 validate 放行、reset 才拒绝或反过来。
+func assertDataDir(paths constants.Paths, target string) error {
+	logical, err := logicalPath(paths, target)
+	if err != nil {
+		return err
+	}
+	return safepath.AssertDataDir(logical)
 }
 
 // assertRemovableAll 逐个校验删除目标，返回第一个失败项。
@@ -217,7 +259,7 @@ func Run(ctx context.Context, opts *Options) (*Result, error) {
 	}
 	res := &Result{DryRun: o.DryRun, Purge: o.Purge, Network: DefaultNetworkTargets(o.Paths, o.KubeRouterEnabled != nil && *o.KubeRouterEnabled)}
 	if o.KubeRouterEnabled == nil {
-		res.Warnings = append(res.Warnings, "cluster configuration was not loaded; cannot determine network.kubeRouter.enabled: skipping CNI configuration cleanup (to avoid deleting third-party CNI)")
+		res.Warnings = append(res.Warnings, "cluster configuration was not loaded; cannot determine cluster.network.kubeRouter.enabled: skipping CNI configuration cleanup (to avoid deleting third-party CNI)")
 	}
 
 	steps := []struct {
@@ -285,7 +327,9 @@ func stepKubelet(ctx context.Context, o *Options, res *Result) error {
 	if o.DryRun {
 		o.Report.Infof("stopping %s", constants.ComponentKubelet+".service")
 		o.Report.Infof("stopping all containers in the k8s.io namespace with ctr")
-		o.Report.Infof("unmounting mount points under %s", o.Paths.Kubelet())
+		if !o.SkipKubeletData {
+			o.Report.Infof("unmounting mount points under %s", o.Paths.Kubelet())
+		}
 		return nil
 	}
 	units := systemd.UnitController{Runner: o.Deps.Runner, Report: o.Report}
@@ -302,6 +346,12 @@ func stepKubelet(ctx context.Context, o *Options, res *Result) error {
 		// kubelet 已停；Pod 停不干净不应该阻止后面的清理，但必须吵。
 		o.Report.Warnf("failed to stop all Pods: %v", err)
 		res.Warnings = append(res.Warnings, fmt.Sprintf("failed to stop all Pods: %v", err))
+	}
+	if o.SkipKubeletData {
+		// 本机安装角色没有 worker：Paths.Kubelet 可能来自已忽略的配置字段，
+		// 不能拿它枚举/卸载挂载点（例如残留的 worker.kubelet.rootDir=/etc）。
+		o.Report.Debugf("kubelet data directory is not active for this host's installed roles; skipping mount cleanup")
+		return nil
 	}
 	mounts, err := o.Deps.Host.ListMounts(ctx, o.Paths.Kubelet())
 	if err != nil {
@@ -595,10 +645,17 @@ func deletionList(o *Options) ([]string, error) {
 		list = append(list, o.Paths.Kphase())
 	} else {
 		// 普通 reset 只清 kphase 配置，保留 artifacts/backup/state/hostinit.json。
-		list = append(list, o.Paths.NodeConfig(), o.Paths.ClusterConfig(), o.Paths.Desired())
+		// 但未完成 init 的续跑记录与 node.yaml 绑定：它必须一起删除，否则
+		// reset 后的全新 init 会误把旧 clusterID 当成中断任务来续跑。
+		list = append(list, o.Paths.NodeConfig(), o.Paths.ClusterConfig(), o.Paths.Desired(), o.Paths.InstallIntent())
 	}
 	if !o.KeepData {
-		list = append(list, o.Paths.Kubelet(), o.Paths.EtcdData())
+		if !o.SkipKubeletData {
+			list = append(list, o.Paths.Kubelet())
+		}
+		if !o.SkipEtcdData {
+			list = append(list, o.Paths.EtcdData())
+		}
 	}
 	units := append([]string(nil), ComponentUnits...)
 	if o.Purge {
@@ -625,7 +682,7 @@ func purgeTargets(o *Options) []string {
 	}
 	// CNI 配置/状态只删 kphase 自管的文件，不能把整个 CNI 目录加入 purge 清单。
 	out = append(out, managedCNIPaths(o.Paths, o.KubeRouterEnabled != nil && *o.KubeRouterEnabled)...)
-	if o.ContainerdDataDir != "" {
+	if o.ContainerdDataDir != "" && !o.SkipContainerdData {
 		out = append(out, o.Paths.Resolve(o.ContainerdDataDir))
 	}
 	out = append(out, managedBinaryPaths(o)...)
@@ -685,5 +742,12 @@ func keptDataPaths(o *Options) []string {
 	if !o.KeepData {
 		return nil
 	}
-	return []string{o.Paths.Kubelet(), o.Paths.EtcdData()}
+	var out []string
+	if !o.SkipKubeletData {
+		out = append(out, o.Paths.Kubelet())
+	}
+	if !o.SkipEtcdData {
+		out = append(out, o.Paths.EtcdData())
+	}
+	return out
 }

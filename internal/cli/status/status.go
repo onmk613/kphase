@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/certrenew"
@@ -54,9 +55,10 @@ const statusLong = `Read-only summary of this host's state: identity resolution 
 desired snapshot drift, latest phase results, pending restart markers, certificate expiry, systemd units,
 and Kubernetes Node readiness.
 
-This command does not modify any files. It queries the Kubernetes Node only when --kubeconfig or the
-local admin.conf is readable. Use it instead of manually inspecting state/*.json, systemctl output,
-and certificate files.`
+This command does not modify any files. It queries the Kubernetes Node with --kubeconfig, the local
+admin.conf, or (on a worker) kubelet.conf. On an installed node, an unbuildable client or failed Node
+query is reported in checkErrors rather than silently skipped. Use it instead of manually inspecting
+state/*.json, systemctl output, and certificate files.`
 
 // PhaseView 是单个 phase 的最近一次记录。
 type PhaseView struct {
@@ -365,27 +367,41 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 		}
 	}
 
-	// Node Ready（可选；没有 kubeconfig 时跳过）。纯控制面 master 不运行
-	// kubelet，也不注册 Node，因此不能把“没有 Node 对象”当成故障。
-	if client, err := utils.NewClusterClient(opts); err == nil && rep.NodeName != "" && checksNodeReady(rep.Roles) {
-		nodeObj, err := client.CoreV1().Nodes().Get(ctx, rep.NodeName, metav1.GetOptions{})
-		switch {
-		case apierrors.IsNotFound(err):
-			ready := false
-			rep.NodeReady = &ready
-			rep.NodeMessage = "Node is not registered yet"
-		case err != nil:
-			rep.NodeMessage = err.Error()
-			rep.CheckErrors = append(rep.CheckErrors, "failed to query the Kubernetes Node: "+err.Error())
-		default:
-			ready := nodeReady(nodeObj)
-			rep.NodeReady = &ready
-			if !ready {
-				rep.NodeMessage = nodeConditionMessage(nodeObj)
-			}
+	// Node Ready：安装后的 worker 只有 kubelet.conf，必须用 InstallClient
+	// （admin.conf → kubelet.conf）构造客户端，不能把它静默跳过。纯控制面
+	// master 不运行 kubelet，未安装节点也尚未注册 Node，都不检查。
+	checkNodeReady(ctx, opts, rep, utils.InstallClient)
+	return rep, nil
+}
+
+// checkNodeReady 查询本机 Node 的 Ready 条件并写入 rep。
+// 只有已安装且应运行 Node 的角色才检查；安装后的节点构造客户端失败也是
+// “该检查但无法完成”的错误，必须进入 CheckErrors，不能当成通过。
+func checkNodeReady(ctx context.Context, opts *options.GlobalOptions, rep *Report, newClient func(*options.GlobalOptions) (kubernetes.Interface, error)) {
+	if !rep.Installed || rep.NodeName == "" || !checksNodeReady(rep.Roles) {
+		return
+	}
+	client, err := newClient(opts)
+	if err != nil {
+		rep.CheckErrors = append(rep.CheckErrors, "failed to query the Kubernetes Node: cannot build a Kubernetes client: "+err.Error())
+		return
+	}
+	nodeObj, err := client.CoreV1().Nodes().Get(ctx, rep.NodeName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		ready := false
+		rep.NodeReady = &ready
+		rep.NodeMessage = "Node is not registered yet"
+	case err != nil:
+		rep.NodeMessage = err.Error()
+		rep.CheckErrors = append(rep.CheckErrors, "failed to query the Kubernetes Node: "+err.Error())
+	default:
+		ready := nodeReady(nodeObj)
+		rep.NodeReady = &ready
+		if !ready {
+			rep.NodeMessage = nodeConditionMessage(nodeObj)
 		}
 	}
-	return rep, nil
 }
 
 // ignorableEtcdBootstrapDrift 报告一条 desired 漂移是否只是 etcd 数据目录初始化后

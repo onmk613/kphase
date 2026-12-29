@@ -183,7 +183,7 @@ type KubeletFlags struct {
 	KubeletClusterDNS        []string
 	KubeletResolvConf        string
 	// KubeletCgroupDriver 是 kubelet 使用的 cgroup 驱动：
-	// 跟随 node.runtime.containerd.systemdCgroup，默认 systemd。
+	// 跟随 worker.runtime.containerd.systemdCgroup，默认 systemd。
 	KubeletCgroupDriver string
 	// RegisterWithTaints 是 kubelet 注册节点时自带的污点：
 	// 控制面节点默认带 node-role.kubernetes.io/control-plane:NoSchedule，

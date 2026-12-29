@@ -290,9 +290,6 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 	if strings.TrimSpace(destDir) == "" {
 		return nil, fmt.Errorf("artifact: destination directory is empty")
 	}
-	// 有期望摘要时以它作为"已安装"判定基准，避免为了算摘要先把大归档读一遍；
-	// 真正的校验在解包时边读边算（见 extractArchive）。没有期望摘要时仍需预读
-	// 一次，才能判断目标目录里的是否就是同一个归档。
 	expected := ""
 	if opts.ExpectedSHA256 != "" {
 		var err error
@@ -301,13 +298,14 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 			return nil, err
 		}
 	}
-	digest := expected
-	if digest == "" {
-		var err error
-		digest, err = fsutil.SHA256File(archivePath)
-		if err != nil {
-			return nil, fmt.Errorf("artifact: failed to compute archive digest: %w", err)
-		}
+	// 幂等命中必须基于本次归档的实际摘要：ExpectedSHA256 是调用方的期望值，
+	// 不能拿来当已安装归档的摘要，否则同名归档内容被替换时会直接跳过校验。
+	digest, err := fsutil.SHA256File(archivePath)
+	if err != nil {
+		return nil, fmt.Errorf("artifact: failed to compute archive digest: %w", err)
+	}
+	if expected != "" && !strings.EqualFold(digest, expected) {
+		return nil, fmt.Errorf("artifact: archive %s has sha256 %s, want %s (archive is corrupt or has been replaced)", archivePath, digest, expected)
 	}
 	if !opts.Force {
 		if meta, ok := installedOK(destDir, digest, filepath.Base(archivePath)); ok {

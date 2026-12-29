@@ -155,6 +155,11 @@ type fakeProvider struct {
 	lastPlan   *kphaseruntime.Plan
 	healthy    bool
 	statusErr  error
+	// missingImages / imagesErr 控制 MissingImages 查询结果，供镜像收敛测试使用。
+	missingImages []string
+	imagesErr     error
+	// imageQueries 记录每次 MissingImages 查询的引用集合。
+	imageQueries [][]string
 	// rewrote 模拟 Install 改写了运行时二进制/unit（InstallReporter）。
 	rewrote bool
 	// onApply 在 ApplyConfig 开头调用，供顺序断言观察此刻已经发生的 service 动作。
@@ -263,6 +268,37 @@ func (f *fakeProvider) Status(context.Context) (kphaseruntime.Status, error) {
 		st.Message = "containerd 运行中"
 	}
 	return st, nil
+}
+
+// MissingImages 实现 kphaseruntime.Provider：返回预设的缺失引用或查询错误。
+func (f *fakeProvider) MissingImages(_ context.Context, refs []string) ([]string, error) {
+	f.record("images")
+	f.mu.Lock()
+	f.imageQueries = append(f.imageQueries, append([]string(nil), refs...))
+	missing := append([]string(nil), f.missingImages...)
+	err := f.imagesErr
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return missing, nil
+}
+
+// imageQueryCount 返回 MissingImages 被调用的次数。
+func (f *fakeProvider) imageQueryCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.imageQueries)
+}
+
+// lastImageQuery 返回最近一次 MissingImages 查询的引用集合。
+func (f *fakeProvider) lastImageQuery() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.imageQueries) == 0 {
+		return nil
+	}
+	return append([]string(nil), f.imageQueries[len(f.imageQueries)-1]...)
 }
 
 // newFakeProvider 构造与集群配置匹配的假 provider。

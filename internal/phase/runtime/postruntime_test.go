@@ -19,7 +19,7 @@ func TestPostRuntimeHooksRetryAfterFailureAndConfigChange(t *testing.T) {
 	installDir := filepath.Join(root, "usr", "local", "bin")
 	cluster := testCluster(t)
 	sentinel := filepath.Join(root, "hook-ready")
-	cluster.Hooks.PostRuntime = []string{"test -f " + sentinel}
+	cluster.Node.Hooks.PostRuntime = []string{"test -f " + sentinel}
 	c := testPhaseContext(t, cluster, root, &recordingReporter{})
 	fp := newFakeProvider(root, installDir)
 	svc := newPhaseServices()
@@ -47,7 +47,7 @@ func TestPostRuntimeHooksRetryAfterFailureAndConfigChange(t *testing.T) {
 		t.Fatalf("hook 成功后 Check = (%v, %v), want (true, nil)", done, err)
 	}
 
-	cluster.Hooks.PostRuntime = []string{"true"}
+	cluster.Node.Hooks.PostRuntime = []string{"true"}
 	if done, err := p.Check(ctx, c); err != nil || done {
 		t.Fatalf("hook 命令变化后 Check = (%v, %v), want (false, nil)", done, err)
 	}

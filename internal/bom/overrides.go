@@ -52,6 +52,31 @@ func ParseComponentVersion(s string) (ComponentVersion, error) {
 	return v, nil
 }
 
+// canonicalComponentVersion 把版本覆盖输入归一化成该组件在 BOM 中的规范写法。
+// 输入可带可不带一个 v/V 前缀；输出使用 Component.VersionPrefix，未声明时
+// 沿用默认 Version 的 v 风格。只做前导归一化和格式校验，不比较版本大小。
+func canonicalComponentVersion(c Component, raw string) (string, error) {
+	body := strings.TrimSpace(raw)
+	if strings.HasPrefix(body, "v") || strings.HasPrefix(body, "V") {
+		body = body[1:]
+	}
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return "", fmt.Errorf("version must not be empty")
+	}
+	if strings.HasPrefix(body, "v") || strings.HasPrefix(body, "V") {
+		return "", fmt.Errorf("invalid component version %q: write the leading v at most once", raw)
+	}
+	if _, err := ParseComponentVersion(body); err != nil {
+		return "", err
+	}
+	prefix := c.VersionPrefix
+	if prefix == "" && (strings.HasPrefix(c.Version, "v") || strings.HasPrefix(c.Version, "V")) {
+		prefix = "v"
+	}
+	return prefix + body, nil
+}
+
 // Clone 返回 BOM 的深拷贝。
 func (b *BOM) Clone() *BOM {
 	if b == nil {
@@ -107,6 +132,10 @@ func (b *BOM) WithVersionOverrides(overrides map[string]string) (*BOM, []string,
 		c, ok := b.Components[name]
 		if !ok {
 			return nil, nil, fmt.Errorf("component %q is not in BOM release %s", name, b.Release)
+		}
+		version, err := canonicalComponentVersion(c, version)
+		if err != nil {
+			return nil, nil, fmt.Errorf("component %q: %w", name, err)
 		}
 		// Kubernetes 组件整组处理：先收集，循环结束后统一校验与应用，
 		// 避免"只改了一部分"就落盘出半套版本。

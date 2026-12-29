@@ -159,11 +159,8 @@ func keyFromConfig(cfg *encryptionConfig) ([]byte, error) {
 // 安全约束：**绝不**因为“现有文件不可解析/缺 secretbox key”就生成新密钥覆盖。
 func EnsureConfig(path string, allowCreate bool) (bool, error) {
 	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() {
-			return false, fmt.Errorf("encryption-at-rest configuration %s must be a regular file (current mode=%s)", path, info.Mode().Type())
-		}
-		if info.Mode().Perm()&0o077 != 0 {
-			return false, fmt.Errorf("encryption-at-rest configuration %s has permissions %04o; it must be readable only by root (0600)", path, info.Mode().Perm())
+		if err := validateConfigMode(path, info); err != nil {
+			return false, err
 		}
 	}
 	if fsutil.FileExists(path) {
@@ -202,4 +199,34 @@ func EnsureConfig(path string, allowCreate bool) (bool, error) {
 		return false, fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	return true, nil
+}
+
+// validateConfigMode 校验已有配置的路径类型与权限。EnsureConfig 与
+// ValidateConfig 共用这组判定，保证 Check 与修复对“可用”的理解一致。
+func validateConfigMode(path string, info os.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("encryption-at-rest configuration %s must be a regular file (current mode=%s)", path, info.Mode().Type())
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("encryption-at-rest configuration %s has permissions %04o; it must be readable only by root (0600)", path, info.Mode().Perm())
+	}
+	return nil
+}
+
+// ValidateConfig 只读校验 path 上的静态加密配置是否仍然可复用：路径必须是
+// 普通文件、权限只属于属主（组/其他位必须为 0，正常为 0600）、loadKey 成功。
+// 它绝不写 .invalid 诊断副本，也不修改原文件；control-plane Check 用它，
+// 失败时让 Run 调用 EnsureConfig 给出 fail-closed 的可操作错误。
+func ValidateConfig(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("encryption-at-rest configuration %s is unavailable: %w", path, err)
+	}
+	if err := validateConfigMode(path, info); err != nil {
+		return err
+	}
+	if _, err := loadKey(path); err != nil {
+		return fmt.Errorf("existing encryption-at-rest configuration %s is unusable: %w", path, err)
+	}
+	return nil
 }

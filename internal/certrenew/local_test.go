@@ -392,7 +392,11 @@ func TestLocalReportsClampedValidity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cas["kubernetes-ca"] = shortCA
-	installLeaf(t, f, expiringLeaf())
+	// 叶子当前还在 30 天窗口内、但尚未到达 1 小时后的 CA 到期上限：
+	// 这次重签可以把有效期从 10 分钟延长到 CA 到期时间（10 天请求被钳制）。
+	leaf := expiringLeaf()
+	leaf.validity = 10 * time.Minute
+	installLeaf(t, f, leaf)
 
 	opts := testOptions(t, f.paths, testCluster(t))
 	opts.Restarter = &fakeRestarter{}

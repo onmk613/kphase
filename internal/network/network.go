@@ -11,7 +11,7 @@ func networkSpec(c *render.Context) clusterconfig.NetworkSpec {
 	if c == nil || c.Cluster == nil {
 		return clusterconfig.NetworkSpec{}
 	}
-	return c.Cluster.Network
+	return c.Cluster.Cluster.Network
 }
 
 // boolValue 解引用可选 bool 并给出默认值。

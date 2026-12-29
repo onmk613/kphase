@@ -56,8 +56,8 @@ func APIServerFlags(c *Context) (*profile.APIServerFlags, error) {
 	data := &profile.APIServerFlags{CommonFlags: common}
 	data.AdvertiseAddress = host.Address
 	data.APIServerPort = c.Cluster.APIServerPort()
-	data.ServiceCIDR = spec.Network.ServiceCIDR
-	data.ClusterDomain = spec.Network.DNSDomain
+	data.ServiceCIDR = spec.Cluster.Network.ServiceCIDR
+	data.ClusterDomain = spec.Cluster.Network.DNSDomain
 	data.APIServerCertFile = paths.CertPath(constants.APIServerCertName)
 	data.APIServerKeyFile = paths.CertPath(constants.APIServerKeyName)
 	// ClientCAFile 是集群 CA 证书：模板里 --client-ca-file 与
@@ -90,7 +90,10 @@ func APIServerFlags(c *Context) (*profile.APIServerFlags, error) {
 	data.AuditMaxAge = audit.MaxAge()
 	data.AuditMaxBackup = audit.MaxBackup()
 	data.AuditMaxSize = audit.MaxSize()
-	data.AuditPolicy = audit.Policy
+	data.AuditPolicy, err = audit.EffectivePolicy()
+	if err != nil {
+		return nil, fmt.Errorf("render: controlPlane.audit: %w", err)
+	}
 	if strings.TrimSpace(data.AuditPolicy) == "" {
 		data.AuditPolicy = auditPolicyYAML
 	}
@@ -112,9 +115,9 @@ func ControllerManagerFlags(c *Context) (*profile.ControllerManagerFlags, error)
 
 	data := &profile.ControllerManagerFlags{CommonFlags: common}
 	data.ControllerManagerKubeconfig = paths.KubeconfigPath(constants.ControllerManagerKubeconfigName)
-	data.ClusterCIDR = spec.Network.PodCIDR
-	if spec.Network.NodeCIDRMaskSize != nil {
-		data.NodeCIDRMaskSize = *spec.Network.NodeCIDRMaskSize
+	data.ClusterCIDR = spec.Cluster.Network.PodCIDR
+	if spec.Cluster.Network.NodeCIDRMaskSize != nil {
+		data.NodeCIDRMaskSize = *spec.Cluster.Network.NodeCIDRMaskSize
 	}
 	data.ClusterSigningCertFile = paths.CertPath(constants.CACertName)
 	data.ClusterSigningKeyFile = paths.CertPath(constants.CAKeyName)
@@ -211,7 +214,7 @@ func KubeletFlags(c *Context) (*profile.KubeletFlags, error) {
 	data.NodeIP = host.Address
 	data.ContainerRuntimeEndpoint = containerRuntimeEndpoint
 	data.ClientCAFile = paths.CertPath(constants.CACertName)
-	data.ClusterDomain = spec.Network.DNSDomain
+	data.ClusterDomain = spec.Cluster.Network.DNSDomain
 	if host.IsMaster() {
 		// master 的 kubelet 直接用本机直签的凭据。
 		data.KubeletKubeconfigFile = paths.KubeconfigPath(constants.KubeletKubeconfigName)
@@ -219,7 +222,7 @@ func KubeletFlags(c *Context) (*profile.KubeletFlags, error) {
 		data.BootstrapKubeconfigFile = paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)
 		data.KubeletKubeconfigFile = paths.KubeconfigPath(constants.KubeletKubeconfigName)
 	}
-	if dns := spec.Network.ClusterDNS; dns != "" {
+	if dns := spec.Cluster.Network.ClusterDNS; dns != "" {
 		data.KubeletClusterDNS = []string{dns}
 	}
 	// 污点只来自配置里为该节点声明的 hosts[].taints。kubelet builder 仅在
@@ -269,7 +272,7 @@ func etcdServers(c *Context) []string {
 // 托管 containerd 跟随 systemdCgroup（false → cgroupfs），默认 systemd；
 // 两者必须一致，否则 containerd 用 cgroupfs 而 kubelet 声称 systemd。
 func cgroupDriver(spec *clusterconfig.Cluster) string {
-	if sc := spec.Node.Runtime.Containerd.SystemdCgroup; sc != nil && !*sc {
+	if sc := spec.Worker.Runtime.Containerd.SystemdCgroup; sc != nil && !*sc {
 		return "cgroupfs"
 	}
 	return "systemd"

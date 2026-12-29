@@ -71,6 +71,9 @@ func (p Paths) Kphase() string {
 }
 func (p Paths) NodeConfig() string    { return filepath.Join(p.Kphase(), "node.yaml") }
 func (p Paths) ClusterConfig() string { return filepath.Join(p.Kphase(), "cluster.yaml") }
+
+// InstallIntent 是未完成 init 的持久化续跑记录。
+func (p Paths) InstallIntent() string { return filepath.Join(p.State(), "install-intent.json") }
 func (p Paths) Desired() string       { return filepath.Join(p.Kphase(), "desired") }
 func (p Paths) DesiredChecksums() string {
 	return filepath.Join(p.Desired(), "checksums.json")

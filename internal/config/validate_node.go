@@ -24,11 +24,16 @@ var registryMirrorPattern = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{
 
 func validateRuntime(res *ValidationResult, c *Cluster, spec *field.Path) {
 	p := spec.Child("runtime")
-	if patch := strings.TrimSpace(c.Node.Runtime.Containerd.ConfigPatch); patch != "" {
+	validateVersionOverride(res, p.Child("containerd", "version"), c.Worker.Runtime.Containerd.Version)
+	validateVersionOverride(res, p.Child("runc", "version"), c.Worker.Runtime.Runc.Version)
+	validateVersionOverride(res, p.Child("cniPlugins", "version"), c.Worker.Runtime.CNIPlugins.Version)
+	validateVersionOverride(res, p.Child("pause", "version"), c.Worker.Runtime.Pause.Version)
+	validateImageReference(res, p.Child("pause", "image"), c.Worker.Runtime.Pause.Image)
+	if patch := strings.TrimSpace(c.Worker.Runtime.Containerd.ConfigPatch); patch != "" {
 		validateContainerdConfigPatch(res, p.Child("containerd", "configPatch"), patch)
 	}
-	validateDataDir(res, p.Child("containerd", "root"), c.Node.Runtime.Containerd.Root)
-	registries := c.Node.Runtime.Containerd.Registries
+	validateDataDir(res, p.Child("containerd", "root"), c.Worker.Runtime.Containerd.Root)
+	registries := c.Worker.Runtime.Containerd.Registries
 	mirrors := p.Child("containerd", "registries", "mirrors")
 	for _, host := range slices.Sorted(maps.Keys(registries.Mirrors)) {
 		if err := validateRegistryHost(host); err != nil {
@@ -106,21 +111,21 @@ type reservedContainerdPatchKey struct {
 // reservedContainerdPatchKeys 是 containerd.configPatch 不允许覆盖的键，按渲染写入
 // 的 containerd 1.x schema 形式（见 render.RenderContainerdConfig）。它们决定
 // containerd 把数据写到哪里、用哪个 cgroup 驱动、用哪个 pause 镜像——这些值
-// 必须与 node.runtime.containerd 的结构化字段、kubelet 的 cgroupDriver 和离线
+// 必须与 worker.runtime.containerd 的结构化字段、kubelet 的 cgroupDriver 和离线
 // 物料保持一致，覆盖只会让节点起不来或 Pod 无法创建。
 // 切片按 display 键排序，保证校验错误顺序确定。
 var reservedContainerdPatchKeys = []reservedContainerdPatchKey{
 	{
 		`plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options.SystemdCgroup`,
 		[]string{"plugins", "io.containerd.grpc.v1.cri", "containerd", "runtimes", "runc", "options", "SystemdCgroup"},
-		"use node.runtime.containerd.systemdCgroup (it must match kubelet's cgroupDriver)",
+		"use worker.runtime.containerd.systemdCgroup (it must match kubelet's cgroupDriver)",
 	},
 	{
 		`plugins."io.containerd.grpc.v1.cri".sandbox_image`,
 		[]string{"plugins", "io.containerd.grpc.v1.cri", "sandbox_image"},
-		"determined by the BOM pause image; use images.components.pause to change the image",
+		"determined by the BOM pause image; use worker.runtime.pause.image to change the image",
 	},
-	{`root`, []string{"root"}, "use node.runtime.containerd.root (path logic depends on it)"},
+	{`root`, []string{"root"}, "use worker.runtime.containerd.root (path logic depends on it)"},
 	{`version`, []string{"version"}, "fixed to 2 (containerd configuration schema version)"},
 }
 
@@ -167,9 +172,9 @@ func nestedMapHas(m map[string]any, keys []string) bool {
 var reservedKubeletConfigPatch = map[string]string{
 	"authentication":           "fixed to x509 + webhook (security baseline)",
 	"authorization":            "fixed to Webhook (security baseline)",
-	"cgroupDriver":             "determined by node.runtime",
-	"clusterDomain":            "determined by network.dnsDomain",
-	"containerRuntimeEndpoint": "determined by node.runtime",
+	"cgroupDriver":             "determined by worker.runtime",
+	"clusterDomain":            "determined by cluster.network.dnsDomain",
+	"containerRuntimeEndpoint": "determined by worker.runtime",
 	"healthzBindAddress":       "fixed to 127.0.0.1 (kphase health checks go through localhost)",
 	"healthzPort":              "fixed to 10248 (kphase health check port)",
 	"port":                     "fixed to 10250 (apiserver exec/logs/port-forward channel)",
@@ -180,9 +185,9 @@ var reservedKubeletConfigPatch = map[string]string{
 }
 
 func validateKubelet(res *ValidationResult, c *Cluster, spec *field.Path) {
-	validateDataDir(res, spec.Child("kubelet", "rootDir"), c.Node.Kubelet.RootDir)
+	validateDataDir(res, spec.Child("kubelet", "rootDir"), c.Worker.Kubelet.RootDir)
 	patch := spec.Child("kubelet", "configPatch")
-	for _, key := range slices.Sorted(maps.Keys(c.Node.Kubelet.ConfigPatch)) {
+	for _, key := range slices.Sorted(maps.Keys(c.Worker.Kubelet.ConfigPatch)) {
 		if reason := reservedKubeletConfigPatch[key]; reason != "" {
 			res.Errors = append(res.Errors, field.Forbidden(
 				patch.Key(key),
@@ -192,8 +197,8 @@ func validateKubelet(res *ValidationResult, c *Cluster, spec *field.Path) {
 }
 
 func validateHostInit(res *ValidationResult, c *Cluster, spec *field.Path) {
-	p := spec.Child("host")
-	for i, m := range c.Node.Host.KernelModules {
+	p := spec
+	for i, m := range c.Node.KernelModules {
 		key := p.Child("kernelModules").Index(i)
 		name := strings.TrimSpace(m)
 		if name == "" {
@@ -211,8 +216,8 @@ func validateHostInit(res *ValidationResult, c *Cluster, spec *field.Path) {
 			res.Errors = append(res.Errors, field.Invalid(key, m, "module name must not start with '-' (modprobe would treat it as an option)"))
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(c.Node.Host.Sysctls)) {
-		v := c.Node.Host.Sysctls[k]
+	for _, k := range slices.Sorted(maps.Keys(c.Node.Sysctls)) {
+		v := c.Node.Sysctls[k]
 		if err := ValidateSysctlKey(k); err != nil {
 			res.Errors = append(res.Errors, field.Invalid(p.Child("sysctls").Key(k), k, err.Error()))
 		}

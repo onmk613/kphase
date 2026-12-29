@@ -36,17 +36,21 @@ func newLeaveOptions(opts *options.GlobalOptions, keepData, keepHostInit, purge,
 	if cluster != nil {
 		paths = cluster.WithDataDirs(paths)
 	}
+	skips := dataDirSkipsFor(cluster, opts)
 	lo := &kphasereset.LeaveOptions{
-		Paths:             paths,
-		Client:            client,
-		Force:             force,
-		DryRun:            opts.DryRun,
-		Report:            opts.Reporter,
-		KeepData:          keepData,
-		KeepHostInit:      keepHostInit,
-		Purge:             purge,
-		ContainerdDataDir: containerdDataDirFor(cluster),
-		KubeRouterEnabled: kubeRouterEnabledFor(cluster),
+		Paths:              paths,
+		Client:             client,
+		Force:              force,
+		DryRun:             opts.DryRun,
+		Report:             opts.Reporter,
+		KeepData:           keepData,
+		KeepHostInit:       keepHostInit,
+		Purge:              purge,
+		ContainerdDataDir:  containerdDataDirFor(cluster),
+		SkipKubeletData:    skips.Kubelet,
+		SkipEtcdData:       skips.Etcd,
+		SkipContainerdData: skips.Containerd,
+		KubeRouterEnabled:  kubeRouterEnabledFor(cluster),
 		StopKubelet: func(ctx context.Context) error {
 			units := systemd.UnitController{Runner: execx.Default(), Report: opts.ReporterOrDiscard()}
 			return units.Stop(ctx, constants.ComponentKubelet+".service")
@@ -102,8 +106,8 @@ func loadClusterForReset(opts *options.GlobalOptions) (*clusterconfig.Cluster, e
 
 // containerdDataDirFor 返回 purge 时要删除的 containerd 数据目录。
 func containerdDataDirFor(cluster *clusterconfig.Cluster) string {
-	if cluster != nil && cluster.Node.Runtime.Containerd.Root != "" {
-		return cluster.Node.Runtime.Containerd.Root
+	if cluster != nil && cluster.Worker.Runtime.Containerd.Root != "" {
+		return cluster.Worker.Runtime.Containerd.Root
 	}
 	return "/var/lib/containerd"
 }
@@ -119,27 +123,37 @@ func kubeRouterEnabledFor(cluster *clusterconfig.Cluster) *bool {
 }
 
 // printLeaveResult 输出 leave 的摘要。
-func printLeaveResult(opts *options.GlobalOptions, res *kphasereset.LeaveResult, message string) {
-	if res == nil {
+// runErr 非 nil 时只能报失败（不得出现成功文案或 Host reset complete）；
+// dry-run 只输出 would 语义，不宣称节点已经离群或主机已经重置。
+func printLeaveResult(opts *options.GlobalOptions, res *kphasereset.LeaveResult, message string, runErr error) {
+	report := opts.ReporterOrDiscard()
+	if res != nil {
+		if res.EtcdMemberRemoved {
+			report.Infof("Removed etcd member %s (ID=%d)", res.NodeName, res.EtcdMemberID)
+		}
+		if res.NodeDeleted {
+			report.Infof("Deleted Node object %s", res.NodeName)
+		}
+		if res.Reset && runErr == nil && !opts.DryRun {
+			report.Infof("Host reset complete")
+		}
+		for _, item := range res.Skipped {
+			report.Infof("Skipped: %s", item)
+		}
+		for _, item := range res.Warnings {
+			report.Warnf("%s", item)
+		}
+	}
+	if runErr != nil {
+		report.Result(false, "This node has not left the cluster: %v", runErr)
 		return
 	}
-	report := opts.Reporter
-	if res.EtcdMemberRemoved {
-		report.Infof("Removed etcd member %s (ID=%d)", res.NodeName, res.EtcdMemberID)
+	if opts.DryRun {
+		report.Infof("dry-run: would leave the cluster and reset this host")
+		return
 	}
-	if res.NodeDeleted {
-		report.Infof("Deleted Node object %s", res.NodeName)
+	if res == nil || message == "" {
+		return
 	}
-	if res.Reset {
-		report.Infof("Host reset complete")
-	}
-	for _, item := range res.Skipped {
-		report.Infof("Skipped: %s", item)
-	}
-	for _, item := range res.Warnings {
-		report.Warnf("%s", item)
-	}
-	if message != "" {
-		report.Result(true, "%s", message)
-	}
+	report.Result(true, "%s", message)
 }

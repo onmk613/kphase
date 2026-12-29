@@ -115,7 +115,7 @@ func Plan(cfg *clusterconfig.Cluster, host *clusterconfig.Host) ([]Step, error) 
 // 不会自动重放，因此列表同步写进 modules-load.d。空列表也会写空文件，
 // 保证上一次的受管列表被清掉。
 func planModules(cfg *clusterconfig.Cluster) []Step {
-	modules := normalizeModules(cfg.Node.Host.KernelModules)
+	modules := normalizeModules(cfg.Node.KernelModules)
 	steps := make([]Step, 0, len(modules)+1)
 	for _, name := range modules {
 		steps = append(steps, Step{
@@ -146,7 +146,7 @@ func planModules(cfg *clusterconfig.Cluster) []Step {
 // 保留，因此同步写 /etc/sysctl.d 让 systemd-sysctl 重放。键名排序保证顺序确定，
 // 空 map 也会写空文件以清掉上一次的受管内容。
 func planSysctls(cfg *clusterconfig.Cluster) []Step {
-	sysctls := cfg.Node.Host.Sysctls
+	sysctls := cfg.Node.Sysctls
 	keys := slices.Sorted(maps.Keys(sysctls))
 	steps := make([]Step, 0, len(keys)+1)
 	for _, key := range keys {
@@ -209,8 +209,8 @@ func planDirs(cfg *clusterconfig.Cluster, host *clusterconfig.Host) []Step {
 
 // planHooks 生成 preHostInit 钩子步骤（保持配置里的声明顺序）。
 func planHooks(cfg *clusterconfig.Cluster) []Step {
-	steps := make([]Step, 0, len(cfg.Hooks.PreHostInit))
-	for i, hook := range cfg.Hooks.PreHostInit {
+	steps := make([]Step, 0, len(cfg.Node.Hooks.PreHostInit))
+	for i, hook := range cfg.Node.Hooks.PreHostInit {
 		command := strings.TrimSpace(hook)
 		if command == "" {
 			continue
@@ -263,7 +263,7 @@ func renderFile(ctx context.Context, p FilePayload, ap Applier) (renderedFile, e
 // section32Dirs 返回 Kubernetes 必需目录及其权限位。
 func section32Dirs(cfg *clusterconfig.Cluster, host *clusterconfig.Host) map[string]fs.FileMode {
 	kubeletDir := constants.KubeletDir
-	if dir := strings.TrimSpace(cfg.Node.Kubelet.RootDir); dir != "" {
+	if dir := strings.TrimSpace(cfg.Worker.Kubelet.RootDir); dir != "" {
 		kubeletDir = dir
 	}
 	dirs := map[string]fs.FileMode{
@@ -285,7 +285,7 @@ func section32Dirs(cfg *clusterconfig.Cluster, host *clusterconfig.Host) map[str
 		dirs[constants.CNIBinDir] = 0o755
 		dirs[constants.CNIDataDir] = 0o755
 		dirs[constants.ManifestsDir] = 0o755
-		if root := strings.TrimSpace(cfg.Node.Runtime.Containerd.Root); root != "" {
+		if root := strings.TrimSpace(cfg.Worker.Runtime.Containerd.Root); root != "" {
 			dirs[root] = 0o755
 		}
 	}

@@ -136,8 +136,8 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		c.Reporter().Debugf("runtime configuration does not match the desired state (actual %s, expected %s)", st.ConfigHash, want)
 		return false, nil
 	}
-	if !p.imagesImported(c) {
-		c.Reporter().Debugf("artifact images have not been imported into the runtime yet")
+	if !p.imagesImported(ctx, c, prov) {
+		c.Reporter().Debugf("artifact images are missing from the runtime or have not been imported yet")
 		return false, nil
 	}
 	hooks := postRuntimeHooks(c)
@@ -192,34 +192,59 @@ func currentImageState(c *phase.Context) (imagesState, error) {
 	return st, nil
 }
 
-// imagesImported 报告物料镜像是否已经按当前归档/引用集合导入。
-func (p *Phase) imagesImported(c *phase.Context) bool {
+// imagesStateMatches 报告 sentinel 是否记录了当前归档摘要与引用集合；
+// 命中时返回当前状态，调用方无需再读一遍 layout。
+func imagesStateMatches(c *phase.Context) (imagesState, bool) {
+	data, err := os.ReadFile(imagesSentinel(c))
+	if err != nil {
+		return imagesState{}, false
+	}
+	var recorded imagesState
+	if jsonx.Unmarshal(data, &recorded) != nil {
+		return imagesState{}, false
+	}
+	current, err := currentImageState(c)
+	if err != nil {
+		return imagesState{}, false
+	}
+	if recorded.ArchiveSHA256 != current.ArchiveSHA256 {
+		return imagesState{}, false
+	}
+	if len(recorded.References) != len(current.References) {
+		return imagesState{}, false
+	}
+	for i := range recorded.References {
+		if recorded.References[i] != current.References[i] {
+			return imagesState{}, false
+		}
+	}
+	return current, true
+}
+
+// imagesImported 报告物料镜像是否已经按当前归档/引用集合导入，并且当前
+// containerd 里确实存在这些镜像。sentinel 只是本地历史记录，不能替代
+// containerd 的真实状态：数据目录重建、ctr images prune 或镜像 GC/误删后
+// sentinel 仍在，但镜像已经没了。查询失败按未收敛处理（不能当作已完成）。
+func (p *Phase) imagesImported(ctx context.Context, c *phase.Context, prov kphaseruntime.Provider) bool {
 	dir := imagesLayout(c)
 	if dir == "" || !fsutil.FileExists(filepath.Join(dir, ocilayout.LayoutFile)) {
 		return true
 	}
-	data, err := os.ReadFile(imagesSentinel(c))
+	current, ok := imagesStateMatches(c)
+	if !ok {
+		return false
+	}
+	if len(current.References) == 0 {
+		return true
+	}
+	missing, err := prov.MissingImages(ctx, current.References)
 	if err != nil {
+		c.Reporter().Debugf("failed to verify artifact images in containerd: %v", err)
 		return false
 	}
-	var recorded imagesState
-	if jsonx.Unmarshal(data, &recorded) != nil {
+	if len(missing) > 0 {
+		c.Reporter().Debugf("containerd is missing %d artifact images: %v", len(missing), missing)
 		return false
-	}
-	current, err := currentImageState(c)
-	if err != nil {
-		return false
-	}
-	if recorded.ArchiveSHA256 != current.ArchiveSHA256 {
-		return false
-	}
-	if len(recorded.References) != len(current.References) {
-		return false
-	}
-	for i := range recorded.References {
-		if recorded.References[i] != current.References[i] {
-			return false
-		}
 	}
 	return true
 }
@@ -245,15 +270,15 @@ func writeImagesState(c *phase.Context, refs []string) error {
 // importBundleImages 在 containerd 就绪后导入物料里的镜像。
 // 这是干净节点能离线 join 的关键：kubelet 在注册前需要 pause，worker 的
 // Service 代理需要 kube-proxy；这些镜像都在已导入的物料里，不能等 join 完成。
-func (p *Phase) importBundleImages(ctx context.Context, c *phase.Context) error {
+func (p *Phase) importBundleImages(ctx context.Context, c *phase.Context, prov kphaseruntime.Provider) error {
 	dir := imagesLayout(c)
 	if dir == "" || !fsutil.FileExists(filepath.Join(dir, ocilayout.LayoutFile)) {
 		return nil
 	}
 	// ctr 默认连 containerd 的默认 socket；显式带上运行时的 CRI socket，
 	// 非默认布局下也不会导到另一个 daemon 里。
-	importer := kphaseruntime.CTRImageImporter{Address: kphaseruntime.DefaultCRISocket}
-	if p.imagesImported(c) {
+	importer := kphaseruntime.CTRImageImporter{Address: kphaseruntime.DefaultCRISocket, Commands: p.Commands}
+	if p.imagesImported(ctx, c, prov) {
 		c.Reporter().Debugf("artifact images were already imported for the current archive (%s)", imagesSentinel(c))
 		return nil
 	}
@@ -396,7 +421,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if err := p.waitForRuntime(ctx, prov, c); err != nil {
 		return err
 	}
-	if err := p.importBundleImages(ctx, c); err != nil {
+	if err := p.importBundleImages(ctx, c, prov); err != nil {
 		return err
 	}
 	if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
@@ -538,7 +563,7 @@ func runtimeSpec(c *phase.Context) clusterconfig.RuntimeSpec {
 	if c == nil || c.Cluster == nil {
 		return clusterconfig.RuntimeSpec{}
 	}
-	return c.Cluster.Node.Runtime
+	return c.Cluster.Worker.Runtime
 }
 
 func (p *Phase) services() kphaseruntime.ServiceManager {

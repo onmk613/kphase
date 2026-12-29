@@ -158,7 +158,11 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 		}
 	}
 	if report.Renewed == 0 && report.Failed == 0 {
-		report.Notes = append(report.Notes, fmt.Sprintf("all certificates are outside the renewal window (%s); nothing to renew", opts.warnBefore()))
+		if report.caExpiryLimited {
+			report.Notes = append(report.Notes, "one or more certificates have reached the CA expiry limit; renewal cannot extend them further—rotate the CA to renew them")
+		} else {
+			report.Notes = append(report.Notes, fmt.Sprintf("all certificates are outside the renewal window (%s); nothing to renew", opts.warnBefore()))
+		}
 	}
 	return report, joinErrors(report.failures)
 }
@@ -198,27 +202,38 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 	oldNotAfter := leaf.NotAfter
 	result.OldNotAfter = &oldNotAfter
 
-	if !opts.Force && !pki.ExpiresWithin(leaf, warnBefore, now) {
+	issuer := findIssuer(cas, leaf)
+	var issuerCert *x509.Certificate
+	if issuer != nil {
+		issuerCert = issuer.CA.Cert
+	}
+	decision := pki.AssessRenewal(leaf, issuerCert, validity, warnBefore, now)
+	if !opts.Force && !decision.Needed {
 		if !pki.CertificatePairMatches(certPath, keyPath) {
 			// 到期窗口的快速路径不能只看证书时间：证书/私钥失配时，旧逻辑
 			// 会 skip 并让损坏的成对状态永久保留。继续走到重签，自愈这对凭据。
 			result.Warnings = append(result.Warnings, "certificate and private key do not match; renewing")
 		} else {
-			result.Skipped = fmt.Sprintf("valid until %s; still outside the renewal window (%s)",
-				leaf.NotAfter.UTC().Format("2006-01-02"), warnBefore)
+			if decision.CAExpiryLimited {
+				result.Skipped = fmt.Sprintf("valid until %s; already at the CA expiry limit (%s): renewal cannot extend it further; rotate the CA to renew this certificate",
+					leaf.NotAfter.UTC().Format("2006-01-02"), issuerCert.NotAfter.UTC().Format("2006-01-02"))
+				r.caExpiryLimited = true
+			} else {
+				result.Skipped = fmt.Sprintf("valid until %s; still outside the renewal window (%s)",
+					leaf.NotAfter.UTC().Format("2006-01-02"), warnBefore)
+			}
 			r.Skipped++
 			r.Results = append(r.Results, result)
 			return nil
 		}
 	}
-	issuer := findIssuer(cas, leaf)
 	if issuer == nil {
 		result.Error = fmt.Sprintf("cannot find the CA that issued this certificate (%s was not issued by a local CA; it may be an enterprise CA)", leaf.Issuer.CommonName)
 		r.fail(result, fmt.Errorf("%s: %s", certPath, result.Error))
 		return nil
 	}
 	if opts.DryRun {
-		newNotAfter := now.Add(validity)
+		newNotAfter := pki.ClampNotAfter(now.Add(validity), issuer.CA.Cert.NotAfter)
 		result.NewNotAfter = &newNotAfter
 		result.Renewed = true
 		r.Renewed++
@@ -250,7 +265,8 @@ func (r *Report) renewOne(opts Options, cas []caRef, spec pki.Leaf, selected boo
 	result.Fingerprint = pki.Fingerprint(issued.Cert)
 	result.Warnings = issued.Warnings
 	for _, warning := range issued.Warnings {
-		// 有效期被钳制到 CA 到期时间：下一次运行这张证书会立刻再进入续期窗口。
+		// 有效期被钳制到 CA 到期时间：这是终态，下一次运行会按 CA 到期上限
+		// 跳过它，只有轮换 CA 才能继续延长。
 		warning = fmt.Sprintf("%s: %s", spec.CertFile, warning)
 		r.Notes = append(r.Notes, warning)
 		opts.Reporter().Warnf("%s", warning)

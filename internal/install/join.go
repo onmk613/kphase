@@ -229,7 +229,7 @@ func (o *Options) verifyConfigDigest(info *discovery.Info) error {
 	}
 	if info.SharedConfigDigest != shared {
 		return fmt.Errorf("cluster.yaml shared fields do not match the values published by the cluster: local %s, cluster %s. "+
-			"First make master hosts, controlPlane.endpoint, apiServer.port, kubernetesVersion, network.* and images.* consistent on all masters (see config validate for the shared fields)",
+			"First make the shared fields consistent on all nodes: master hosts, controlPlane.endpoint, controlPlane.apiServer.port, kubernetesVersion, cluster.network.* and worker.runtime version/image overrides (see config validate for the shared fields)",
 			shared, info.SharedConfigDigest)
 	}
 	if o.JoinSecret != nil && o.JoinSecret.Role == clusterconfig.RoleMaster {

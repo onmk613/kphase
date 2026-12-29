@@ -13,7 +13,7 @@ func TestExtraArgsAreIsolatedPerComponent(t *testing.T) {
 	cluster.ControlPlane.APIServer.ExtraArgs = map[string]string{
 		"audit-log-format": "json",
 	}
-	cluster.Node.Kubelet.ExtraArgs = map[string]string{
+	cluster.Worker.Kubelet.ExtraArgs = map[string]string{
 		"max-pods": "77",
 	}
 	cluster.ControlPlane.Etcd.Local.ExtraArgs = map[string]string{

@@ -17,7 +17,7 @@
 | 资源 | 建议 ≥ 2 vCPU、≥ 2 GiB 内存，数据目录留足磁盘/inode；preflight 不再自动检查资源（安装前请自行确认） |
 | cgroup | 必须 v2（Kubernetes ≥ 1.35 的 kubelet 在 cgroup v1 上不会启动；preflight 直接失败） |
 | 容器 | 不支持在容器内执行 host-init |
-| 宿主命令 | `systemctl`、`modprobe`、`sysctl`；worker 还需要 `iptables`（bridge/portmap/kube-proxy 依赖）；配置了 `hooks` 时还需要 `sh`。`nftables` 模式的 `nft` 在 kube-proxy 镜像内，不要求宿主安装。preflight 会检查必需命令与端口（含 10249/10256）是否空闲 |
+| 宿主命令 | `systemctl`、`modprobe`、`sysctl`；worker 还需要 `iptables`（bridge/portmap/kube-proxy 依赖）；配置了 `node.hooks` 时还需要 `sh`。`nftables` 模式的 `nft` 在 kube-proxy 镜像内，不要求宿主安装。preflight 会检查必需命令与端口（含 10249/10256）是否空闲 |
 | 端口 | apiserver 端口（默认 6443）、2379、2380、10250、20244、10256 等；HA 入口由 kube-vip 或自备外部 LB 提供 |
 | 权限 | 写命令（`init`/`join`/`node repair`/`reset`/`cert renew`/`cert timer`/`bundle load`/`etcd snapshot create\|restore`）需 root，以非 root 运行会在动手前被拒绝并提示 `sudo`；查询类不需要。集群级命令需 master 上的 `admin.conf` 或 `super-admin.conf` |
 
@@ -64,21 +64,22 @@ go build -o bin/kphase ./cmd/kphase
 Service 代理统一由 **kube-proxy** 承担，kphase 以 DaemonSet 部署（hostNetwork，
 使用自己的 ServiceAccount token 访问 apiserver）：
 
-- `network.kubeRouter.enabled=true`（默认）：kube-router 只做 CNI/路由/网络策略，
+- `cluster.network.kubeRouter.enabled=true`（默认）：kube-router 只做 CNI/路由/网络策略，
   固定 `--run-service-proxy=false`，不自动替换 kube-proxy；CNI conflist 由 kube-router
   自己生成并写入 `/etc/cni/net.d`，kphase 只提供基础模板；
-- `network.kubeRouter.enabled=false`：关闭 kube-router，由第三方 CNI 自己生成 CNI 配置；kphase 不写 CNI 配置，但默认仍部署 kube-proxy；
+- `cluster.network.kubeRouter.enabled=false`：关闭 kube-router，由第三方 CNI 自己生成 CNI 配置；kphase 不写 CNI 配置，但默认仍部署 kube-proxy；
   如果第三方 CNI 自带 kube-proxy replacement（Cilium/Calico 等），把
-  `network.kubeProxy.enabled` 设为 `false`。
+  `cluster.network.kubeProxy.enabled` 设为 `false`。
 
 ```yaml
-network:
-  kubeRouter:
-    enabled: true        # 默认 true；false 时由第三方 CNI 接管
-  kubeProxy:
-    enabled: true        # 默认 true
-    mode: ipvs           # ipvs（默认）| iptables | nftables
-    scheduler: rr        # 仅 ipvs 模式生效
+cluster:
+  network:
+    kubeRouter:
+      enabled: true        # 默认 true；false 时由第三方 CNI 接管
+    kubeProxy:
+      enabled: true        # 默认 true
+      mode: ipvs           # ipvs（默认）| iptables | nftables
+      scheduler: rr        # 仅 ipvs 模式生效
 ```
 
 `nftables` 模式要求每个节点内核 **>= 5.13**：`config validate` 会提示，
@@ -86,9 +87,9 @@ network:
 kube-proxy 会自行清理另一种模式的规则。
 
 容器运行时固定为 kphase 托管的 containerd（`runtime` phase 负责二进制、unit、
-`config.toml` 与 CNI 插件）；第三方 CNI（`network.kubeRouter.enabled: false`）以及 Service 代理
-的完整写法见 [`cluster-config.md`](cluster-config.md) 的 `node.runtime` /
-`network.kubeRouter` / `network.kubeProxy`，命令行用法见
+`config.toml` 与 CNI 插件）；第三方 CNI（`cluster.network.kubeRouter.enabled: false`）以及 Service 代理
+的完整写法见 [`cluster-config.md`](cluster-config.md) 的 `worker.runtime` /
+`cluster.network.kubeRouter` / `cluster.network.kubeProxy`，命令行用法见
 [`cli-reference.md`](cli-reference.md)。
 
 ---
@@ -101,7 +102,7 @@ kphase config validate -f cluster.yaml     # 严格校验（未知字段会报�
 ```
 
 从 [`../cluster.yaml`](../cluster.yaml) 复制并按环境修改：`cluster.hosts`、`address`、`roles`、
-`controlPlane.endpoint`、`network.podCIDR/serviceCIDR` 等。
+`controlPlane.endpoint`、`cluster.network.podCIDR/serviceCIDR` 等。
 
 纯 worker，以及多 master 集群里的 worker 角色（含混合节点），都必须通过稳定的
 `controlPlane.endpoint` 访问 apiserver。两种提供方式：
@@ -127,9 +128,9 @@ kubelet 只使用 `controlPlane.endpoint` 这一个地址。多 master 下这里
 配置只有一种来源：**每个节点本地都有一份 `cluster.yaml`**，`init`/`join` 用 `-f` 指定或使用默认路径。每个节点都可以有自己的文件，但必须遵守：
 
 - 所有节点的文件都包含完整的全部 master host 条目；
-- 所有节点一致：master hosts、`controlPlane.endpoint`、`controlPlane.apiServer.port`、`kubernetesVersion`、`network.*`、`images.*`；
+- 所有节点一致：master hosts、`controlPlane.endpoint`、`controlPlane.apiServer.port`、`kubernetesVersion`、`cluster.network.*`、`worker.runtime` 的版本/镜像覆盖（containerd、runc、cniPlugins、pause）；
 - 所有 master 一致：完整 `controlPlane.*` 与 `addons.*`；
-- 可以因节点不同：`node.*`、顶层 `hooks`、worker 自己的 host 条目。
+- 可以因节点不同：`node.*`（含 `node.hooks`）、`worker.kubelet`、`worker.runtime` 的本地设置、worker 自己的 host 条目。
 
 详见 [`cluster-config.md`](cluster-config.md) §2.3。master 会发布 `sharedConfigDigest` / `masterConfigDigest`，`join`、worker 的 `node repair` 以及 `status` 都能发现共享字段漂移。
 

@@ -1,14 +1,8 @@
 package version_test
 
 import (
-	"bytes"
 	"strings"
 	"testing"
-
-	"github.com/spf13/cobra"
-
-	"github.com/onmk613/kphase/internal/cli"
-	"github.com/onmk613/kphase/internal/cli/options"
 )
 
 type textComponent struct {
@@ -45,25 +39,4 @@ func textComponents(t *testing.T, out string) []textComponent {
 		t.Fatalf("没有解析到组件:\n%s", out)
 	}
 	return components
-}
-
-func executeRoot(t *testing.T, args ...string) (string, error) {
-	t.Helper()
-	root := cli.NewRootCmd()
-	// 测试以普通用户运行：去掉命令树上的 root 标记，守卫本身由 options 包的单测覆盖。
-	stripRootCheck(root)
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetIn(strings.NewReader(""))
-	root.SetArgs(args)
-	err := root.Execute()
-	return out.String(), err
-}
-
-func stripRootCheck(cmd *cobra.Command) {
-	delete(cmd.Annotations, options.AnnotationRequiresRoot)
-	for _, child := range cmd.Commands() {
-		stripRootCheck(child)
-	}
 }

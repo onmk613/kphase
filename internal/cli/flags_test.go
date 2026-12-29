@@ -7,6 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/onmk613/kphase/internal/cli/clitest"
 )
 
 // sharedFlagNames 是按命令注册的共享标志；本测试固定每个命令接受哪些标志。
@@ -122,7 +124,7 @@ func TestRejectsFlagsOutsideCommandScope(t *testing.T) {
 		{"reset", "--level", "L2"},
 	}
 	for _, args := range cases {
-		if out, err := executeRoot(t, args...); err == nil {
+		if out, err := clitest.ExecuteRoot(t, NewRootCmd, args...); err == nil {
 			t.Errorf("kphase %s should fail, got:\n%s", strings.Join(args, " "), out)
 		}
 	}
@@ -136,7 +138,7 @@ func TestGlobalVerboseIsInherited(t *testing.T) {
 		{"-v", "config", "default"},
 		{"config", "default", "--verbose"},
 	} {
-		if out, err := executeRoot(t, args...); err != nil {
+		if out, err := clitest.ExecuteRoot(t, NewRootCmd, args...); err != nil {
 			t.Errorf("kphase %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
@@ -179,7 +181,7 @@ func TestHelpOnlyShowsRelevantFlags(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		out, err := executeRoot(t, tc.args...)
+		out, err := clitest.ExecuteRoot(t, NewRootCmd, tc.args...)
 		if err != nil {
 			t.Fatalf("kphase %s: %v\n%s", strings.Join(tc.args, " "), err, out)
 		}

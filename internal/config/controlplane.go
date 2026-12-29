@@ -21,6 +21,8 @@ const (
 type KubeVIPSpec struct {
 	// Enabled 是否由 kphase 在 master 上部署 kube-vip。
 	Enabled bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	// Version 是 kube-vip 二进制的版本覆盖；为空时使用 BOM 默认版本。
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
 	// Address 是 kube-vip 绑定的 IPv4 VIP；启用时必填。
 	Address string `json:"address,omitempty" yaml:"address,omitempty"`
 	// Interface 是绑定 VIP 的网卡；auto 表示省略该字段，让 kube-vip 自动选择默认路由网卡。
@@ -119,6 +121,8 @@ func (s EtcdSpec) Mode() string {
 
 // LocalEtcdSpec 是 kphase 托管的 etcd。
 type LocalEtcdSpec struct {
+	// Version 是 etcd 二进制的版本覆盖；为空时使用 BOM 默认版本。
+	Version   string            `json:"version,omitempty" yaml:"version,omitempty"`
 	DataDir   string            `json:"dataDir,omitempty" yaml:"dataDir,omitempty"`
 	ExtraArgs map[string]string `json:"extraArgs,omitempty" yaml:"extraArgs,omitempty"`
 }
@@ -183,7 +187,8 @@ func (s ControlPlaneSpec) KubeVIPEnabled() bool {
 }
 
 // AuditSpec 配置 apiserver 审计。
-// Policy 为空时使用内置默认策略；Enabled 缺省为 true，保持安全默认。
+// Policy 与 PolicyFile 二选一，都为空时使用内置默认策略；Enabled 缺省为 true，
+// 保持安全默认。
 type AuditSpec struct {
 	Enabled      *bool `json:"enabled,omitzero" yaml:"enabled,omitempty"`
 	LogMaxAge    *int  `json:"logMaxAge,omitzero" yaml:"logMaxAge,omitempty"`
@@ -191,6 +196,10 @@ type AuditSpec struct {
 	LogMaxSize   *int  `json:"logMaxSize,omitzero" yaml:"logMaxSize,omitempty"`
 	// Policy 是完整的 audit.k8s.io/v1 Policy YAML；为空时使用内置默认策略。
 	Policy string `json:"policy,omitempty" yaml:"policy,omitempty"`
+	// PolicyFile 是保存完整 audit.k8s.io/v1 Policy YAML 的文件绝对路径，
+	// 与 Policy 二选一。文件在每台 master 上用于渲染/摘要时读取，实际内容参与
+	// 摘要；普通配置解析不读取它，因此 worker 与打包机不需要这份 master 本机文件。
+	PolicyFile string `json:"policyFile,omitempty" yaml:"policyFile,omitempty"`
 }
 
 // IsEnabled 报告审计是否开启；未显式配置时默认开启。

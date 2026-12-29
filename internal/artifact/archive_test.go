@@ -265,6 +265,76 @@ func TestInstallRejectsDigestMismatch(t *testing.T) {
 	}
 }
 
+// TestInstallWithExpectedDigestRejectsReplacedArchive：目标目录已完整安装、
+// 传入的归档文件名也相同，但归档内容已被替换时，不能因为 ExpectedSHA256
+// 与 .complete 相同就幂等跳过；必须读出本次归档的实际摘要并报错。
+func TestInstallWithExpectedDigestRejectsReplacedArchive(t *testing.T) {
+	ctx := context.Background()
+	root, meta := testMaterial(t)
+	archive := writeTestArchive(t, root, meta)
+	digest, err := fsutil.SHA256File(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "material")
+	if _, err := Install(ctx, archive, dest, InstallOptions{ExpectedSHA256: digest}); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	before := readCompleteMarker(t, dest)
+
+	otherRoot, otherMeta := testMaterial(t)
+	body := "tampered-kubelet"
+	writeTestFile(t, otherRoot, "bin/k8s/kubelet", body, 0o755)
+	otherMeta.Files[0].SHA256 = fsutil.SHA256Bytes([]byte(body))
+	otherMeta.Files[0].Size = int64(len(body))
+	replaced := writeTestArchive(t, otherRoot, otherMeta)
+	if filepath.Base(replaced) != filepath.Base(archive) {
+		t.Fatalf("测试要求同名归档：%q vs %q", filepath.Base(replaced), filepath.Base(archive))
+	}
+
+	_, err = Install(ctx, replaced, dest, InstallOptions{ExpectedSHA256: digest})
+	if err == nil {
+		t.Fatal("同名归档摘要不符时必须报错，不能按已安装幂等跳过")
+	}
+	for _, want := range []string{"has sha256", "want", "corrupt or has been replaced"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("错误应沿用摘要不匹配的措辞，缺少 %q：%v", want, err)
+		}
+	}
+	after := readCompleteMarker(t, dest)
+	if !after.InstalledAt.Equal(before.InstalledAt) || after.SHA256 != digest {
+		t.Errorf("失败后已安装物料不应被改动：before=%+v after=%+v", before, after)
+	}
+	got, readErr := os.ReadFile(filepath.Join(dest, "bin", "k8s", "kubelet"))
+	if readErr != nil || string(got) != "kubelet" {
+		t.Errorf("已安装文件应保持原内容：%q, %v", got, readErr)
+	}
+}
+
+// TestInstallWithExpectedDigestIsIdempotent：实际摘要与期望值一致的同一份
+// 归档仍应幂等跳过（不重新解包、不改 .complete 时间）。
+func TestInstallWithExpectedDigestIsIdempotent(t *testing.T) {
+	root, meta := testMaterial(t)
+	archive := writeTestArchive(t, root, meta)
+	digest, err := fsutil.SHA256File(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "material")
+	opts := InstallOptions{ExpectedSHA256: digest}
+	if _, err := Install(context.Background(), archive, dest, opts); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	before := readCompleteMarker(t, dest)
+	if _, err := Install(context.Background(), archive, dest, opts); err != nil {
+		t.Fatalf("second Install: %v", err)
+	}
+	after := readCompleteMarker(t, dest)
+	if !after.InstalledAt.Equal(before.InstalledAt) || after.SHA256 != digest {
+		t.Fatalf("相同摘要的同一归档应幂等跳过：before=%+v after=%+v", before, after)
+	}
+}
+
 func TestVerifyArchiveDetectsCorruption(t *testing.T) {
 	root, meta := testMaterial(t)
 	archive := writeTestArchive(t, root, meta)

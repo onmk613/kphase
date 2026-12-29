@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onmk613/kphase/internal/cli"
+	"github.com/onmk613/kphase/internal/cli/clitest"
 	"github.com/onmk613/kphase/internal/jsonx"
 	pkipkg "github.com/onmk613/kphase/internal/pki"
 )
@@ -31,7 +33,7 @@ func TestPKIShowJSON(t *testing.T) {
 	if err := pkipkg.WriteCertAndKey(certPath, keyPath, cert, key); err != nil {
 		t.Fatalf("WriteCertAndKey: %v", err)
 	}
-	out, err := executeRoot(t, "cert", "pki", "show", certPath, "--output", "json")
+	out, err := clitest.ExecuteRoot(t, cli.NewRootCmd, "cert", "pki", "show", certPath, "--output", "json")
 	if err != nil {
 		t.Fatalf("pki show: %v\n%s", err, out)
 	}

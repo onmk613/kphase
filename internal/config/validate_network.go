@@ -10,13 +10,13 @@ import (
 )
 
 func validateNetwork(res *ValidationResult, c *Cluster, spec *field.Path) {
-	n := c.Network
+	n := c.Cluster.Network
 	p := spec
 
 	podPrefix, podOK := validateIPv4Prefix(res, p.Child("podCIDR"), n.PodCIDR)
 	svcPrefix, svcOK := validateIPv4Prefix(res, p.Child("serviceCIDR"), n.ServiceCIDR)
 	if podOK && svcOK && prefixesOverlap(podPrefix, svcPrefix) {
-		res.Errors = append(res.Errors, field.Invalid(p.Child("serviceCIDR"), n.ServiceCIDR, "must not overlap with network.podCIDR"))
+		res.Errors = append(res.Errors, field.Invalid(p.Child("serviceCIDR"), n.ServiceCIDR, "must not overlap with cluster.network.podCIDR"))
 	}
 	validateClusterDNS(res, p, n, svcPrefix, svcOK)
 	validateDNSDomain(res, p, n.DNSDomain)
@@ -39,7 +39,7 @@ func validateClusterDNS(res *ValidationResult, p *field.Path, n NetworkSpec, svc
 		res.Errors = append(res.Errors, field.Invalid(p.Child("clusterDNS"), n.ClusterDNS,
 			"IPv6 is not supported yet: clusterDNS must be IPv4"))
 	case !svcPrefix.Contains(dns):
-		res.Errors = append(res.Errors, field.Invalid(p.Child("clusterDNS"), n.ClusterDNS, "must be inside network.serviceCIDR"))
+		res.Errors = append(res.Errors, field.Invalid(p.Child("clusterDNS"), n.ClusterDNS, "must be inside cluster.network.serviceCIDR"))
 	}
 }
 
@@ -67,10 +67,10 @@ func validateHostAddressOverlap(res *ValidationResult, hosts Hosts, podPrefix, s
 				continue
 			}
 			if podPrefix.Contains(a) {
-				res.Errors = append(res.Errors, field.Invalid(field.NewPath("cluster", "hosts").Index(i).Child("address"), addr, "host address must not overlap with network.podCIDR"))
+				res.Errors = append(res.Errors, field.Invalid(field.NewPath("cluster", "hosts").Index(i).Child("address"), addr, "host address must not overlap with cluster.network.podCIDR"))
 			}
 			if svcOK && svcPrefix.Contains(a) {
-				res.Errors = append(res.Errors, field.Invalid(field.NewPath("cluster", "hosts").Index(i).Child("address"), addr, "host address must not overlap with network.serviceCIDR"))
+				res.Errors = append(res.Errors, field.Invalid(field.NewPath("cluster", "hosts").Index(i).Child("address"), addr, "host address must not overlap with cluster.network.serviceCIDR"))
 			}
 		}
 	}
@@ -97,6 +97,8 @@ func validateNodeCIDRMask(res *ValidationResult, p *field.Path, n NetworkSpec, p
 
 // validateKubeRouter 校验 kube-router 自己的参数。
 func validateKubeRouter(res *ValidationResult, p *field.Path, n NetworkSpec) {
+	validateVersionOverride(res, p.Child("kubeRouter", "version"), n.KubeRouter.Version)
+	validateImageReference(res, p.Child("kubeRouter", "image"), n.KubeRouter.Image)
 	switch {
 	case n.KubeRouter.MTU == 0:
 		// 0 = 由 kube-router 的 --auto-mtu 自动探测（含 overlay 开销）。
@@ -144,13 +146,14 @@ func validateIPv4Prefix(res *ValidationResult, p *field.Path, raw string) (netip
 
 // validateKubeProxy 校验 kube-proxy 的代理模式与 IPVS 调度器。
 func validateKubeProxy(res *ValidationResult, c *Cluster, p *field.Path) {
-	n := c.Network
+	n := c.Cluster.Network
 	kp := p.Child("kubeProxy")
+	validateImageReference(res, kp.Child("image"), n.KubeProxy.Image)
 	validateEnum(res, kp.Child("mode"), n.KubeProxy.Mode,
 		[]string{KubeProxyModeIPVS, KubeProxyModeIPTables, KubeProxyModeNFTables})
 	if n.KubeProxy.Scheduler != "" && n.KubeProxy.Mode != KubeProxyModeIPVS {
 		res.Errors = append(res.Errors, field.Forbidden(kp.Child("scheduler"),
-			"only valid when network.kubeProxy.mode=ipvs"))
+			"only valid when cluster.network.kubeProxy.mode=ipvs"))
 	}
 	if n.KubeProxy.Mode == KubeProxyModeIPVS {
 		// 调度器名直接写进 KubeProxyConfiguration.ipvs.scheduler，非法值要让
@@ -160,7 +163,7 @@ func validateKubeProxy(res *ValidationResult, c *Cluster, p *field.Path) {
 	if c.KubeProxyEnabled() && n.KubeProxy.Mode == KubeProxyModeNFTables {
 		// 配置文件是集群级的，无法在这里知道每台节点的内核；preflight 会按
 		// 本机内核严格校验，这里只给出静态提示。
-		res.warnf("network.kubeProxy.mode=nftables requires kernel >= 5.13 on every node; preflight validates against the local kernel")
+		res.warnf("cluster.network.kubeProxy.mode=nftables requires kernel >= 5.13 on every node; preflight validates against the local kernel")
 	}
 }
 

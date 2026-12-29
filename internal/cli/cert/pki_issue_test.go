@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onmk613/kphase/internal/cli"
+	"github.com/onmk613/kphase/internal/cli/clitest"
 	"github.com/onmk613/kphase/internal/jsonx"
 	pkipkg "github.com/onmk613/kphase/internal/pki"
 )
@@ -30,7 +32,7 @@ func newTestCA(t *testing.T) (string, string) {
 func TestPKIIssuePeer(t *testing.T) {
 	caCert, caKey := newTestCA(t)
 	outDir := t.TempDir()
-	out, err := executeRoot(t,
+	out, err := clitest.ExecuteRoot(t, cli.NewRootCmd,
 		"cert", "pki", "issue",
 		"--ca", caCert,
 		"--ca-key", caKey,
@@ -80,7 +82,7 @@ func TestPKIIssuePeer(t *testing.T) {
 // TestPKIIssueServerRequiresSAN 固定 server/peer 零 SAN 失败关闭。
 func TestPKIIssueServerRequiresSAN(t *testing.T) {
 	caCert, caKey := newTestCA(t)
-	out, err := executeRoot(t,
+	out, err := clitest.ExecuteRoot(t, cli.NewRootCmd,
 		"cert", "pki", "issue", "--ca", caCert, "--ca-key", caKey,
 		"--profile", "server", "--cn", "server", "--out-dir", t.TempDir(),
 	)
@@ -99,7 +101,7 @@ func TestPKIIssueRefusesOverwrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outDir, "client.crt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := executeRoot(t,
+	out, err := clitest.ExecuteRoot(t, cli.NewRootCmd,
 		"cert", "pki", "issue", "--ca", caCert, "--ca-key", caKey,
 		"--profile", "client", "--cn", "client", "--out-dir", outDir,
 	)

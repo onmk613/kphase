@@ -328,6 +328,34 @@ func TestCanRemoveMemberQuorumCases(t *testing.T) {
 	})
 }
 
+// TestCanRemoveMemberCountsOnlyQuorumHealthyMembers 固定移除闸门的健康判定
+// 必须来自线性一致读：Status 成功、但读不通的成员不能算作健康投票者。
+func TestCanRemoveMemberCountsOnlyQuorumHealthyMembers(t *testing.T) {
+	ctx := context.Background()
+	readErr := errors.New("etcdserver: no leader")
+	sim := newSim(
+		simMember{id: 1, name: "m1", healthy: true},
+		simMember{id: 2, name: "m2", healthy: true},
+		simMember{id: 3, name: "m3", healthy: true},
+	)
+	// 三个 endpoint 的 Status 都成功；只有第三个成员的线性一致读失败。
+	sim.getErrSeq = []error{nil, nil, readErr}
+	c := newSimClient(t, sim, nil)
+	err := c.CanRemoveMember(ctx, 2)
+	if err == nil {
+		t.Fatal("Status 成功但线性读失败的成员不得计入健康投票者：移除 m2 后只剩 1 个健康成员，必须拒绝")
+	}
+	if !strings.Contains(err.Error(), "healthy") {
+		t.Fatalf("错误应说明健康投票成员不足：%v", err)
+	}
+
+	// 移除那个读不通的成员是安全的：剩余两个健康投票者满足 quorum。
+	sim.getErrSeq = []error{nil, nil, readErr}
+	if err := c.CanRemoveMember(ctx, 3); err != nil {
+		t.Fatalf("移除线性读失败的成员应允许：%v", err)
+	}
+}
+
 func TestInitialClusterBuildsNamePeerPairs(t *testing.T) {
 	members := []Member{
 		{ID: 1, Name: "m1", PeerURLs: []string{"https://10.0.0.1:2380"}},

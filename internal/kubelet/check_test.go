@@ -9,6 +9,7 @@ import (
 
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/constants"
+	"github.com/onmk613/kphase/internal/kubelet/kubeletfake"
 	"github.com/onmk613/kphase/internal/render"
 )
 
@@ -17,8 +18,8 @@ type checkFixture struct {
 	paths    constants.Paths
 	spec     *render.Spec
 	inst     *BinaryInstaller
-	svc      *MemoryServiceManager
-	node     *FakeNodeClient
+	svc      *kubeletfake.MemoryServiceManager
+	node     *kubeletfake.FakeNodeClient
 	noClient bool
 }
 
@@ -44,14 +45,14 @@ func newCheckFixture(t *testing.T) *checkFixture {
 	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	svc := NewMemoryServiceManager()
+	svc := kubeletfake.NewMemoryServiceManager()
 	svc.Active[UnitName] = true
 	return &checkFixture{
 		paths: rc.Paths,
 		spec:  spec,
 		inst:  inst,
 		svc:   svc,
-		node:  &FakeNodeClient{Ready: map[string]bool{"w1": true}},
+		node:  &kubeletfake.FakeNodeClient{Ready: map[string]bool{"w1": true}},
 	}
 }
 

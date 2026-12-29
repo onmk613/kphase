@@ -168,7 +168,7 @@ func TestLocateBinaryLayouts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("locateBinary: %v", err)
 		}
-		rel, err := filepath.Rel(dir, got)
+		rel, err := filepath.Rel(dir, got.Path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,8 +207,8 @@ func TestLocateBinaryLayouts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("locateBinary: %v", err)
 		}
-		if !strings.Contains(got, "nested") {
-			t.Errorf("清单记录的路径优先，实际 %s", got)
+		if !strings.Contains(got.Path, "nested") {
+			t.Errorf("清单记录的路径优先，实际 %s", got.Path)
 		}
 	})
 
@@ -241,5 +241,71 @@ func TestMissingBinaries(t *testing.T) {
 	}
 	if missing := MissingBinaries(paths, containerdOptions(root, nil, nil).InstallDir, bins); len(missing) != 0 {
 		t.Fatalf("安装后不应缺少二进制，实际 %v", missing)
+	}
+}
+
+// TestContainerdInstallRejectsCorruptMeta 固定 meta 损坏时 fail-closed。
+func TestContainerdInstallRejectsCorruptMeta(t *testing.T) {
+	root := t.TempDir()
+	stageRuntimeBinaries(t, root)
+	if err := os.WriteFile(filepath.Join(artifactDir(root), artifact.MetaName), []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prov := newTestContainerdProvider(t, containerdOptions(root, newFakeServices(), &fakeRunner{}))
+	err := prov.Install(context.Background())
+	if err == nil {
+		t.Fatal("损坏的 meta 必须 fail-closed")
+	}
+	if !strings.Contains(err.Error(), "manifest is corrupted") || !strings.Contains(err.Error(), "bundle load") {
+		t.Fatalf("错误应说明清单损坏与修复动作: %v", err)
+	}
+}
+
+// TestContainerdInstallEnforcesModeAndDetectsPermissionDrift 固定运行时二进制
+// 也走共享的 0755 权限契约：物料 0700 也要装成 0755，已安装文件降权视为漂移，
+// 重装后收敛；重复安装不改写文件，因此 InstallRewroteRuntime 为 false。
+func TestContainerdInstallEnforcesModeAndDetectsPermissionDrift(t *testing.T) {
+	root := t.TempDir()
+	paths := constants.Paths{Root: root}
+	stageRuntimeArtifacts(t, root)
+	src := filepath.Join(artifactDir(root), "bin", "runtime", "containerd")
+	if err := os.Chmod(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	opts := containerdOptions(root, newFakeServices(), &fakeRunner{})
+	prov := newTestContainerdProvider(t, opts)
+	ctx := context.Background()
+	if err := prov.Install(ctx); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	dst := filepath.Join(opts.InstallDir, "containerd")
+	if info, err := os.Stat(dst); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("安装后权限 = %v, want 0755 (%v)", info.Mode().Perm(), err)
+	}
+	if !prov.InstallRewroteRuntime() {
+		t.Fatal("首次安装应报告改写了运行时")
+	}
+	if err := prov.Install(ctx); err != nil {
+		t.Fatalf("第二次 Install: %v", err)
+	}
+	if prov.InstallRewroteRuntime() {
+		t.Fatal("幂等安装不应报告改写了运行时")
+	}
+	if err := os.Chmod(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	drift := InstalledBinaryDrift(paths, opts.InstallDir, bom.MustLoad(), testRelease)
+	found := false
+	for _, name := range drift {
+		found = found || name == "containerd"
+	}
+	if !found {
+		t.Fatalf("运行时二进制权限漂移必须报告：%v", drift)
+	}
+	if err := prov.Install(ctx); err != nil {
+		t.Fatalf("权限漂移后 Install: %v", err)
+	}
+	if info, err := os.Stat(dst); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("重装后权限 = %v, want 0755 (%v)", info.Mode().Perm(), err)
 	}
 }

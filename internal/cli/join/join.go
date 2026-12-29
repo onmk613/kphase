@@ -12,8 +12,6 @@ import (
 	"github.com/onmk613/kphase/internal/bootstrap"
 	"github.com/onmk613/kphase/internal/cli/installopts"
 	"github.com/onmk613/kphase/internal/cli/options"
-	"github.com/onmk613/kphase/internal/cli/utils"
-	"github.com/onmk613/kphase/internal/clusterops"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	installpkg "github.com/onmk613/kphase/internal/install"
 	"github.com/onmk613/kphase/internal/join/certs"
@@ -107,15 +105,6 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 				})
 			if err != nil {
 				return err
-			}
-			if controlPlane && !opts.DryRun {
-				// master join 成功后把本机合并进集群 topology；这样之后在任意
-				// master 上 token create 都能拿到完整 master 列表。
-				if client, clientErr := utils.InstallClient(opts); clientErr != nil {
-					opts.ReporterOrDiscard().Warnf("The master has joined, but reading the admin credential failed; topology was not updated: %v", clientErr)
-				} else if topoErr := clusterops.PublishTopology(cmd.Context(), client, cluster); topoErr != nil {
-					opts.ReporterOrDiscard().Warnf("The master has joined, but updating the cluster topology failed: %v; run node repair on this host to retry", topoErr)
-				}
 			}
 			return nil
 		},

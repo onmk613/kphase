@@ -13,10 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"k8s.io/apimachinery/pkg/util/validation/field"
-	"sigs.k8s.io/yaml"
-
 	"github.com/onmk613/kphase/internal/constants"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
 // minPKIDuration 是 caValidity/certValidity 的下限。小于 1h 的有效期没有任何
@@ -74,12 +72,13 @@ func validateCertFilePath(res *ValidationResult, p *field.Path, value string, re
 func validateEtcd(res *ValidationResult, c *Cluster, spec *field.Path) {
 	p := spec.Child("etcd")
 	if !c.ControlPlane.Etcd.IsExternal() {
+		validateVersionOverride(res, p.Child("local", "version"), c.ControlPlane.Etcd.Local.Version)
 		validateDataDir(res, p.Child("local", "dataDir"), c.ControlPlane.Etcd.Local.DataDir)
 		return
 	}
 	ext := c.ControlPlane.Etcd.External
 	ep := p.Child("external")
-	if c.ControlPlane.Etcd.Local.DataDir != "" || len(c.ControlPlane.Etcd.Local.ExtraArgs) > 0 {
+	if c.ControlPlane.Etcd.Local.Version != "" || c.ControlPlane.Etcd.Local.DataDir != "" || len(c.ControlPlane.Etcd.Local.ExtraArgs) > 0 {
 		res.warnf("controlPlane.etcd.local is ignored when external etcd is configured")
 	}
 
@@ -172,8 +171,9 @@ func validateKubeVIP(res *ValidationResult, c *Cluster, p *field.Path, endpoint 
 		return
 	}
 	vipPath := p.Child("kubeVip")
+	validateVersionOverride(res, vipPath.Child("version"), v.Version)
 	if !v.Enabled {
-		if v.Address != "" || v.Interface != "" || v.HealthCheck != nil || len(v.ExtraArgs) > 0 {
+		if v.Version != "" || v.Address != "" || v.Interface != "" || v.HealthCheck != nil || len(v.ExtraArgs) > 0 {
 			res.warnf("controlPlane.kubeVip settings are ignored when controlPlane.kubeVip.enabled is false")
 		}
 		return
@@ -198,8 +198,8 @@ func validateKubeVIP(res *ValidationResult, c *Cluster, p *field.Path, endpoint 
 					fmt.Sprintf("VIP must not be the address of host %s; reserve a separate VIP", h.Name)))
 			}
 			for _, cidr := range []struct{ field, value string }{
-				{"network.podCIDR", c.Network.PodCIDR},
-				{"network.serviceCIDR", c.Network.ServiceCIDR},
+				{"cluster.network.podCIDR", c.Cluster.Network.PodCIDR},
+				{"cluster.network.serviceCIDR", c.Cluster.Network.ServiceCIDR},
 			} {
 				prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr.value))
 				if err == nil && prefix.Contains(addr) {
@@ -359,7 +359,9 @@ func validateEtcdEndpoint(raw string) error {
 	return nil
 }
 
-// validateAudit 校验审计开关、日志参数和内联策略。
+// validateAudit 校验审计开关、日志参数、内联策略与策略文件路径。
+// policyFile 的文件内容不在普通配置校验中读取：它会由 master 的渲染/摘要路径
+// 通过 AuditSpec.EffectivePolicy 延迟加载，见 internal/config/auditpolicy.go。
 func validateAudit(res *ValidationResult, c *Cluster) {
 	p := field.NewPath("controlPlane", "audit")
 	a := c.ControlPlane.Audit
@@ -372,44 +374,34 @@ func validateAudit(res *ValidationResult, c *Cluster) {
 	if a.LogMaxSize != nil && *a.LogMaxSize <= 0 {
 		res.Errors = append(res.Errors, field.Invalid(p.Child("logMaxSize"), *a.LogMaxSize, "must be > 0"))
 	}
+	policySet := strings.TrimSpace(a.Policy) != ""
+	// policyFile 按原值判断是否设置：全空白路径也要报错，不能当作"未设置"
+	// 而静默回退到内置策略。
+	policyFileSet := a.PolicyFile != ""
 	if !a.IsEnabled() {
-		if strings.TrimSpace(a.Policy) != "" {
+		if policySet {
 			res.Errors = append(res.Errors, field.Forbidden(p.Child("policy"), "audit policy requires controlPlane.audit.enabled=true"))
 		}
-		return
-	}
-	if strings.TrimSpace(a.Policy) == "" {
-		return
-	}
-	var doc struct {
-		APIVersion string `yaml:"apiVersion"`
-		Kind       string `yaml:"kind"`
-		Rules      []struct {
-			Level string `yaml:"level"`
-		} `yaml:"rules"`
-	}
-	if err := yaml.Unmarshal([]byte(a.Policy), &doc); err != nil {
-		res.Errors = append(res.Errors, field.Invalid(p.Child("policy"), "invalid YAML", err.Error()))
-		return
-	}
-	if doc.APIVersion != "audit.k8s.io/v1" {
-		res.Errors = append(res.Errors, field.Invalid(p.Child("policy", "apiVersion"), doc.APIVersion,
-			"must be audit.k8s.io/v1"))
-	}
-	if doc.Kind != "Policy" {
-		res.Errors = append(res.Errors, field.Invalid(p.Child("policy", "kind"), doc.Kind, "must be Policy"))
-	}
-	if len(doc.Rules) == 0 {
-		res.Errors = append(res.Errors, field.Required(p.Child("policy", "rules"), "at least one audit rule is required"))
-	}
-	for i, rule := range doc.Rules {
-		switch rule.Level {
-		case "None", "Metadata", "Request", "RequestResponse":
-		default:
-			res.Errors = append(res.Errors, field.NotSupported(p.Child("policy", "rules").Index(i).Child("level"), rule.Level,
-				[]string{"None", "Metadata", "Request", "RequestResponse"}))
+		if policyFileSet {
+			res.Errors = append(res.Errors, field.Forbidden(p.Child("policyFile"), "audit policy requires controlPlane.audit.enabled=true"))
 		}
+		return
 	}
+	if policySet && policyFileSet {
+		res.Errors = append(res.Errors, field.Invalid(p.Child("policyFile"), a.PolicyFile,
+			"policy and policyFile are mutually exclusive; set only one"))
+		return
+	}
+	if !policySet && !policyFileSet {
+		return
+	}
+	if policyFileSet {
+		if err := validateAuditPolicyPath(a.PolicyFile); err != nil {
+			res.Errors = append(res.Errors, field.Invalid(p.Child("policyFile"), a.PolicyFile, err.Error()))
+		}
+		return
+	}
+	res.Errors = append(res.Errors, auditPolicyErrors(a.Policy, p.Child("policy"))...)
 }
 
 // validateExtraArgs 检查 extraArgs 的 flag 名格式与保留项。

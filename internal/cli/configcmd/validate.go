@@ -43,6 +43,13 @@ func newConfigValidateCmd(opts *options.GlobalOptions) *cobra.Command {
 				}
 				return fmt.Errorf("%s: validation failed with %d errors", path, len(res.Errors))
 			}
+			// policyFile 的正文不在普通 LoadCluster 中读取（worker/打包机没有
+			// master 本机文件）。config validate 是显式要求完整校验的入口，
+			// 所以在当前机器上读取并校验；读不到同样不能静默退回内置策略。
+			if _, err := cluster.ControlPlane.Audit.EffectivePolicy(); err != nil {
+				report.Errorf("%v", err)
+				return fmt.Errorf("%s: audit policy validation failed: %w", path, err)
+			}
 			// 版本/镜像覆盖：未知组件名报错；任意 k8s 版本都允许，与默认版本不同时
 			// 只告警（兼容性由操作者负责）。
 			if _, overrideErr := opts.EffectiveBOM(cluster); overrideErr != nil {
@@ -59,9 +66,9 @@ func newConfigValidateCmd(opts *options.GlobalOptions) *cobra.Command {
 					"etcd":          cluster.ControlPlane.Etcd.Mode(),
 					"kube-router":   fmt.Sprintf("%t", cluster.KubeRouterEnabled()),
 					"service proxy": clusterconfig.ServiceProxyMode(cluster),
-					"podCIDR":       cluster.Network.PodCIDR,
-					"serviceCIDR":   cluster.Network.ServiceCIDR,
-					"clusterDNS":    cluster.Network.ClusterDNS,
+					"podCIDR":       cluster.Cluster.Network.PodCIDR,
+					"serviceCIDR":   cluster.Cluster.Network.ServiceCIDR,
+					"clusterDNS":    cluster.Cluster.Network.ClusterDNS,
 				}))
 				// “校验通过”提示只属于 human 输出：机器可读分支（json/yaml）
 				// 历来不带这行文案，收敛到 utils.Print 后行为保持不变。

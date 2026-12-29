@@ -16,7 +16,7 @@ func binaryNames(bins []Binary) []string {
 	return out
 }
 
-// TestNewProviderReturnsContainerdProvider 固定 node.runtime 只有 containerd 一种实现。
+// TestNewProviderReturnsContainerdProvider 固定 worker.runtime 只有 containerd 一种实现。
 func TestNewProviderReturnsContainerdProvider(t *testing.T) {
 	prov := NewProvider(containerdSpec(), Options{})
 	cp, ok := prov.(*containerdProvider)

@@ -7,7 +7,7 @@ import (
 
 func TestValidateRejectsUnsupportedKubeRouterFields(t *testing.T) {
 	c := DefaultCluster()
-	c.Network.KubeRouter.OverlayType = "vxlan"
+	c.Cluster.Network.KubeRouter.OverlayType = "vxlan"
 	if err := Validate(c).Err(); err == nil || !strings.Contains(err.Error(), "overlayType") {
 		t.Fatalf("overlayType=vxlan 必须被拒绝，got %v", err)
 	}
@@ -15,7 +15,7 @@ func TestValidateRejectsUnsupportedKubeRouterFields(t *testing.T) {
 
 func TestValidateRejectsNonCanonicalCIDR(t *testing.T) {
 	c := DefaultCluster()
-	c.Network.PodCIDR = "10.244.5.6/16"
+	c.Cluster.Network.PodCIDR = "10.244.5.6/16"
 	if err := Validate(c).Err(); err == nil || !strings.Contains(err.Error(), "canonical") {
 		t.Fatalf("带 host bits 的 CIDR 必须被拒绝，got %v", err)
 	}
@@ -90,12 +90,12 @@ func TestDefaultClusterRoundTrip(t *testing.T) {
 
 func TestValidateRejectsInvalidContainerdConfigPatch(t *testing.T) {
 	c := DefaultCluster()
-	c.Node.Runtime.Containerd.ConfigPatch = "this is not [valid TOML"
+	c.Worker.Runtime.Containerd.ConfigPatch = "this is not [valid TOML"
 	if err := Validate(c).Err(); err == nil || !strings.Contains(err.Error(), "TOML") {
 		t.Fatalf("非法 TOML 必须被 config validate 拒绝，got %v", err)
 	}
 	c = DefaultCluster()
-	c.Node.Runtime.Containerd.ConfigPatch = "[plugins.\"io.containerd.cri.v1.images\"]\n"
+	c.Worker.Runtime.Containerd.ConfigPatch = "[plugins.\"io.containerd.cri.v1.images\"]\n"
 	if err := Validate(c).Err(); err != nil {
 		t.Fatalf("合法 TOML 被拒绝: %v", err)
 	}

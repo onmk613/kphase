@@ -3,6 +3,8 @@ package cli
 import (
 	"strings"
 	"testing"
+
+	"github.com/onmk613/kphase/internal/cli/clitest"
 )
 
 // TestModeSpecificFlagsRejected 固定“参数只在某个模式下有意义”时的行为：
@@ -27,7 +29,7 @@ func TestModeSpecificFlagsRejected(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := executeRoot(t, tc.args...)
+			out, err := clitest.ExecuteRoot(t, NewRootCmd, tc.args...)
 			if err == nil {
 				t.Fatalf("kphase %s 应该失败，实际输出:\n%s", strings.Join(tc.args, " "), out)
 			}
@@ -50,7 +52,7 @@ func TestRequiredFlags(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := executeRoot(t, tc.args...)
+			out, err := clitest.ExecuteRoot(t, NewRootCmd, tc.args...)
 			if err == nil {
 				t.Fatalf("kphase %s 缺少必填参数也必须失败:\n%s", strings.Join(tc.args, " "), out)
 			}

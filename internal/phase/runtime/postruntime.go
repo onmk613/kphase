@@ -19,8 +19,8 @@ func postRuntimeHooks(c *phase.Context) []string {
 	if c == nil || c.Cluster == nil {
 		return nil
 	}
-	out := make([]string, 0, len(c.Cluster.Hooks.PostRuntime))
-	for _, raw := range c.Cluster.Hooks.PostRuntime {
+	out := make([]string, 0, len(c.Cluster.Node.Hooks.PostRuntime))
+	for _, raw := range c.Cluster.Node.Hooks.PostRuntime {
 		if command := strings.TrimSpace(raw); command != "" {
 			out = append(out, command)
 		}

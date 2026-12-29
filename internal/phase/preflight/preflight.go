@@ -131,7 +131,7 @@ func (p *Phase) options(c *phase.Context, facts *hostinit.Facts) *hostinit.Prefl
 	}
 	if c.Cluster != nil {
 		if c.Cluster.KubeProxyEnabled() {
-			opts.KubeProxyMode = c.Cluster.Network.KubeProxy.Mode
+			opts.KubeProxyMode = c.Cluster.Cluster.Network.KubeProxy.Mode
 		}
 	}
 	return opts

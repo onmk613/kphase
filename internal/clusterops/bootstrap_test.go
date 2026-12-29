@@ -170,7 +170,7 @@ func TestApplyPreservesClusterInfoIdentityAndSignatures(t *testing.T) {
 	existing := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: constants.ClusterInfoName, Namespace: constants.KubePublicNamespace},
 		Data: map[string]string{
-			"kphase-cluster-id":            "cid-1",
+			"kphase-cluster-id":            "cid-1234",
 			"kphase-cluster-id-jws-abcdef": "id-sig",
 			"jws-kubeconfig-abcdef":        "kc-sig",
 		},
@@ -191,6 +191,158 @@ func TestApplyPreservesClusterInfoIdentityAndSignatures(t *testing.T) {
 	for _, key := range []string{"kphase-cluster-id", "kphase-cluster-id-jws-abcdef", "jws-kubeconfig-abcdef"} {
 		if cm.Data[key] == "" {
 			t.Fatalf("cluster-info 的 %s 被覆盖丢失: %v", key, cm.Data)
+		}
+	}
+}
+
+// TestRepairCheckDetectsAndRestoresMissingClusterID 固定 repair 的 cluster-info
+// 期望集合：clusterID 被删后 Check 必须失败，Apply 恢复它，并保留 token create
+// 写入的逐令牌 JWS 等动态键。
+func TestRepairCheckDetectsAndRestoresMissingClusterID(t *testing.T) {
+	ctx := context.Background()
+	opts := testOptionsWithCA(t)
+	rs, err := Build(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	if err := rs.Apply(ctx, client, nil); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm.Data[discovery.ClusterIDJWSPrefix+"abcdef"] = "id-sig"
+	cm.Data[tokenapi.JWSSignatureKeyPrefix+"abcdef"] = "kc-sig"
+	delete(cm.Data, discovery.ClusterIDKey)
+	if _, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	done, err := rs.Check(ctx, client)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if done {
+		t.Fatal("cluster-info.clusterID 缺失时 Check 不应报告完成")
+	}
+	if err := rs.Apply(ctx, client, nil); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	restored, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.Data[discovery.ClusterIDKey]; got != opts.ClusterID {
+		t.Fatalf("Apply 未恢复 clusterID: got %q, want %q", got, opts.ClusterID)
+	}
+	for _, key := range []string{discovery.ClusterIDJWSPrefix + "abcdef", tokenapi.JWSSignatureKeyPrefix + "abcdef"} {
+		if restored.Data[key] == "" {
+			t.Fatalf("Apply 丢失了动态 JWS 键 %s: %v", key, restored.Data)
+		}
+	}
+	done, err = rs.Check(ctx, client)
+	if err != nil || !done {
+		t.Fatalf("恢复后 Check(done=%v err=%v)", done, err)
+	}
+}
+
+// TestRepairRejectsConflictingClusterID 固定不可变身份的冲突处理：live 公布了
+// 另一个 clusterID 时不能用本机 node.yaml 的值静默覆盖，Check 与 Apply 都必须
+// 报错且保持原值。
+func TestRepairRejectsConflictingClusterID(t *testing.T) {
+	ctx := context.Background()
+	rs, err := Build(testOptionsWithCA(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	if err := rs.Apply(ctx, client, nil); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm.Data[discovery.ClusterIDKey] = "cid-other"
+	if _, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	done, err := rs.Check(ctx, client)
+	if err == nil || done {
+		t.Fatalf("身份不一致时 Check 必须报错，实际 done=%v err=%v", done, err)
+	}
+	if err := rs.Apply(ctx, client, nil); err == nil {
+		t.Fatal("身份不一致时 Apply 必须拒绝覆盖")
+	}
+	live, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := live.Data[discovery.ClusterIDKey]; got != "cid-other" {
+		t.Fatalf("冲突身份被静默覆盖: got %q, want cid-other", got)
+	}
+}
+
+// TestRepairUpdatesConfigDigestsAndPreservesTokenJWS 确认摘要变化仍由
+// cluster-init 收敛：Check 能发现旧摘要，Apply 写入新摘要，同时保留 token
+// create 的 JWS 键（因此不需要重新签发 token 或延长其生命周期）。
+func TestRepairUpdatesConfigDigestsAndPreservesTokenJWS(t *testing.T) {
+	ctx := context.Background()
+	opts := testOptionsWithCA(t)
+	rs, err := Build(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	if err := rs.Apply(ctx, client, nil); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	cm, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm.Data[discovery.SharedConfigDigestKey] = "stale-shared"
+	cm.Data[discovery.MasterConfigDigestKey] = "stale-master"
+	cm.Data[discovery.ClusterIDJWSPrefix+"abcdef"] = "id-sig"
+	cm.Data[tokenapi.JWSSignatureKeyPrefix+"abcdef"] = "kc-sig"
+	if _, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	done, err := rs.Check(ctx, client)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if done {
+		t.Fatal("摘要不匹配时 Check 不应报告完成")
+	}
+	if err := rs.Apply(ctx, client, nil); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	updated, err := client.CoreV1().ConfigMaps(constants.KubePublicNamespace).Get(ctx, constants.ClusterInfoName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := clusterconfig.SharedConfigDigest(opts.Cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master, err := clusterconfig.MasterConfigDigest(opts.Cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := updated.Data[discovery.SharedConfigDigestKey]; got != shared {
+		t.Fatalf("shared digest = %q, want %q", got, shared)
+	}
+	if got := updated.Data[discovery.MasterConfigDigestKey]; got != master {
+		t.Fatalf("master digest = %q, want %q", got, master)
+	}
+	for _, key := range []string{discovery.ClusterIDJWSPrefix + "abcdef", tokenapi.JWSSignatureKeyPrefix + "abcdef"} {
+		if updated.Data[key] == "" {
+			t.Fatalf("摘要更新丢失了 token JWS 键 %s: %v", key, updated.Data)
 		}
 	}
 }
@@ -375,7 +527,6 @@ func TestClusterInfoIsPubliclyReadable(t *testing.T) {
 // 由 token create 在签发时写入。
 func TestClusterInfoHasNoPerTokenSignatures(t *testing.T) {
 	opts := testOptionsWithCA(t)
-	opts.PublishClusterID = true
 
 	rs, err := Build(opts)
 	if err != nil {
@@ -592,67 +743,5 @@ func TestCheckIgnoresTokenCreateKeys(t *testing.T) {
 	}
 	if done {
 		t.Fatal("cluster-info 的 kubeconfig 漂移必须被检测到")
-	}
-}
-
-func TestClusterStateTopologyOnInit(t *testing.T) {
-	opts := testOptions()
-	opts.PublishTopology = true
-	rs, err := Build(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cm := rs.ConfigMaps[0]
-	topo, err := clusterconfig.ParseTopology([]byte(cm.Data["topology"]))
-	if err != nil || topo == nil {
-		t.Fatalf("topology 缺失或不可解析: %v", err)
-	}
-	if len(topo.Hosts) != len(opts.Cluster.Cluster.Hosts) {
-		t.Fatalf("topology hosts = %+v", topo.Hosts)
-	}
-	// repair（PublishTopology=false）不得因为 live 多出 topology 而反复重跑。
-	client := fake.NewSimpleClientset()
-	if err := rs.Apply(context.Background(), client, nil); err != nil {
-		t.Fatal(err)
-	}
-	repair, err := Build(testOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	done, err := repair.Check(context.Background(), client)
-	if err != nil || !done {
-		t.Fatalf("空集群上 repair Check = (%v,%v)", done, err)
-	}
-}
-
-func TestPublishTopologyMergesMissingHosts(t *testing.T) {
-	ctx := context.Background()
-	cluster := testOptions().Cluster
-	client := fake.NewSimpleClientset(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: constants.ClusterStateName, Namespace: constants.KubeSystemNamespace},
-		Data:       map[string]string{"clusterID": "cid-1234"},
-	})
-	if err := PublishTopology(ctx, client, cluster); err != nil {
-		t.Fatalf("PublishTopology: %v", err)
-	}
-	extra := *cluster
-	extra.Cluster.Hosts = append(clusterconfig.Hosts(nil), cluster.Cluster.Hosts...)
-	extra.Cluster.Hosts = append(extra.Cluster.Hosts, clusterconfig.Host{Name: "m2", Address: "10.0.0.12", Roles: []clusterconfig.Role{clusterconfig.RoleMaster}})
-	if err := PublishTopology(ctx, client, &extra); err != nil {
-		t.Fatalf("PublishTopology extra: %v", err)
-	}
-	cm, err := client.CoreV1().ConfigMaps(constants.KubeSystemNamespace).Get(ctx, constants.ClusterStateName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	topo, err := clusterconfig.ParseTopology([]byte(cm.Data["topology"]))
-	if err != nil || topo == nil {
-		t.Fatalf("topology = %v, %v", topo, err)
-	}
-	if _, ok := topo.Hosts.FindHost("m2"); !ok {
-		t.Fatalf("m2 未发布: %+v", topo.Hosts)
-	}
-	if _, ok := topo.Hosts.FindHost("m1"); !ok {
-		t.Fatalf("已有 m1 丢失: %+v", topo.Hosts)
 	}
 }

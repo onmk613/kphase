@@ -284,7 +284,7 @@ func ensureImagesCached(dir string, refs []string, osName string, arches []strin
 
 // EffectiveBOM 返回应用了 cluster.yaml 版本覆盖的 BOM。
 // cluster.yaml 是版本覆盖的唯一入口：k8s 用顶层 kubernetesVersion，
-// 非 k8s 用 images.componentVersions；--bom 只替换组件列表与获取 URL。
+// 非 k8s 组件用各自的 version 字段覆盖；--bom 只替换组件列表与获取 URL。
 // warn 接收版本覆盖产生的告警（调用方决定输出到 reporter 还是 stderr）；
 // 为 nil 时静默。
 func EffectiveBOM(bomPath, clusterPath string, warn func(string)) (*bom.BOM, error) {

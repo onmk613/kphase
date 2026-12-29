@@ -93,12 +93,12 @@ func (p *Phase) resources(c *phase.Context) (*clusterops.ResourceSet, error) {
 	if c.Cluster == nil {
 		return nil, fmt.Errorf("cluster-init: cluster configuration is missing")
 	}
+	// clusterID 总是随 cluster-info 渲染：已安装 master 的 repair 也要校验并在
+	// 缺失时恢复这个不可变键，而不只是 init 节点。
 	return clusterops.Build(clusterops.Options{
-		Cluster:          c.Cluster,
-		ClusterID:        c.ClusterID,
-		PublishClusterID: c.IsInitNode,
-		PublishTopology:  c.IsInitNode,
-		Paths:            c.Paths,
+		Cluster:   c.Cluster,
+		ClusterID: c.ClusterID,
+		Paths:     c.Paths,
 	})
 }
 

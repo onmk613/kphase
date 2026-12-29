@@ -14,8 +14,8 @@ func TestExtraArgsMayOverrideDefaults(t *testing.T) {
 	}{
 		{"apiserver", func(c *Cluster) { c.ControlPlane.APIServer.ExtraArgs = map[string]string{"v": "4"} }},
 		{"etcd", func(c *Cluster) { c.ControlPlane.Etcd.Local.ExtraArgs = map[string]string{"snapshot-count": "5000"} }},
-		{"kubelet", func(c *Cluster) { c.Node.Kubelet.ExtraArgs = map[string]string{"max-pods": "5"} }},
-		{"kube-router", func(c *Cluster) { c.Network.KubeRouter.ExtraArgs = map[string]string{"run-router": "true"} }},
+		{"kubelet", func(c *Cluster) { c.Worker.Kubelet.ExtraArgs = map[string]string{"max-pods": "5"} }},
+		{"kube-router", func(c *Cluster) { c.Cluster.Network.KubeRouter.ExtraArgs = map[string]string{"run-router": "true"} }},
 		{"kube-vip", func(c *Cluster) {
 			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
 			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{
@@ -48,13 +48,13 @@ func TestExtraArgsRejectsReservedFlags(t *testing.T) {
 			c.ControlPlane.Etcd.Local.ExtraArgs = map[string]string{"data-dir": "/tmp/etcd"}
 		}},
 		{"kubelet kubeconfig", func(c *Cluster) {
-			c.Node.Kubelet.ExtraArgs = map[string]string{"kubeconfig": "/tmp/x"}
+			c.Worker.Kubelet.ExtraArgs = map[string]string{"kubeconfig": "/tmp/x"}
 		}},
 		{"kube-router enable-cni", func(c *Cluster) {
-			c.Network.KubeRouter.ExtraArgs = map[string]string{"enable-cni": "true"}
+			c.Cluster.Network.KubeRouter.ExtraArgs = map[string]string{"enable-cni": "true"}
 		}},
 		{"kube-router auto-mtu", func(c *Cluster) {
-			c.Network.KubeRouter.ExtraArgs = map[string]string{"auto-mtu": "false"}
+			c.Cluster.Network.KubeRouter.ExtraArgs = map[string]string{"auto-mtu": "false"}
 		}},
 		{"kube-vip address", func(c *Cluster) {
 			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
@@ -103,8 +103,44 @@ func TestExtraArgsRejectsReservedFlags(t *testing.T) {
 // TestExtraArgsAllowUnmodelledFlags 确认 kphase 没建模的 flag 仍可使用。
 func TestExtraArgsAllowUnmodelledFlags(t *testing.T) {
 	c := DefaultCluster()
-	c.Node.Kubelet.ExtraArgs = map[string]string{"v": "2"}
+	c.Worker.Kubelet.ExtraArgs = map[string]string{"v": "2"}
 	if err := Validate(c).Err(); err != nil {
 		t.Fatalf("未建模的 flag 不应被拒绝: %v", err)
+	}
+}
+
+// TestExtraArgsRejectsSecurityBaselineFlags：kubelet 的 security baseline 虽写在
+// configPatch 中，但上游同名 CLI flag 优先级更高；模板里生成的 Secret 加密 /
+// 聚合层开关也不能被 extraArgs 覆盖。这里把“验证通过 + 渲染时绕过”的路径锁死。
+func TestExtraArgsRejectsSecurityBaselineFlags(t *testing.T) {
+	kubeletFlags := []string{
+		"anonymous-auth", "authentication-token-webhook", "authentication-token-webhook-cache-ttl",
+		"client-ca-file", "authorization-mode", "authorization-webhook-cache-authorized-ttl",
+		"authorization-webhook-cache-unauthorized-ttl", "rotate-server-certificates",
+		"cgroup-driver", "cluster-domain", "healthz-bind-address", "healthz-port", "port",
+		"read-only-port", "pod-manifest-path", "manifest-url", "node-ip",
+		"tls-cert-file", "tls-private-key-file",
+	}
+	for _, flag := range kubeletFlags {
+		t.Run("kubelet/"+flag, func(t *testing.T) {
+			c := DefaultCluster()
+			c.Worker.Kubelet.ExtraArgs = map[string]string{flag: "not-allowed"}
+			if err := Validate(c).Err(); err == nil {
+				t.Fatalf("安全基线 flag %q 必须被 validate 拒绝", flag)
+			}
+		})
+	}
+
+	for _, flag := range []string{
+		"encryption-provider-config", "encryption-provider-config-automatic-reload",
+		"enable-aggregator-routing", "service-account-issuer",
+	} {
+		t.Run("apiserver/"+flag, func(t *testing.T) {
+			c := DefaultCluster()
+			c.ControlPlane.APIServer.ExtraArgs = map[string]string{flag: "not-allowed"}
+			if err := Validate(c).Err(); err == nil {
+				t.Fatalf("安全基线 flag %q 必须被 validate 拒绝", flag)
+			}
+		})
 	}
 }

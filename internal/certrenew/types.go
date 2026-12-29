@@ -144,6 +144,8 @@ type Report struct {
 	// Local 收尾时用 joinErrors 合并成返回值，避免每个失败点重复写
 	// “Failed++ / Results append / failures append”三元组。
 	failures []error
+	// caExpiryLimited 记录是否有证书因已到达 CA 到期上限而终态跳过。
+	caExpiryLimited bool
 }
 
 // fail 记录一条续期失败：失败计数、结果条目与错误一并入账。

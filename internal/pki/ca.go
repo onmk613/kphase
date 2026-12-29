@@ -331,10 +331,9 @@ func (ca *CA) issue(cfg CertConfig, pub crypto.PublicKey) (*x509.Certificate, []
 	// 报错只会让 certs phase / cert renew 在 CA 临近到期时整体失败，操作者反而
 	// 失去了把叶子证书续到 CA 最后一刻的机会。
 	requested := now.Add(validity)
-	notAfter := requested
+	notAfter := ClampNotAfter(requested, ca.Cert.NotAfter)
 	var warnings []string
-	if notAfter.After(ca.Cert.NotAfter) {
-		notAfter = ca.Cert.NotAfter
+	if notAfter.Before(requested) {
 		warnings = append(warnings, fmt.Sprintf(
 			"certificate %s was requested to be valid until %s, beyond CA %s expiry time %s: validity was clamped to the CA expiry; schedule CA rotation soon",
 			cfg.CommonName, requested.UTC().Format(time.RFC3339), ca.Cert.Subject.CommonName, ca.Cert.NotAfter.UTC().Format(time.RFC3339)))

@@ -2,16 +2,15 @@ package kubelet
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/onmk613/kphase/internal/artifact"
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/execx"
-	"github.com/onmk613/kphase/internal/util/fsutil"
 )
 
 // BinaryInstaller 把组件的二进制从已导入的物料目录复制到运行目录。
@@ -46,14 +45,10 @@ func InstallComponentChanged(ctx context.Context, paths constants.Paths, release
 	return changed, nil
 }
 
-// binaryRef 是一个必须安装的二进制。
+// binaryRef 是一个必须安装的二进制：目标文件名与已校验的物料来源。
 type binaryRef struct {
-	// Name 是可执行文件名。
 	Name string
-	// Source 是该二进制在物料里的路径。
-	Source string
-	// SHA256 是清单记录的摘要（已知时）。
-	SHA256 string
+	artifact.BinaryRef
 }
 
 func (b *BinaryInstaller) bom() *bom.BOM {
@@ -95,13 +90,13 @@ func (b *BinaryInstaller) Install(ctx context.Context, component string) (dir st
 	dir = b.InstallDir()
 	for _, ref := range refs {
 		dst := filepath.Join(dir, ref.Name)
-		copied, err := b.copyIfChanged(ref, dst)
+		copied, err := bininstall.Install(ref.BinaryRef, dst)
 		if err != nil {
-			return dir, changed, err
+			return dir, changed, fmt.Errorf("failed to install %s: %w. Check that %s is writable and has enough free disk space", dst, err, dir)
 		}
 		if copied {
 			changed = true
-			b.report("installed %s (from %s)", dst, ref.Source)
+			b.report("installed %s (from %s)", dst, ref.Path)
 		} else {
 			b.report("%s already matches the desired content; skipping copy", dst)
 		}
@@ -121,20 +116,7 @@ func (b *BinaryInstaller) Verify(_ context.Context, component string) (bool, err
 		return false, nil
 	}
 	for _, ref := range refs {
-		dst := b.InstallPath(ref.Name)
-		sum, err := fsutil.SHA256File(dst)
-		if err != nil {
-			return false, nil
-		}
-		srcSum, err := fsutil.SHA256File(ref.Source)
-		if err != nil {
-			return false, nil
-		}
-		if sum != srcSum {
-			return false, nil
-		}
-		info, err := os.Lstat(dst)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm() != 0o755 {
+		if !bininstall.Matches(ref.Path, b.InstallPath(ref.Name)) {
 			return false, nil
 		}
 	}
@@ -153,7 +135,7 @@ func (b *BinaryInstaller) refs(component string) ([]binaryRef, error) {
 		return nil, fmt.Errorf("component %s in the BOM declares no binaries (components.%s.binaries is empty); cannot install", component, component)
 	}
 	dir := b.Paths.ArtifactDir(b.Release)
-	m, err := b.meta(dir)
+	m, err := artifact.LoadMetaOptional(dir)
 	if err != nil {
 		return nil, fmt.Errorf("artifact manifest for release %s is corrupt: %w. Re-import with `kphase bundle load <archive> --overwrite`",
 			b.Release, err)
@@ -161,47 +143,17 @@ func (b *BinaryInstaller) refs(component string) ([]binaryRef, error) {
 
 	out := make([]binaryRef, 0, len(comp.Binaries))
 	for _, name := range comp.Binaries {
-		found, err := artifact.LocateBinary(dir, m, component, name, comp.Category)
+		found, err := bininstall.Locate(dir, m, bininstall.Binary{Name: name, Component: component, Category: comp.Category})
 		if err != nil {
+			var locateErr *bininstall.LocateError
+			if errors.As(err, &locateErr) && locateErr.Stage == bininstall.StageVerify {
+				return nil, fmt.Errorf("component %s binary %s: %w. Re-import with `kphase bundle load <archive> --overwrite`",
+					component, name, locateErr.Err)
+			}
 			return nil, fmt.Errorf("component %s is missing binary %s: %w. Run `kphase bundle load <archive>` first to import the artifacts for release %s",
 				component, name, err, b.Release)
 		}
-		if err := found.Verify(); err != nil {
-			return nil, fmt.Errorf("component %s binary %s: %w. Re-import with `kphase bundle load <archive> --overwrite`",
-				component, name, err)
-		}
-		out = append(out, binaryRef{Name: name, Source: found.Path, SHA256: found.SHA256})
+		out = append(out, binaryRef{Name: name, BinaryRef: found})
 	}
 	return out, nil
-}
-
-// meta 读取物料 meta；不存在时返回 (nil, nil)，损坏时返回错误。
-func (b *BinaryInstaller) meta(dir string) (*artifact.Meta, error) {
-	return artifact.LoadMetaOptional(dir)
-}
-
-// copyIfChanged 在内容或权限不同时把源二进制流式复制到 dst。
-func (b *BinaryInstaller) copyIfChanged(ref binaryRef, dst string) (bool, error) {
-	srcSum, err := fsutil.SHA256File(ref.Source)
-	if err != nil {
-		return false, fmt.Errorf("failed to read artifact %s: %w. Rerun `kphase bundle load <archive>`", ref.Source, err)
-	}
-	if ref.SHA256 != "" && !strings.EqualFold(ref.SHA256, srcSum) {
-		return false, fmt.Errorf(
-			"contents of artifact %s do not match the meta record (actual %s, expected %s): the artifact is corrupt; re-import it",
-			ref.Source, srcSum, ref.SHA256)
-	}
-	// 目标位置可能是软链；即使内容相同也必须替换成真实文件。
-	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink == 0 {
-		if existing, err := fsutil.SHA256File(dst); err == nil && existing == srcSum && info.Mode().Perm() == 0o755 {
-			return false, nil
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return false, fmt.Errorf("failed to create install directory %s: %w", filepath.Dir(dst), err)
-	}
-	if err := fsutil.CopyFileStreaming(ref.Source, dst, 0o755); err != nil {
-		return false, fmt.Errorf("failed to install %s: %w. Check that %s is writable and has enough free disk space", dst, err, filepath.Dir(dst))
-	}
-	return true, nil
 }

@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +31,20 @@ const (
 // ConfigMapReader 从单个端点读取 cluster-info ConfigMap。
 type ConfigMapReader interface {
 	// ClusterInfo 从给定的 server URL 读取 kube-public/cluster-info。
+	// 这是尚未验证 CA 的首跳：实现绝不能附带任何凭据，并且只能信任其中
+	// 经 JWS 校验过的字段（CA 与 clusterID）。
 	ClusterInfo(ctx context.Context, server string) (*corev1.ConfigMap, error)
+}
+
+// AuthenticatedConfigMapReader 在已经通过 CA 验证的 TLS 通道上，以 bootstrap
+// token 认证读取 cluster-info。discovery 只会在首跳的 kubeconfig JWS 验明 CA
+// （以及可选的 caCertHashes 通过）之后调用它。
+//
+// 配置摘要不在 kubeconfig/clusterID 的 JWS 覆盖范围内，因此只能采信这个
+// 通道返回的内容；首跳 ConfigMap 中的 SharedConfigDigest / MasterConfigDigest
+// 可能被中间人改写，必须忽略。
+type AuthenticatedConfigMapReader interface {
+	ClusterInfoAuthenticated(ctx context.Context, server string, caPEM []byte, token bootstrap.Token) (*corev1.ConfigMap, error)
 }
 
 // ErrUnreachable 表示所有端点都在传输层失败（连接被拒绝、DNS、超时）。
@@ -62,7 +76,8 @@ type Options struct {
 	Token bootstrap.Token
 	// CACertHashes 可选地锁定 CA 公钥。
 	CACertHashes []string
-	// Reader 执行读取；为 nil 时使用 client-go 实现。
+	// Reader 执行匿名首跳读取；还必须实现 AuthenticatedConfigMapReader 以完成
+	// CA 验证后的认证复读。为 nil 时使用 client-go 实现。
 	Reader ConfigMapReader
 	// Timeout 限制单次端点尝试的时长。
 	Timeout time.Duration
@@ -81,6 +96,10 @@ func Probe(ctx context.Context, opts Options) (*Info, error) {
 	if reader == nil {
 		// cluster-info 是公开数据，匿名读取；token 只用于校验 JWS，绝不随首跳请求发出。
 		reader = newClientReader(opts.Timeout)
+	}
+	authenticatedReader, ok := reader.(AuthenticatedConfigMapReader)
+	if !ok {
+		return nil, fmt.Errorf("discovery: the configured cluster-info reader does not support a CA-verified, token-authenticated read; refusing to trust unauthenticated config digests")
 	}
 	port := opts.Port
 	if port == 0 {
@@ -107,18 +126,43 @@ func Probe(ctx context.Context, opts Options) (*Info, error) {
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		cm, err := reader.ClusterInfo(attemptCtx, server)
-		cancel()
 		if err != nil {
+			cancel()
 			failures = append(failures, fmt.Sprintf("%s: %v", server, err))
 			if !IsUnreachable(err) {
 				hardFailures++
 			}
 			continue
 		}
-		info, err := verify(cm, opts, server)
+		// 首跳没有可信 CA：只接受两份 JWS 作保的身份字段，摘要字段一律不读。
+		first, err := verifyIdentity(cm, opts, server)
 		if err != nil {
+			cancel()
 			failures = append(failures, fmt.Sprintf("%s: %v", server, err))
 			// JWS/身份/CA 校验失败是确定性错误，绝不能当成“集群还没起来”。
+			hardFailures++
+			continue
+		}
+		// 现在 CA 已由 kubeconfig JWS（及可选 pin）担保：用这个 CA 验证 TLS，
+		// 再以 bootstrap token 认证重新读取。token 只出现在这条已验证的通道上。
+		verified, err := authenticatedReader.ClusterInfoAuthenticated(attemptCtx, server, first.CA, opts.Token)
+		cancel()
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: verified cluster-info read: %v", server, err))
+			if !IsUnreachable(err) {
+				hardFailures++
+			}
+			continue
+		}
+		info, err := verifyTrusted(verified, opts, server)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: verified cluster-info: %v", server, err))
+			hardFailures++
+			continue
+		}
+		// 已认证通道不能把首跳已经确认的信任根/身份换成另一个。
+		if !bytes.Equal(first.CA, info.CA) || first.ClusterID != info.ClusterID {
+			failures = append(failures, fmt.Sprintf("%s: CA or clusterID changed between the signed first hop and the authenticated read; refusing to join", server))
 			hardFailures++
 			continue
 		}
@@ -158,8 +202,9 @@ func IsUnreachable(err error) bool {
 	return false
 }
 
-// verify 校验 JWS 签名并提取可信的集群数据。
-func verify(cm *corev1.ConfigMap, opts Options, endpoint string) (*Info, error) {
+// verifyIdentity 校验首跳 ConfigMap 中由 JWS 担保的身份字段（CA、clusterID）
+// 并返回不含摘要的 Info。首跳的 TLS 未经认证，所以摘要字段不能在这里采信。
+func verifyIdentity(cm *corev1.ConfigMap, opts Options, endpoint string) (*Info, error) {
 	if cm == nil {
 		return nil, fmt.Errorf("discovery: %s returned an empty cluster-info", endpoint)
 	}
@@ -173,8 +218,6 @@ func verify(cm *corev1.ConfigMap, opts Options, endpoint string) (*Info, error) 
 		return nil, err
 	}
 	info := &Info{CA: ci.CA, Endpoint: endpoint}
-	info.SharedConfigDigest = cm.Data[SharedConfigDigestKey]
-	info.MasterConfigDigest = cm.Data[MasterConfigDigestKey]
 
 	// ③ 集群身份：必须公布且带 JWS，否则无法防伪造。
 	rawID := strings.TrimSpace(cm.Data[ClusterIDKey])
@@ -193,6 +236,19 @@ func verify(cm *corev1.ConfigMap, opts Options, endpoint string) (*Info, error) 
 		return nil, fmt.Errorf("discovery: discovered clusterID=%s does not match expected %s; refusing to join",
 			info.ClusterID, opts.ExpectedClusterID)
 	}
+	return info, nil
+}
+
+// verifyTrusted 校验经 CA 验证、token 认证读取的完整 cluster-info。
+// 只在这里读取配置摘要字段：该响应的传输层可信，且 kubeconfig/clusterID
+// 的 JWS 仍会再次核对。
+func verifyTrusted(cm *corev1.ConfigMap, opts Options, endpoint string) (*Info, error) {
+	info, err := verifyIdentity(cm, opts, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	info.SharedConfigDigest = cm.Data[SharedConfigDigestKey]
+	info.MasterConfigDigest = cm.Data[MasterConfigDigestKey]
 	return info, nil
 }
 

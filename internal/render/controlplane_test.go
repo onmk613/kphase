@@ -1,6 +1,8 @@
 package render
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,7 +101,7 @@ func TestMasterRendersEveryComponent(t *testing.T) {
 	apiYAML := string(api.Content)
 	for _, want := range []string{
 		"--etcd-servers=https://127.0.0.1:2379",
-		"--service-cluster-ip-range=" + c.Cluster.Network.ServiceCIDR,
+		"--service-cluster-ip-range=" + c.Cluster.Cluster.Network.ServiceCIDR,
 		"--client-ca-file=" + c.Paths.CertPath(constants.CACertName),
 		// kubelet serving TLS：apiserver 必须用集群 CA 校验 kubelet 的服务证书。
 		"--kubelet-certificate-authority=" + c.Paths.CertPath(constants.CACertName),
@@ -112,7 +114,7 @@ func TestMasterRendersEveryComponent(t *testing.T) {
 	}
 	// kcm 必须开启 CIDR 分配，否则 kube-router 无法工作。
 	kcm := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/kube-controller-manager.service")).Content)
-	for _, want := range []string{"--allocate-node-cidrs=true", "--cluster-cidr=" + c.Cluster.Network.PodCIDR} {
+	for _, want := range []string{"--allocate-node-cidrs=true", "--cluster-cidr=" + c.Cluster.Cluster.Network.PodCIDR} {
 		if !strings.Contains(kcm, want) {
 			t.Errorf("controller-manager unit 缺少 %q", want)
 		}
@@ -160,7 +162,7 @@ func TestMasterRendersEveryComponent(t *testing.T) {
 	if !strings.HasSuffix(kc.StaticPod, constants.ManifestsDir) {
 		t.Errorf("kubelet staticPodPath = %q, want a path ending in %s", kc.StaticPod, constants.ManifestsDir)
 	}
-	if len(kc.ClusterDNS) != 1 || kc.ClusterDNS[0] != c.Cluster.Network.ClusterDNS {
+	if len(kc.ClusterDNS) != 1 || kc.ClusterDNS[0] != c.Cluster.Cluster.Network.ClusterDNS {
 		t.Errorf("kubelet clusterDNS = %v", kc.ClusterDNS)
 	}
 	if !kc.Auth.Webhook.Enabled {
@@ -343,7 +345,7 @@ func TestControlPlaneRendersUnits(t *testing.T) {
 	body := string(unit.Content)
 	for _, want := range []string{
 		"--etcd-servers=https://127.0.0.1:2379",
-		"--service-cluster-ip-range=" + cluster.Network.ServiceCIDR,
+		"--service-cluster-ip-range=" + cluster.Cluster.Network.ServiceCIDR,
 		"--secure-port=6443",
 	} {
 		if !strings.Contains(body, want) {
@@ -457,7 +459,7 @@ func TestAPIServerEnablesAggregatorRouting(t *testing.T) {
 // TestKubeletRootDirChangesPathsAndFlags 校验 kubelet 数据目录可配置。
 func TestKubeletRootDirChangesPathsAndFlags(t *testing.T) {
 	cluster := clusterFor()
-	cluster.Node.Kubelet.RootDir = "/data/kubelet"
+	cluster.Worker.Kubelet.RootDir = "/data/kubelet"
 	c := builderContext(t, cluster, "w1")
 	c.Paths = cluster.WithDataDirs(c.Paths)
 	spec := renderAll(t, c)
@@ -508,6 +510,42 @@ rules:
 	policy := string(mustFind(t, spec, c.Paths.Audit()+"/policy.yaml").Content)
 	if !strings.Contains(policy, "level: None") {
 		t.Fatalf("审计策略未使用配置内容:\n%s", policy)
+	}
+}
+
+func TestAuditPolicyFileRendersEffectiveContent(t *testing.T) {
+	cluster := clusterFor()
+	path := filepath.Join(t.TempDir(), "audit-policy.yaml")
+	content := `# audit-policy-file-marker
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+  - level: None
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cluster.ControlPlane.Audit.PolicyFile = path
+	cluster.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+	if res := clusterconfig.Validate(cluster); !res.OK() {
+		t.Fatalf("policyFile 校验失败: %v", res.Errors)
+	}
+	c := builderContext(t, cluster, "m1")
+	c.IsInitNode = true
+	spec := renderAll(t, c)
+	policy := string(mustFind(t, spec, c.Paths.Audit()+"/policy.yaml").Content)
+	if !strings.Contains(policy, "audit-policy-file-marker") {
+		t.Fatalf("审计策略文件的内容未被渲染:\n%s", policy)
+	}
+}
+
+func TestAuditPolicyFileWithoutLoadedContentDoesNotFallBack(t *testing.T) {
+	cluster := clusterFor()
+	cluster.ControlPlane.Audit.PolicyFile = "/no/such/audit-policy.yaml"
+	c := builderContext(t, cluster, "m1")
+	c.IsInitNode = true
+	if _, err := Render(c, DefaultBuilders()...); err == nil || !strings.Contains(err.Error(), "policyFile") {
+		t.Fatalf("policyFile 内容未加载时必须报错而不能回退到内置策略，err=%v", err)
 	}
 }
 

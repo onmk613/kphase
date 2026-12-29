@@ -1,13 +1,13 @@
 # kubelet 调优：configPatch 与 extraArgs
 
-`node.kubelet` 控制集群中所有运行 kubelet 的节点行为，直接影响 Pod 如何被创建、
+`worker.kubelet` 控制集群中所有运行 kubelet 的节点行为，直接影响 Pod 如何被创建、
 调度到节点后的资源隔离、DNS、镜像回收、驱逐、日志与优雅关闭。本文专门说明
-`node.kubelet.configPatch` 与 `node.kubelet.extraArgs` 的区别、优先级、保留项、
+`worker.kubelet.configPatch` 与 `worker.kubelet.extraArgs` 的区别、优先级、保留项、
 完整字段参考和常见写法。
 
 相关文档：
 
-- 配置字段与生效方式总览：[`cluster-config.md`](cluster-config.md) 的 §3.3、§9；
+- 配置字段与生效方式总览：[`cluster-config.md`](cluster-config.md) 的 §5.2、§9；
 - 执行命令与参数：[`cli-reference.md`](cli-reference.md)；
 - 上游字段定义：[KubeletConfiguration v1beta1](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/)；
 - 上游配置方式说明：[Set Kubelet Parameters Via A Configuration File](https://kubernetes.io/docs/tasks/administer-cluster/kubelet-config-file/)。
@@ -21,20 +21,20 @@
 
 | 想修改的内容 | 应该写在哪里 |
 |---|---|
-| Pod 数、驱逐、资源预留、CPU/内存管理器、拓扑策略、镜像 GC、日志轮转等 kubelet 配置字段 | `node.kubelet.configPatch` |
-| 只有 kubelet CLI flag、配置文件中没有对应字段的项目 | `node.kubelet.extraArgs`，但先确认它不是 kphase 保留项 |
-| kubelet 数据目录 | `node.kubelet.rootDir`，不要写 `extraArgs.root-dir` |
-| cgroup 驱动 | `node.runtime.containerd.systemdCgroup`（kubelet 与 containerd 必须一致），不要写 kubelet 参数 |
-| 容器运行时 socket | 由 `node.runtime` 管理，不要写 kubelet 参数 |
-| 集群域名、ClusterDNS | 分别使用 `network.dnsDomain`、`network.clusterDNS` |
+| Pod 数、驱逐、资源预留、CPU/内存管理器、拓扑策略、镜像 GC、日志轮转等 kubelet 配置字段 | `worker.kubelet.configPatch` |
+| 只有 kubelet CLI flag、配置文件中没有对应字段的项目 | `worker.kubelet.extraArgs`，但先确认它不是 kphase 保留项 |
+| kubelet 数据目录 | `worker.kubelet.rootDir`，不要写 `extraArgs.root-dir` |
+| cgroup 驱动 | `worker.runtime.containerd.systemdCgroup`（kubelet 与 containerd 必须一致），不要写 kubelet 参数 |
+| 容器运行时 socket | 由 `worker.runtime` 管理，不要写 kubelet 参数 |
+| 集群域名、ClusterDNS | 分别使用 `cluster.network.dnsDomain`、`cluster.network.clusterDNS` |
 | 节点标签、污点 | `cluster.hosts[].labels`、`cluster.hosts[].taints` |
 | kubelet 服务端口、健康检查端口、认证/授权、serving TLS bootstrap、静态 Pod 目录 | kphase 固定管理，不能通过 `configPatch` 覆盖 |
 
-`node.kubelet.*` 对所有安装 kubelet 的节点生效（纯 master 没有 kubelet），
+`worker.kubelet.*` 对所有安装 kubelet 的节点生效（纯 master 没有 kubelet），
 不是 per-host 配置；纯 master 也不会创建 kubelet 使用的
 `/etc/kubernetes/manifests` 目录。`cluster.hosts[]` 只描述节点身份、角色、标签和污点，没有
 kubelet 调优字段。改 `rootDir` 或 containerd 数据目录前必须先迁移已有数据，
-见 [`cluster-config.md`](cluster-config.md) §3.3。
+见 [`cluster-config.md`](cluster-config.md) §5.2。
 
 注意 `rootDir` 不是 kubelet 所有路径的总根：上游设备插件注册 socket 固定为
 `/var/lib/kubelet/device-plugins/kubelet.sock`，不随 `rootDir`、`configPatch` 或 `extraArgs` 改变。
@@ -54,7 +54,7 @@ kubelet 相关的三个插件目录容易混淆（下表按 `rootDir: /data/kube
 
 ## 2. 两个入口的区别
 
-| | `node.kubelet.configPatch` | `node.kubelet.extraArgs` |
+| | `worker.kubelet.configPatch` | `worker.kubelet.extraArgs` |
 |---|---|---|
 | 写入位置 | kubelet 的 `--config` 配置文件（KubeletConfiguration YAML） | systemd unit 中 kubelet 的命令行参数 |
 | 数据结构 | 嵌套 YAML：对象、数组、布尔、整数、字符串都可以 | 只能是 `map[string]string`，所有值都是字符串 |
@@ -76,7 +76,7 @@ systemd unit 的 `ExecStart`（[kubelet flag 模板](../internal/profile/base/ku
 因此同一个语义如果两边都写，最终生效的是 `extraArgs`：
 
 ```yaml
-node:
+worker:
   kubelet:
     configPatch:
       maxPods: 250
@@ -106,9 +106,9 @@ deprecated，推荐写配置文件；所以能用 `configPatch` 的优先用 `co
 |---|---|
 | `authentication`、`authorization` | 固定为 x509 + webhook 认证、Webhook 授权，安全基线 |
 | `serverTLSBootstrap` | 固定 `true`，kubelet serving 证书通过 CSR 签发并由 apiserver 校验 |
-| `cgroupDriver` | 由 `node.runtime`（containerd 的 `systemdCgroup`）决定，必须与运行时一致 |
-| `containerRuntimeEndpoint` | 由 `node.runtime` 决定 |
-| `clusterDomain` | 由 `network.dnsDomain` 决定 |
+| `cgroupDriver` | 由 `worker.runtime`（containerd 的 `systemdCgroup`）决定，必须与运行时一致 |
+| `containerRuntimeEndpoint` | 由 `worker.runtime` 决定 |
+| `clusterDomain` | 由 `cluster.network.dnsDomain` 决定 |
 | `port`、`readOnlyPort` | 固定 10250/0；apiserver 通过 10250 做 exec/logs/port-forward |
 | `healthzPort`、`healthzBindAddress` | 固定 10248/127.0.0.1；kphase 通过本机健康检查 |
 | `staticPodPath`、`staticPodURL` | 固定为 `/etc/kubernetes/manifests`，不使用远程静态 Pod |
@@ -118,7 +118,7 @@ deprecated，推荐写配置文件；所以能用 `configPatch` 的优先用 `co
 | 键 | kphase 的默认/来源 | 建议 |
 |---|---|---|
 | `address` | `0.0.0.0` | 修改可能影响控制面到 kubelet 的连通性 |
-| `clusterDNS` | 由 `network.clusterDNS` 生成 | 使用 `network.clusterDNS` |
+| `clusterDNS` | 由 `cluster.network.clusterDNS` 生成 | 使用 `cluster.network.clusterDNS` |
 | `resolvConf` | `/etc/resolv.conf` | 修改会影响 Pod DNS 解析 |
 | `failSwapOn` | `false` | kphase 允许节点保留 swap，改成 `true` 会让带 swap 的节点无法启动 kubelet |
 | `registerWithTaints` | 由 `cluster.hosts[].taints` 生成 | 使用 `cluster.hosts[].taints` |
@@ -148,18 +148,22 @@ deprecated，推荐写配置文件；所以能用 `configPatch` 的优先用 `co
 
 [`internal/config/reserved.go`](../internal/config/reserved.go) 中 kubelet 的保留 flag：
 
-`bootstrap-kubeconfig`、`cert-dir`、`config`、`container-runtime-endpoint`、`hostname-override`、`kubeconfig`、`root-dir`
+`bootstrap-kubeconfig`、`cert-dir`、`cgroup-driver`、`client-ca-file`、`cluster-domain`、`config`、
+`container-runtime-endpoint`、`healthz-bind-address`、`healthz-port`、`hostname-override`、`kubeconfig`、
+`manifest-url`、`node-ip`、`pod-manifest-path`、`port`、`read-only-port`、`rotate-server-certificates`、
+`root-dir`、`tls-cert-file`、`tls-private-key-file`、`anonymous-auth`、`authentication-token-webhook`、
+`authentication-token-webhook-cache-ttl`、`authorization-mode`、
+`authorization-webhook-cache-authorized-ttl`、`authorization-webhook-cache-unauthorized-ttl`。
 
-对应的替代方式：数据目录用 `node.kubelet.rootDir`，证书目录随 `rootDir`，运行时 socket
-由 `node.runtime` 决定，kubeconfig 由 kubeconfig phase 生成。
+对应的替代方式：数据目录用 `worker.kubelet.rootDir`，证书目录随 `rootDir`，运行时 socket
+由 `worker.runtime` 决定，kubeconfig 由 kubeconfig phase 生成。
 
-### 注意：不要用 `extraArgs` 绕过 `configPatch` 的保留项
+### 与 `configPatch` 固定项对应的 CLI flag
 
-kphase 当前对 kubelet `extraArgs` 的保留清单只有上面 7 个 flag。`configPatch` 中被固定
-的多个字段在上游仍有 CLI flag，且这些 flag 不在该保留清单中。因为 kubelet 的 CLI
-优先于配置文件，下面这类写法能通过当前 `config validate`，但会实际覆盖 kubelet 配置：
+`configPatch` 中被固定的字段在上游也有同名 CLI flag，且 kubelet 的 CLI 优先于配置文件。
+这些 flag 同样已列入 kubelet 的 `extraArgs` 保留清单，`config validate` 会直接拒绝：
 
-| `configPatch` 保留字段 | 对应的 kubelet CLI flag（不要写进 `extraArgs`） |
+| `configPatch` 保留字段 | 对应的 kubelet CLI flag（保留，不可写进 `extraArgs`） |
 |---|---|
 | `authentication` | `anonymous-auth`、`authentication-token-webhook`、`authentication-token-webhook-cache-ttl`、`client-ca-file` |
 | `authorization` | `authorization-mode`、`authorization-webhook-cache-authorized-ttl`、`authorization-webhook-cache-unauthorized-ttl` |
@@ -171,8 +175,8 @@ kphase 当前对 kubelet `extraArgs` 的保留清单只有上面 7 个 flag。`c
 | `staticPodPath`、`staticPodURL` | `pod-manifest-path`、`manifest-url` |
 | `containerRuntimeEndpoint` | `container-runtime-endpoint`（已在保留清单中） |
 
-其中多数 flag 在上游已 deprecated，但在 v1.37.4 仍可解析并覆盖配置文件。它们应视为
-禁写项；kphase 当前没有在 `config validate` 中单独拦截这批 flag，不要依赖这一点。
+其中多数 flag 在上游已 deprecated，但在 v1.37.4 仍可解析并覆盖配置文件。kphase 把它们
+当成安全基线的一部分统一拦截，不需要依赖人工记住“不要写”。
 
 日志级别是另一个容易重复配置的地方：`configPatch.logging.verbosity`（或
 `logging.vmodule`）与 `extraArgs.v` 都能影响日志，二者只写一个；如果都写，CLI 的 `v`
@@ -183,7 +187,7 @@ kphase 当前对 kubelet `extraArgs` 的保留清单只有上面 7 个 flag。`c
 下面的例子把常用调优集中在 `configPatch`，不需要 `extraArgs`：
 
 ```yaml
-node:
+worker:
   kubelet:
     rootDir: /var/lib/kubelet
     configPatch:
@@ -220,7 +224,7 @@ node:
 | 镜像回收阈值 | `configPatch.imageGCHighThresholdPercent` / `imageGCLowThresholdPercent` / `imageMinimumGCAge` |
 | 容器日志轮转 | `configPatch.containerLogMaxSize` / `containerLogMaxFiles` |
 | kubelet 日志级别 | `configPatch.logging.verbosity` 或 `extraArgs.v`，二选一 |
-| 数据目录 | `node.kubelet.rootDir`（不在 `configPatch` 中） |
+| 数据目录 | `worker.kubelet.rootDir`（不在 `configPatch` 中） |
 | 节点标签/污点 | `cluster.hosts[].labels` / `cluster.hosts[].taints` |
 
 ## 6. 字段参考：KubeletConfiguration v1beta1（v1.37.4）
@@ -341,7 +345,7 @@ node:
 
 ## 8. 变更、校验与回退
 
-1. 编辑 `cluster.yaml` 中的 `node.kubelet`；
+1. 编辑 `cluster.yaml` 中的 `worker.kubelet`；
 2. 先运行 `kphase config validate -f cluster.yaml`：它只检查 kphase 自身的保留键/格式，
    不代表 kubelet schema 校验通过；
 3. 在节点上先看变更：`kphase node repair -f cluster.yaml --diff`；
@@ -352,8 +356,8 @@ node:
 回退时把对应字段改回原值，再对节点重跑 `node repair` 即可；涉及 `rootDir`、
 containerd 数据目录或 CA 等有状态变更时，先按对应章节完成数据迁移/恢复，不能只改配置。
 
-`node.kubelet` 是共享配置：多节点集群要保证所有节点使用同一份 `cluster.yaml`，
-否则 join/status/repair 会报告配置漂移。纯 master 不安装 kubelet，不受这些字段影响。
+`worker.kubelet` 是节点本地配置，不进入 shared digest：不同节点的 `cluster.yaml` 可以不同；
+如果希望多节点保持一致，需要各节点文件写同一份值。纯 master 不安装 kubelet，不受这些字段影响。
 
-`rootDir`、`node.runtime.containerd.root` 这类数据目录变更还需要先迁移数据；
-详见 [`cluster-config.md`](cluster-config.md) §3.3。
+`rootDir`、`worker.runtime.containerd.root` 这类数据目录变更还需要先迁移数据；
+详见 [`cluster-config.md`](cluster-config.md) §5.2。

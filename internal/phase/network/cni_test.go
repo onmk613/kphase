@@ -43,7 +43,7 @@ func TestRunLeavesPluginOwnedCNIConfigAlone(t *testing.T) {
 // kphase 只提供模板和 env，不再写 per-node conflist。
 func TestKubeRouterDelegatesCNIConfigToPlugin(t *testing.T) {
 	c := testPhaseContext(t, clusterDoc(true), "m1")
-	c.Cluster.Network.KubeRouter.MTU = 1400
+	c.Cluster.Cluster.Network.KubeRouter.MTU = 1400
 	client := fake.NewSimpleClientset()
 	p := &networkphase.Phase{Client: client}
 	if err := p.Run(context.Background(), c); err != nil {

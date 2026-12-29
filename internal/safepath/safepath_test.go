@@ -49,3 +49,16 @@ func TestAssertRemovable(t *testing.T) {
 		}
 	}
 }
+
+func TestAssertDataDirRejectsSystemAndHomeSubtrees(t *testing.T) {
+	for _, p := range []string{"/var/lib/kubelet", "/var/lib/etcd", "/data/kubelet", "/srv/etcd", "/opt/kphase/data", "/var/folders/ab/cd"} {
+		if err := AssertDataDir(p); err != nil {
+			t.Errorf("AssertDataDir(%q) = %v, want allowed", p, err)
+		}
+	}
+	for _, p := range []string{"/etc/ssl/private", "/home/alice/important", "/root/data", "/usr/share/app", "/var/../etc/ssl"} {
+		if err := AssertDataDir(p); err == nil {
+			t.Errorf("AssertDataDir(%q) 应被拒绝", p)
+		}
+	}
+}

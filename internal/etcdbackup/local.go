@@ -132,7 +132,11 @@ func (l *Local) InitialClusterString() string { return strings.Join(l.InitialClu
 func KubernetesVersion(cluster *clusterconfig.Cluster) string {
 	if cluster != nil {
 		if v := strings.TrimSpace(cluster.KubernetesVersion); v != "" {
-			return v
+			// 入库的版本统一带 v；用户配置允许省略，与 BOM 的规范形式一致。
+			if strings.HasPrefix(v, "v") || strings.HasPrefix(v, "V") {
+				return "v" + v[1:]
+			}
+			return "v" + v
 		}
 	}
 	return bom.MustLoad().Kubernetes

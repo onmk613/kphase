@@ -47,7 +47,7 @@ func certsDir(paths constants.Paths) string {
 // hostsTomlName 是 containerd 在 certs.d/<host>/ 下读取的文件名。
 const hostsTomlName = "hosts.toml"
 
-// ManagedRegistryHosts 返回 node.runtime.containerd.registries 里声明的全部
+// ManagedRegistryHosts 返回 worker.runtime.containerd.registries 里声明的全部
 // registry host（mirrors 与 configs 键的并集，已排序）。它们是 certs.d 下唯一
 // 由 kphase 托管的目录；返回空切片（而不是 nil）表示"没有声明任何仓库"。
 func ManagedRegistryHosts(cfg clusterconfig.RuntimeSpec) []string {

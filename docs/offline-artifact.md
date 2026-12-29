@@ -101,7 +101,9 @@ kphase bundle verify -f cluster.yaml                  # 本机物料齐备性
 物料内容是 BOM 与 `cluster.yaml` 覆盖合并后的结果：
 
 - 组件清单、版本、下载地址由 BOM 决定（`internal/bom/bom.yaml`，可用 `--bom` 整体替换）。
-- `cluster.yaml` 只能做少量覆盖：`kubernetesVersion`、非 k8s 组件版本、镜像引用。
+- `cluster.yaml` 只能做少量覆盖：`kubernetesVersion`，以及各组件自己的 `version` / `image` 字段。
+- `version` 覆盖可带或不带前导 `v`，会按 BOM 组件的 `versionPrefix`（`v` 或空）规范成唯一形式；
+  下载 URL 与镜像 tag 使用规范化后的版本。
 - `pack` 的合并与校验规则、自定义发行版的改法见 [`cluster-config.md`](cluster-config.md)。
 
 ---

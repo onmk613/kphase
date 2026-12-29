@@ -157,3 +157,43 @@ func TestRecordDeduplicatesStepID(t *testing.T) {
 		t.Fatalf("entries = %+v", j.Entries)
 	}
 }
+
+// TestRecordHookReplacesByStepID 固定 hook 记录按 StepID 只保留最新一条：
+// 命令 A→B→A 时 Target（预览）与 After（摘要）都必须更新，普通重复 A
+// 也不能让 journal 增长。
+func TestRecordHookReplacesByStepID(t *testing.T) {
+	j := NewMemory()
+	a := Entry{StepID: "hook-1", Kind: KindHook, Target: hookPreview("echo a"), After: hookDigest("echo a"), Before: EntryAbsent}
+	b := Entry{StepID: "hook-1", Kind: KindHook, Target: hookPreview("echo b"), After: hookDigest("echo b"), Before: EntryAbsent}
+
+	if err := j.Record(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Record(b); err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Entries) != 1 {
+		t.Fatalf("A→B 后每个 StepID 只应有一条 hook 记录：%+v", j.Entries)
+	}
+	if e := j.Entries[0]; e.Target != b.Target || e.After != b.After {
+		t.Fatalf("更新后应指向最新的 B：%+v", e)
+	}
+
+	if err := j.Record(a); err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Entries) != 1 {
+		t.Fatalf("A→B→A 后仍应只有一条 hook 记录：%+v", j.Entries)
+	}
+	if e := j.Entries[0]; e.Target != a.Target || e.After != a.After {
+		t.Fatalf("A→B→A 后应指向最新的 A：%+v", e)
+	}
+
+	// 幂等重跑同一条命令 A 不增加记录。
+	if err := j.Record(a); err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Entries) != 1 {
+		t.Fatalf("重复 A 不应让 hook 记录增长：%+v", j.Entries)
+	}
+}

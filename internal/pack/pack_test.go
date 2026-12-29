@@ -93,7 +93,7 @@ func TestRunRejectsOfflineRefresh(t *testing.T) {
 func TestEffectiveBOMRoutesWarnings(t *testing.T) {
 	dir := t.TempDir()
 	c := clusterconfig.DefaultCluster()
-	c.Images.ComponentVersions = map[string]string{"coredns": "v1.14.7"}
+	c.Addons.CoreDNS.Version = "v1.14.7"
 	raw, err := clusterconfig.MarshalCluster(c)
 	if err != nil {
 		t.Fatal(err)

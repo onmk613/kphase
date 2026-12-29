@@ -43,16 +43,15 @@ func Validate(c *Cluster) ValidationResult {
 	clusterPath := field.NewPath("cluster")
 	controlPlanePath := field.NewPath("controlPlane")
 	nodePath := field.NewPath("node")
+	workerPath := field.NewPath("worker")
 
 	validateKubernetesVersion(&res, c, field.NewPath("kubernetesVersion"))
 	validateHosts(&res, c, clusterPath)
 	validatePKI(&res, c, controlPlanePath)
-	validateRuntime(&res, c, nodePath)
-	validateComponentVersions(&res, c, field.NewPath("images"))
-	validateImageOverrides(&res, c, field.NewPath("images"))
+	validateRuntime(&res, c, workerPath)
 	validateEtcd(&res, c, controlPlanePath)
-	validateNetwork(&res, c, field.NewPath("network"))
-	validateKubelet(&res, c, nodePath)
+	validateNetwork(&res, c, clusterPath.Child("network"))
+	validateKubelet(&res, c, workerPath)
 	validateAddons(&res, c, field.NewPath("addons"))
 	validateHostInit(&res, c, nodePath)
 	validateControlPlane(&res, c, controlPlanePath)
@@ -85,7 +84,7 @@ func validateDataDir(res *ValidationResult, p *field.Path, value string) {
 		res.Errors = append(res.Errors, field.Invalid(p, value, "must be an absolute path"))
 		return
 	}
-	if err := safepath.AssertRemovable(value); err != nil {
+	if err := safepath.AssertDataDir(value); err != nil {
 		res.Errors = append(res.Errors, field.Invalid(p, value, err.Error()))
 	}
 }

@@ -56,8 +56,12 @@ var categoryOrder = []string{
 
 // Component 是 BOM 中的一条条目。
 type Component struct {
-	Version  string `json:"version"`
-	Category string `json:"category"`
+	Version string `json:"version"`
+	// VersionPrefix 是 Version 的规范前导（"v" 或空）。version 覆盖输入可带
+	// 或不带一个前导 v；归一化时按它写成唯一形式。未声明时沿用当前默认
+	// Version 的前导 v，兼容没有该字段的自定义 BOM。
+	VersionPrefix string `json:"versionPrefix,omitempty"`
+	Category      string `json:"category"`
 	// Source 是下载 URL 模板。占位符：{version}、{versiontrim}、{arch}、
 	// {kubernetes}、{release}（后两个分别展开为 BOM 顶层的 kubernetes 与 release）。
 	// 空值表示该组件不由网络下载。
@@ -160,6 +164,12 @@ func (b *BOM) Validate() error {
 	for name, c := range b.Components {
 		if c.Version == "" {
 			return fmt.Errorf("bom: component %q has no version", name)
+		}
+		if c.VersionPrefix != "" && c.VersionPrefix != "v" {
+			return fmt.Errorf("bom: component %q has unsupported versionPrefix %q (must be \"v\" or empty)", name, c.VersionPrefix)
+		}
+		if c.VersionPrefix != "" && !strings.HasPrefix(c.Version, c.VersionPrefix) {
+			return fmt.Errorf("bom: component %q version %q does not start with versionPrefix %q", name, c.Version, c.VersionPrefix)
 		}
 		if c.Category == "" {
 			return fmt.Errorf("bom: component %q has no category", name)

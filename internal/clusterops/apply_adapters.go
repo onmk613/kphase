@@ -74,7 +74,7 @@ func Apply(ctx context.Context, client kubernetes.Interface, o render.Object) (b
 	}
 	// Service 的 ClusterIP 是不可变字段：更新必须沿用已有值，否则 apiserver 会
 	// 直接拒绝。但"沿用"不能是静默覆盖——那会让配置里的新 IP 被悄悄丢掉
-	// （改 network.clusterDNS 时 kube-dns 仍指向旧 IP，而 kubelet 已指向新 IP，
+	// （改 cluster.network.clusterDNS 时 kube-dns 仍指向旧 IP，而 kubelet 已指向新 IP，
 	// 集群 DNS 全断，命令还成功退出）。两边都有值时不一致就明确报错，
 	// 让操作者决定重建 Service 还是改回配置。
 	if err := reconcileImmutableFields(r.desired, r.live); err != nil {

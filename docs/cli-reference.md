@@ -216,6 +216,10 @@ root 守卫：下表「root」为「是」的写命令在**动手之前**统一�
 ### 3.1 使用场景
 
 - **第一次建立集群**：在第一台 master 上执行，创建控制面、网络与附加组件；
+- **从中断的 init 继续**：生成 `clusterID` 后、第一个有副作用的 phase 前，kphase 会写入
+  `<data-dir>/state/install-intent.json`；同一节点、同一份共享/控制面配置下重跑原来的 `init`
+  命令即可复用原 clusterID（即使 etcd 已有数据、node.yaml 尚未写成）。身份或配置不匹配会
+  明确拒绝；成功完成或本机 `reset` 后会清除该记录；
 - **灾难恢复重建**：本机残留旧 etcd 数据时用 `--force-init`；已有 apiserver 仍可达时用
   `--allow-existing-cluster` 明确表示要重建。
 
@@ -1250,10 +1254,10 @@ kphase config validate -f cluster.yaml --output json | jq '.cluster.hosts'
 
 - 接口按精确名字删除（`kube-ipvs0`、`kube-bridge`、`kube-dummy-if`，以及旧版本曾用的 `kphase0`），**不按前缀删**：
   `tun-*`、`veth-*` 这类前缀会命中用户自己的接口；
-- CNI 配置只删 `network.kubeRouter.enabled: true` 时 kphase 自管的
+- CNI 配置只删 `cluster.network.kubeRouter.enabled: true` 时 kphase 自管的
   `/etc/cni/net.d/10-kuberouter.conflist`（及旧 `10-kuberouter.conf`）与
   `/var/lib/cni/networks/kphase`，不会整目录删除 `/etc/cni/net.d`、`/var/lib/cni`；
-  `network.kubeRouter.enabled: false` 或读不到集群配置时跳过 CNI 配置清理（后者会告警）；
+  `cluster.network.kubeRouter.enabled: false` 或读不到集群配置时跳过 CNI 配置清理（后者会告警）；
 - **IPVS 是整体清空**：IPVS 没有按名字空间隔离的概念，kube-proxy/ipvs 与 kube-router 创建的服务也没有稳定
   前缀可区分，所以本机上由其他人维护的 IPVS 服务与规则会一并被删除（`--dry-run` 清单里会写明「全部 ipvs 服务与规则（含非 kphase 创建的）」）；
 - `iptables`/`ip6tables`/`nft`/`ipset` 任一未安装时按**跳过**处理并记录，不会让 reset 失败（最小化系统、纯 nftables 主机）；
@@ -1363,7 +1367,7 @@ kphase version [--short] [--output table|json|yaml]
 「Pinned component versions」清单。
 
 注意：`version` 读取的是**二进制内嵌 BOM**，不读取 `cluster.yaml` 的
-`kubernetesVersion`/`images.*` 覆盖。集群配置里声明的版本看
+`kubernetesVersion` 与各组件 `version`/`image` 覆盖。集群配置里声明的版本看
 `kphase config validate -f cluster.yaml --output json` 的 `kubernetesVersion`；
 节点上的实际版本看组件本身（例如 `kubectl version`、`kubelet --version`）。
 
@@ -1502,18 +1506,19 @@ kphase reset --leave -y            # 在旧节点上（worker 无凭据则按 §
 | 改动 | 命令 | 是否可原地 |
 |---|---|---|
 | `cluster.hosts[].labels` / `taints` | `node repair`（该节点） | 是 |
-| `node.kubelet.*`（配置/`extraArgs`/`rootDir`） | `node repair`（该节点） | 是（`rootDir` 需迁移数据） |
-| `node.host.*`（内核模块/sysctl） | `node repair` | 是 |
-| `node.runtime.containerd.registries` / `configPatch` | `node repair --only runtime` | 是（certs.d 变化热加载，config.toml 变化重启 containerd） |
-| `node.runtime.containerd.root` | 先迁移数据，再 `node repair` | 需人工迁移 |
+| `worker.kubelet.*`（配置/`extraArgs`/`rootDir`） | `node repair`（该节点） | 是（`rootDir` 需迁移数据） |
+| `node.*`（内核模块/sysctl/hooks） | `node repair` | 是 |
+| `worker.runtime` 的 `version`/`image` 覆盖 | 准备对应物料 → 重新出包/同步 → `node repair` | 是 |
+| `worker.runtime.containerd.registries` / `configPatch` | `node repair --only runtime` | 是（certs.d 变化热加载，config.toml 变化重启 containerd） |
+| `worker.runtime.containerd.root` | 先迁移数据，再 `node repair` | 需人工迁移 |
 | `controlPlane.apiServer/controllerManager/scheduler.extraArgs` | `node repair`（master） | 是（控制面组件重启） |
 | `controlPlane.apiServer.port` | `node repair`（master + 所有 worker） | 是，但有短暂控制面中断；建议新建集群时确定 |
 | `controlPlane.pki.certValidity` | `node repair`（master，certs phase） | 是（只影响后续签发） |
 | `controlPlane.certSANs` / `controlPlane.endpoint` / `kubeVip` | `node repair`（master + 所有 worker） | 是（master 重签/重启并更新或清理 kube-vip；worker 更新 kubelet 入口；换 VIP 有短暂中断） |
-| `network.kubeRouter.*` / `kubeProxy.*` | `node repair`（master） | 是 |
-| `network.podCIDR` / `serviceCIDR` | —— | **否**，只能新建集群 |
+| `cluster.network.kubeRouter.*` / `kubeProxy.*` | `node repair`（master） | 是 |
+| `cluster.network.podCIDR` / `serviceCIDR` | —— | **否**，只能新建集群 |
 | `addons.coredns.*` | `node repair`（master） | 是 |
-| `images.components` / `componentVersions` | 重新准备物料 → `bundle load` → `node repair` | 是 |
+| 各组件的 `version` / `image`（`cluster.network.*`、`worker.runtime.*`、`addons.coredns`、`controlPlane.etcd.local`、`controlPlane.kubeVip`） | 重新准备物料 → `bundle load` → `node repair` | 是 |
 | `kubernetesVersion` | —— | **否**，只能新建集群 + 迁移 |
 | kphase release（同一 Kubernetes minor） | —— | **否**，kphase 不提供原地升级；应急替换见 §5.10，生产按新建集群 + 迁移 |
 | kphase release（跨 minor/major） | —— | **否**，只能新建集群 + 迁移 |

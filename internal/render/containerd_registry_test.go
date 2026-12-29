@@ -11,7 +11,7 @@ import (
 
 func TestRenderRegistryHostsRespectsRoot(t *testing.T) {
 	c := testContext("/tmp/kphase-root")
-	c.Cluster.Node.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
+	c.Cluster.Worker.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
 		"registry.example.com": {},
 	}
 	hosts := RenderRegistryHosts(c)
@@ -33,7 +33,7 @@ func keysOf[V any](m map[string]V) []string {
 // [host] 按出现顺序尝试，server 只是兜底；上游不能排在 mirror 前面。
 func TestRenderRegistryHostsPutsMirrorsFirst(t *testing.T) {
 	c := testContext("")
-	c.Cluster.Node.Runtime.Containerd.Registries.Mirrors = map[string][]string{
+	c.Cluster.Worker.Runtime.Containerd.Registries.Mirrors = map[string][]string{
 		"docker.io": {"https://mirror.example.com"},
 	}
 	hosts := RenderRegistryHosts(c)
@@ -54,10 +54,10 @@ func TestRenderRegistryHostsPutsMirrorsFirst(t *testing.T) {
 // 上游认证挂在最后一个 host 上，mirror 认证挂在 mirror URL 上。
 func TestRenderRegistryHostsAuthFollowsHost(t *testing.T) {
 	c := testContext("")
-	c.Cluster.Node.Runtime.Containerd.Registries.Mirrors = map[string][]string{
+	c.Cluster.Worker.Runtime.Containerd.Registries.Mirrors = map[string][]string{
 		"docker.io": {"https://mirror.example.com"},
 	}
-	c.Cluster.Node.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
+	c.Cluster.Worker.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
 		"docker.io":          {Username: "up", Password: "pw"},
 		"mirror.example.com": {Username: "m", Password: "p"},
 	}
@@ -78,10 +78,10 @@ func TestRenderRegistryHostsAuthFollowsHost(t *testing.T) {
 // TOML 会把它解析成 host 表的键，根级 server 丢失。
 func TestRenderRegistryHostsIsValidTOML(t *testing.T) {
 	c := testContext("")
-	c.Cluster.Node.Runtime.Containerd.Registries.Mirrors = map[string][]string{
+	c.Cluster.Worker.Runtime.Containerd.Registries.Mirrors = map[string][]string{
 		"docker.io": {"https://mirror.example.com"},
 	}
-	c.Cluster.Node.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
+	c.Cluster.Worker.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
 		"mirror.example.com": {Username: "u", Password: "p"},
 	}
 	data := string(RenderRegistryHosts(c)[ContainerdCertsDir(c)+"/docker.io/hosts.toml"])

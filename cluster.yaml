@@ -1,6 +1,8 @@
 # 完整字段、约束与常见写法见 docs/cluster-config.md。
 
 # k8s 组件的唯一版本入口：全部组件（含 kube-proxy）整组跟随它，不能逐个指定。
+# 前导 v 可写可不写（1.37.4 与 v1.37.4 等价）；各组件 version 字段同理，
+# 会按组件规范成唯一形式（例如 pause 不带 v，其余大多带 v）。
 # 任意版本都允许；与默认版本不同时只打印 warning。该字段只在新建集群时生效，
 # 换版本必须新建集群并迁移工作负载，不能原地修改。
 # kubernetesVersion: <version>
@@ -19,43 +21,54 @@ cluster:
     - { name: m3, nodeName: hostname, address: 10.8.2.103,  roles: [master, worker] }
     - { name: w1, nodeName: hostname, address: 10.8.2.104, roles: [worker], labels: { zone: a } }
 
-hooks:
-  # preHostInit: ["/usr/local/bin/pre-host.sh"]
-  # postRuntime: ["/usr/local/bin/post-runtime.sh"]
-  # postInstall: ["/usr/local/bin/post-install.sh"]
+  # Pod/Service 网络属于集群共享配置。
+  network:
+    podCIDR: 10.244.0.0/16             #
+    serviceCIDR: 10.96.0.0/12          #
+    clusterDNS: ""                     # 留空则取 Service 网段第 10 个地址
+    dnsDomain: cluster.local           #
+    nodeCIDRMaskSize: 24               #
+    # kube-router 只做 CNI/路由/网络策略；Service 代理固定由 kube-proxy 承担。
+    kubeRouter:
+      enabled: true                    # false 时不部署 kube-router，由用户部署第三方 CNI
+      # version: v2.12.0               # 为空使用 BOM 默认版本
+      # image: registry.example.com/kphase/kube-router:<tag>
+      runRouter: true                  #
+      runFirewall: true                #
+      enableOverlay: true              #
+      overlayType: subnet              #
+      clusterAsn: 64512                #
+      mtu: 0                           #
+      extraArgs: {}                    # 透传/覆盖 kube-router flag
+    kubeProxy:
+      enabled: true                    # 第三方 CNI 自带 kube-proxy replacement 时置为 false
+      # image: registry.example.com/kphase/kube-proxy:<tag>
+      mode: ipvs                       # ipvs（默认）| iptables | nftables（内核 >= 5.13）
+      scheduler: rr                    # 仅 ipvs 模式生效
 
 node:
-  host:
-    # 省略这两项时使用按网络配置生成的默认值；写了就是整份替换（不是追加）。
-    # 默认值已按 IPVS + kube-router overlay 展开；按环境增删后只执行这里列出的项。
-    kernelModules:
-      - overlay
-      - br_netfilter
-      - nf_conntrack
-      - ip_vs
-      - ip_vs_rr
-      - ip_vs_wrr
-      - ip_vs_sh
-      - ipip
-    sysctls:
-      net.ipv4.ip_forward: "1"
-      net.bridge.bridge-nf-call-iptables: "1"
-      fs.inotify.max_user_instances: "8192"
-      fs.inotify.max_user_watches: "524288"
+  # 节点本地基线：可按节点不同。省略这两项时使用按网络配置生成的默认值；
+  # 写了就是整份替换（不是追加）。默认值已按 IPVS + kube-router overlay 展开。
+  kernelModules:
+    - overlay
+    - br_netfilter
+    - nf_conntrack
+    - ip_vs
+    - ip_vs_rr
+    - ip_vs_wrr
+    - ip_vs_sh
+    - ipip
+  sysctls:
+    net.ipv4.ip_forward: "1"
+    net.bridge.bridge-nf-call-iptables: "1"
+    fs.inotify.max_user_instances: "8192"
+    fs.inotify.max_user_watches: "524288"
 
-  runtime:
-    containerd:
-      root: /var/lib/containerd        #
-      systemdCgroup: true
-      registries:
-        mirrors: { docker.io: ["https://registry.example.com"] }        #
-        configs: {}
-    # 运行时固定为 kphase 托管的 containerd；CNI 插件会安装到 /opt/cni/bin。
-
-  kubelet:
-    rootDir: /var/lib/kubelet          # kubelet 数据目录（--root-dir）
-    configPatch: {}                    # kubelet 配置文件的覆盖项（如 maxPods）
-    extraArgs: {}                      # kubelet flag 透传；同名 flag 覆盖 kphase 默认值
+  # 钩子按节点执行，可按节点不同（含 master）。
+  hooks:
+    # preHostInit: ["/usr/local/bin/pre-host.sh"]
+    # postRuntime: ["/usr/local/bin/post-runtime.sh"]
+    # postInstall: ["/usr/local/bin/post-install.sh"]
 
 controlPlane:
   pki:
@@ -66,6 +79,7 @@ controlPlane:
 
   etcd:
     local:
+      # version: v3.7.4                 # etcd 二进制版本覆盖；为空使用 BOM 默认版本
       dataDir: /var/lib/etcd           #
       extraArgs: {}                    # --data-dir 由 dataDir 管理
     # external:                        # 任一字段非空即切换为外部 etcd
@@ -85,6 +99,7 @@ controlPlane:
   # 不写 kubeVip 或 enabled=false 时 kphase 不部署 kube-vip 组件。
   kubeVip:
     enabled: true
+    # version: v1.3.3                 # kube-vip 二进制版本覆盖；为空使用 BOM 默认版本
     address: 10.8.2.200             # kube-vip 绑定的 IPv4 VIP；启用时必填
     interface: auto                  # auto 或具体网卡名（如 eth0）
     healthCheck:
@@ -102,34 +117,36 @@ controlPlane:
     logMaxBackup: 10
     logMaxSize: 100
     # policy: ""                                                     # 为空使用内置安全策略；完整 audit.k8s.io/v1 Policy
+    # policyFile: /etc/kphase/audit-policy.yaml                       # 本机策略文件绝对路径；与 policy 二选一
 
-network:
-  podCIDR: 10.244.0.0/16             #
-  serviceCIDR: 10.96.0.0/12          #
-  clusterDNS: ""                     # 留空则取 Service 网段第 10 个地址
-  dnsDomain: cluster.local           #
-  nodeCIDRMaskSize: 24               #
-  # kube-router 只做 CNI/路由/网络策略；Service 代理固定由 kube-proxy 承担。
-  kubeRouter:
-    enabled: true                    # false 时不部署 kube-router，由用户部署第三方 CNI
-    runRouter: true                  #
-    runFirewall: true                #
-    enableOverlay: true              #
-    overlayType: subnet              #
-    clusterAsn: 64512                #
-    mtu: 0                           #
-    extraArgs: {}                    # 透传/覆盖 kube-router flag
-  kubeProxy:
-    enabled: true                    # 第三方 CNI 自带 kube-proxy replacement 时置为 false
-    mode: ipvs                       # ipvs（默认）| iptables | nftables（内核 >= 5.13）
-    scheduler: rr                    # 仅 ipvs 模式生效
+worker:
+  # 仅带 worker 角色的节点（含 [master, worker] 混合节点）执行这里的 runtime/kubelet phase。
+  runtime:
+    containerd:
+      # version: v2.4.2               # containerd 二进制版本覆盖；为空使用 BOM 默认版本
+      root: /var/lib/containerd        #
+      systemdCgroup: true
+      registries:
+        mirrors: { docker.io: ["https://registry.example.com"] }        #
+        configs: {}
+    # runc:
+    #   version: v1.5.2
+    # cniPlugins:
+    #   version: v1.9.1
+    # pause:
+    #   version: "3.10.2"
+    #   image: registry.example.com/kphase/pause:<tag>
+    # 运行时固定为 kphase 托管的 containerd；CNI 插件会安装到 /opt/cni/bin。
+
+  kubelet:
+    rootDir: /var/lib/kubelet          # kubelet 数据目录（--root-dir）
+    configPatch: {}                    # kubelet 配置文件的覆盖项（如 maxPods）
+    extraArgs: {}                      # kubelet flag 透传；同名 flag 覆盖 kphase 默认值
 
 addons:
-  coredns:       { enabled: true, replicas: 2, upstream: [/etc/resolv.conf] }  #
-
-images:
-  # 按组件覆盖完整镜像引用；key 必须是 BOM 里声明了 image 的组件。
-  # components:
-  #   coredns: registry.example.com/kphase/coredns/coredns:<tag>
-  #   pause:   registry.example.com/kphase/pause:<tag>
-  # componentVersions: { coredns: <tag> }                             # 非 k8s 组件版本覆盖，需先准备物料
+  coredns:
+    enabled: true
+    # version: v1.14.6                 # CoreDNS 版本覆盖；为空使用 BOM 默认版本
+    # image: registry.example.com/kphase/coredns/coredns:<tag>
+    replicas: 2
+    upstream: [/etc/resolv.conf]

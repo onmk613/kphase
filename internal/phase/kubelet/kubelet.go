@@ -720,7 +720,7 @@ func (p *Phase) nodeClient(c *phase.Context) (kubeletpkg.NodeClient, error) {
 	}
 	nc := kubeletpkg.NewNodeClient(client, kubeletVersion(c))
 	if c.Cluster != nil {
-		nc.ServiceCIDR = c.Cluster.Network.ServiceCIDR
+		nc.ServiceCIDR = c.Cluster.Cluster.Network.ServiceCIDR
 	}
 	// master 持有 admin.conf，是集群里唯一能审批 serving CSR 的位置：不限定节点，
 	// 连同其它节点积压的 CSR 一起审批；worker 只看自己的。

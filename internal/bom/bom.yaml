@@ -5,13 +5,17 @@
 #   2. source 描述下载地址；组件字节的哈希由打包时写入 meta.json，不另维护
 #      release 侧校验清单。
 #   3. 不在此文件出现的组件不允许出现在物料里。
-#   4. 非 k8s 组件可由 cluster.yaml 的 images.componentVersions 覆盖；任意版本
+#   4. 非 k8s 组件可由 cluster.yaml 中组件自己的 version 字段覆盖（worker.runtime
+#      的 containerd/runc/cniPlugins/pause、cluster.network.kubeRouter、
+#      addons.coredns、controlPlane.etcd.local、controlPlane.kubeVip）；任意版本
 #      都允许，与默认版本不同时只打印 warning。
 #   5. k8s 组件由 cluster.yaml 的顶层 kubernetesVersion 整组控制，所有组件必须
-#      同版本；不允许在 componentVersions 里逐个指定。
+#      同版本；不允许逐个组件指定。
 #      任意版本都允许，与默认版本不同时只打印 warning；kphase 只保证默认版本。
 #   6. 镜像在组件的 image 字段写全（含 registry host 与 tag），没有全局仓库前缀；
-#      cluster.yaml 的 images.components.<name> 按组件覆盖。
+#      各组件自己的 image 字段按组件覆盖。
+#   7. versionPrefix 是版本字符串的规范前导（"v" 或空）；version 覆盖输入带不带
+#      前导 v 都可以，归一化时写成前缀 + 版本主体。
 release: v1.37.4-kp.1
 # k8s 组件版本只在这里写一次（YAML 锚点）；升级时改本行与 release 两处。
 kubernetes: &k8s v1.37.4
@@ -25,16 +29,19 @@ components:
   # 容器运行时组件
   containerd:
     version: v2.4.2
+    versionPrefix: v
     category: runtime
     binaries: [containerd, containerd-shim-runc-v2, ctr]
     source: https://github.com/containerd/containerd/releases/download/{version}/containerd-{versiontrim}-linux-{arch}.tar.gz
   runc:
     version: v1.5.2
+    versionPrefix: v
     category: runtime
     binaries: [runc]
     source: https://github.com/opencontainers/runc/releases/download/{version}/runc.{arch}
   cni-plugins:
     version: v1.9.1
+    versionPrefix: v
     category: cni
     # 默认打包上游归档里的全部插件：kphase 自己的 kube-router 链路只用
     # bridge/host-local/loopback/portmap，但关闭 kube-router 或自定义网络
@@ -54,41 +61,48 @@ components:
   # Kubernetes 组件
   #
   # 五个二进制共用同一个 server tarball，用 YAML anchor 只写一次 URL。它们仍然是
-  # 独立组件：组件名是版本查询（kubelet/kubectl）、按组件覆盖（componentVersions）
+  # 独立组件：组件名是版本查询（kubelet/kubectl）、按组件覆盖（各组件的 version 字段）
   # 与安装/状态展示的身份键；像 etcd 那样合成一个 binaries: [...] 组件会让这些
   # 以名字定位的代码失去目标。bundle pack 的共享来源缓存保证这个 tarball 只下载、
   # 只解压一次，组件条目分开不会带来重复下载。
   kube-apiserver:
     version: *k8s
+    versionPrefix: v
     category: k8s
     binaries: [kube-apiserver]
     source: &kubernetesServer https://dl.k8s.io/{version}/kubernetes-server-linux-{arch}.tar.gz
   kube-controller-manager:
     version: *k8s
+    versionPrefix: v
     category: k8s
     binaries: [kube-controller-manager]
     source: *kubernetesServer
   kube-scheduler:
     version: *k8s
+    versionPrefix: v
     category: k8s
     binaries: [kube-scheduler]
     source: *kubernetesServer
   kubelet:
     version: *k8s
+    versionPrefix: v
     category: k8s
     binaries: [kubelet]
     source: *kubernetesServer
   kube-proxy:
     version: *k8s
+    versionPrefix: v
     category: k8s
     image: registry.k8s.io/kube-proxy:{version}
   kubectl:
     version: *k8s
+    versionPrefix: v
     category: k8s
     binaries: [kubectl]
     source: *kubernetesServer
   etcd:
     version: v3.7.4
+    versionPrefix: v
     category: etcd
     binaries: [etcd, etcdctl, etcdutl]
     source: https://github.com/etcd-io/etcd/releases/download/{version}/etcd-{version}-linux-{arch}.tar.gz
@@ -96,18 +110,21 @@ components:
   # 网络组件
   kube-router:
     version: v2.12.0
+    versionPrefix: v
     category: network
     image: docker.io/cloudnativelabs/kube-router:{version}
 
   # 附加组件
   coredns:
     version: v1.14.6
+    versionPrefix: v
     category: addon
     image: registry.k8s.io/coredns/coredns:{version}
 
   # 控制面 API 入口：kube-vip 以宿主机二进制（systemd）运行，不使用镜像。
   kube-vip:
     version: v1.3.3
+    versionPrefix: v
     category: lb
     binaries: [kube-vip]
     source: https://github.com/kube-vip/kube-vip/releases/download/{version}/kube-vip-linux-{arch}

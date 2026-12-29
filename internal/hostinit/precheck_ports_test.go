@@ -35,7 +35,7 @@ func TestPortsForCoversKubeProxyMetricsAndHealthz(t *testing.T) {
 	}
 	// kube-proxy 关闭时不检查 metrics 端口。
 	off := false
-	c.Network.KubeProxy.Enabled = &off
+	c.Cluster.Network.KubeProxy.Enabled = &off
 	if has("m1", constants.ComponentKubeProxy+" metrics", 10249) {
 		t.Fatal("kube-proxy 关闭时不应检查 10249")
 	}
@@ -54,9 +54,9 @@ func TestRequiredCommandsForAddsShForHooks(t *testing.T) {
 		name   string
 		mutate func(*clusterconfig.Cluster)
 	}{
-		{"preHostInit", func(c *clusterconfig.Cluster) { c.Hooks.PreHostInit = []string{"true"} }},
-		{"postRuntime", func(c *clusterconfig.Cluster) { c.Hooks.PostRuntime = []string{"true"} }},
-		{"postInstall", func(c *clusterconfig.Cluster) { c.Hooks.PostInstall = []string{"true"} }},
+		{"preHostInit", func(c *clusterconfig.Cluster) { c.Node.Hooks.PreHostInit = []string{"true"} }},
+		{"postRuntime", func(c *clusterconfig.Cluster) { c.Node.Hooks.PostRuntime = []string{"true"} }},
+		{"postInstall", func(c *clusterconfig.Cluster) { c.Node.Hooks.PostInstall = []string{"true"} }},
 	} {
 		c2 := *c
 		tc.mutate(&c2)
@@ -73,7 +73,7 @@ func TestRequiredCommandsForAddsShForHooks(t *testing.T) {
 	for _, mode := range []string{clusterconfig.KubeProxyModeNFTables, clusterconfig.KubeProxyModeIPVS} {
 		c := &clusterconfig.Cluster{}
 		c.Cluster.Hosts = []clusterconfig.Host{{Name: "w1", Address: "10.0.0.11", Roles: []clusterconfig.Role{clusterconfig.RoleWorker}}}
-		c.Network.KubeProxy.Mode = mode
+		c.Cluster.Network.KubeProxy.Mode = mode
 		clusterconfig.SetDefaults(c)
 		aHost, _ := c.Cluster.Hosts.FindHost("w1")
 		if slices.Contains(RequiredCommandsFor(c, aHost), "nft") {

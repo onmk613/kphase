@@ -31,11 +31,11 @@ func TestValidateRegistryMirrorsRejectPaths(t *testing.T) {
 		"",
 	} {
 		c := DefaultCluster()
-		c.Node.Runtime.Containerd.Registries.Mirrors = map[string][]string{"docker.io": {mirror}}
-		wantFieldError(t, c, "node.runtime.containerd.registries.mirrors[docker.io][0]")
+		c.Worker.Runtime.Containerd.Registries.Mirrors = map[string][]string{"docker.io": {mirror}}
+		wantFieldError(t, c, "worker.runtime.containerd.registries.mirrors[docker.io][0]")
 	}
 	c := DefaultCluster()
-	c.Node.Runtime.Containerd.Registries.Mirrors = map[string][]string{"docker.io": {"https://mirror.example.com", "http://mirror.internal:5000"}}
+	c.Worker.Runtime.Containerd.Registries.Mirrors = map[string][]string{"docker.io": {"https://mirror.example.com", "http://mirror.internal:5000"}}
 	if res := Validate(c); !res.OK() {
 		t.Fatalf("合法 mirror 被拒绝: %v", res.Err())
 	}
@@ -43,10 +43,10 @@ func TestValidateRegistryMirrorsRejectPaths(t *testing.T) {
 
 func TestValidateKernelModulesRejectOptions(t *testing.T) {
 	c := DefaultCluster()
-	c.Node.Host.KernelModules = append(c.Node.Host.KernelModules, "-r")
-	wantFieldError(t, c, "node.host.kernelModules[8]")
+	c.Node.KernelModules = append(c.Node.KernelModules, "-r")
+	wantFieldError(t, c, "node.kernelModules[8]")
 	c = DefaultCluster()
-	c.Node.Host.KernelModules = []string{"overlay", "br_netfilter"}
+	c.Node.KernelModules = []string{"overlay", "br_netfilter"}
 	if res := Validate(c); !res.OK() {
 		t.Fatalf("合法 kernelModules 被拒绝: %v", res.Err())
 	}
@@ -55,12 +55,12 @@ func TestValidateKernelModulesRejectOptions(t *testing.T) {
 func TestValidateKubeProxySchedulerEnum(t *testing.T) {
 	for _, s := range []string{"wlc", "RR", "round-robin"} {
 		c := DefaultCluster()
-		c.Network.KubeProxy.Scheduler = s
-		wantFieldError(t, c, "network.kubeProxy.scheduler")
+		c.Cluster.Network.KubeProxy.Scheduler = s
+		wantFieldError(t, c, "cluster.network.kubeProxy.scheduler")
 	}
 	for _, s := range KubeProxySchedulers {
 		c := DefaultCluster()
-		c.Network.KubeProxy.Scheduler = s
+		c.Cluster.Network.KubeProxy.Scheduler = s
 		if res := Validate(c); !res.OK() {
 			t.Errorf("scheduler=%s 应通过: %v", s, res.Err())
 		}
@@ -70,24 +70,24 @@ func TestValidateKubeProxySchedulerEnum(t *testing.T) {
 func TestValidateKubeRouterMTUAndASN(t *testing.T) {
 	for _, mtu := range []int{-1, 1, 575, 65537} {
 		c := DefaultCluster()
-		c.Network.KubeRouter.MTU = mtu
-		wantFieldError(t, c, "network.kubeRouter.mtu")
+		c.Cluster.Network.KubeRouter.MTU = mtu
+		wantFieldError(t, c, "cluster.network.kubeRouter.mtu")
 	}
 	for _, mtu := range []int{0, 576, 1500, 65536} {
 		c := DefaultCluster()
-		c.Network.KubeRouter.MTU = mtu
+		c.Cluster.Network.KubeRouter.MTU = mtu
 		if res := Validate(c); !res.OK() {
 			t.Errorf("mtu=%d 应通过: %v", mtu, res.Err())
 		}
 	}
 	for _, asn := range []int64{0, -1, 4294967296} {
 		c := DefaultCluster()
-		c.Network.KubeRouter.ClusterASN = new(asn)
-		wantFieldError(t, c, "network.kubeRouter.clusterAsn")
+		c.Cluster.Network.KubeRouter.ClusterASN = new(asn)
+		wantFieldError(t, c, "cluster.network.kubeRouter.clusterAsn")
 	}
 	for _, asn := range []int64{1, 64512, 4294967295} {
 		c := DefaultCluster()
-		c.Network.KubeRouter.ClusterASN = new(asn)
+		c.Cluster.Network.KubeRouter.ClusterASN = new(asn)
 		if res := Validate(c); !res.OK() {
 			t.Errorf("clusterAsn=%d 应通过: %v", asn, res.Err())
 		}
@@ -220,8 +220,8 @@ func TestValidateExtraArgsRejectsEmptyValues(t *testing.T) {
 	c.ControlPlane.APIServer.ExtraArgs = map[string]string{"profiling": ""}
 	wantFieldError(t, c, "controlPlane.apiServer.extraArgs[profiling]")
 	c = DefaultCluster()
-	c.Node.Kubelet.ExtraArgs = map[string]string{"v": ""}
-	wantFieldError(t, c, "node.kubelet.extraArgs[v]")
+	c.Worker.Kubelet.ExtraArgs = map[string]string{"v": ""}
+	wantFieldError(t, c, "worker.kubelet.extraArgs[v]")
 	c = DefaultCluster()
 	c.ControlPlane.APIServer.ExtraArgs = map[string]string{"profiling": "false"}
 	if res := Validate(c); !res.OK() {
@@ -274,8 +274,8 @@ func TestReservedExtraArgsAndConfigPatch(t *testing.T) {
 	}
 	for _, key := range []string{"authentication", "authorization", "serverTLSBootstrap", "staticPodURL", "port", "readOnlyPort", "healthzPort", "healthzBindAddress"} {
 		c := DefaultCluster()
-		c.Node.Kubelet.ConfigPatch = map[string]any{key: true}
-		wantFieldError(t, c, "node.kubelet.configPatch["+key+"]")
+		c.Worker.Kubelet.ConfigPatch = map[string]any{key: true}
+		wantFieldError(t, c, "worker.kubelet.configPatch["+key+"]")
 	}
 	for _, patch := range []string{
 		"version = 3\n",
@@ -284,19 +284,19 @@ func TestReservedExtraArgsAndConfigPatch(t *testing.T) {
 		"[plugins.\"io.containerd.grpc.v1.cri\".containerd.runtimes.runc.options]\nSystemdCgroup = false\n",
 	} {
 		c := DefaultCluster()
-		c.Node.Runtime.Containerd.ConfigPatch = patch
+		c.Worker.Runtime.Containerd.ConfigPatch = patch
 		res := Validate(c)
 		if res.OK() {
 			t.Fatalf("containerd configPatch %q 里的保留键必须被拒绝", patch)
 		}
-		if !strings.HasPrefix(res.Errors[0].Field, "node.runtime.containerd.configPatch") {
-			t.Fatalf("错误应指向 node.runtime.containerd.configPatch，实际: %v", res.Err())
+		if !strings.HasPrefix(res.Errors[0].Field, "worker.runtime.containerd.configPatch") {
+			t.Fatalf("错误应指向 worker.runtime.containerd.configPatch，实际: %v", res.Err())
 		}
 	}
 	// 不在保留清单内的键仍允许。
 	c := DefaultCluster()
-	c.Node.Kubelet.ConfigPatch = map[string]any{"maxPods": 120}
-	c.Node.Runtime.Containerd.ConfigPatch = "[plugins.\"io.containerd.grpc.v1.cri\".containerd]\ndefault_runtime_name = \"runc\"\n"
+	c.Worker.Kubelet.ConfigPatch = map[string]any{"maxPods": 120}
+	c.Worker.Runtime.Containerd.ConfigPatch = "[plugins.\"io.containerd.grpc.v1.cri\".containerd]\ndefault_runtime_name = \"runc\"\n"
 	if res := Validate(c); !res.OK() {
 		t.Fatalf("合法 configPatch 被拒绝: %v", res.Err())
 	}
@@ -308,17 +308,17 @@ func TestValidateDataDirUsesSafePathRules(t *testing.T) {
 		c.ControlPlane.Etcd.Local.DataDir = dir
 		wantFieldError(t, c, "controlPlane.etcd.local.dataDir")
 		c = DefaultCluster()
-		c.Node.Kubelet.RootDir = dir
-		wantFieldError(t, c, "node.kubelet.rootDir")
+		c.Worker.Kubelet.RootDir = dir
+		wantFieldError(t, c, "worker.kubelet.rootDir")
 		c = DefaultCluster()
-		c.Node.Runtime.Containerd.Root = dir
-		wantFieldError(t, c, "node.runtime.containerd.root")
+		c.Worker.Runtime.Containerd.Root = dir
+		wantFieldError(t, c, "worker.runtime.containerd.root")
 	}
 	for _, dir := range []string{"/var/lib/etcd", "/data/kubelet", "/var/lib/containerd"} {
 		c := DefaultCluster()
 		c.ControlPlane.Etcd.Local.DataDir = dir
-		c.Node.Kubelet.RootDir = dir
-		c.Node.Runtime.Containerd.Root = dir
+		c.Worker.Kubelet.RootDir = dir
+		c.Worker.Runtime.Containerd.Root = dir
 		if res := Validate(c); !res.OK() {
 			t.Errorf("dataDir %s 应通过: %v", dir, res.Err())
 		}
@@ -347,8 +347,8 @@ func TestValidateCoreDNSEntries(t *testing.T) {
 func TestValidationErrorOrderIsDeterministic(t *testing.T) {
 	c := DefaultCluster()
 	c.Cluster.Hosts[0].Labels = map[string]string{"z-bad key": "v", "a-bad key": "v"}
-	c.Node.Kubelet.ConfigPatch = map[string]any{"zzz-port": 1, "aaa-authentication": true}
-	c.Node.Host.Sysctls = map[string]string{"bad key": "1", "another bad": "2"}
+	c.Worker.Kubelet.ConfigPatch = map[string]any{"zzz-port": 1, "aaa-authentication": true}
+	c.Node.Sysctls = map[string]string{"bad key": "1", "another bad": "2"}
 	var first []string
 	for i := range 5 {
 		res := Validate(c)

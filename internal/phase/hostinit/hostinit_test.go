@@ -14,7 +14,7 @@ import (
 // 已在位的文件/sysctl/模块/hook 不会重写或重跑。
 func TestRunOnlyAppliesPendingSteps(t *testing.T) {
 	pc := testContext(t)
-	pc.Cluster.Hooks.PreHostInit = []string{"echo first"}
+	pc.Cluster.Node.Hooks.PreHostInit = []string{"echo first"}
 	ap := newFakeApplier()
 	p := &Phase{Applier: ap}
 	ctx := context.Background()
@@ -48,7 +48,7 @@ func TestRunOnlyAppliesPendingSteps(t *testing.T) {
 		t.Fatalf("只应重写漂移的文件，实际操作 %v", ops)
 	}
 	// 钩子命令变化：按摘要判定为未执行，重跑一次并记录新摘要。
-	pc.Cluster.Hooks.PreHostInit = []string{"echo second"}
+	pc.Cluster.Node.Hooks.PreHostInit = []string{"echo second"}
 	if err := p.Run(ctx, pc); err != nil {
 		t.Fatalf("钩子变化后的 Run: %v", err)
 	}

@@ -86,6 +86,30 @@ func AssertRemovable(path string) error {
 	return nil
 }
 
+// protectedDataDirRoots 是数据目录绝不应落在其任意子树下的系统/用户根目录。
+// AssertRemovable 仍要放行 /etc/kubernetes、/etc/cni 等 kphase 自己管理的目录，
+// 但 kubelet/etcd/containerd 数据目录不是系统配置目录，不能把
+// /etc/ssl/private、/home/alice 这类路径整体交给 RemoveAll。
+var protectedDataDirRoots = []string{
+	"/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64",
+	"/proc", "/root", "/sbin", "/sys", "/usr",
+}
+
+// AssertDataDir 在 AssertRemovable 之上再拒绝系统配置与用户主目录子树。
+// 数据目录来自配置，用户仍然可以选择 /data、/srv、/opt 等自定义位置；
+// 这里只限制明显不属于数据盘的根目录，不替用户做白名单选址。
+func AssertDataDir(path string) error {
+	if err := AssertRemovable(path); err != nil {
+		return err
+	}
+	for _, root := range protectedDataDirRoots {
+		if path == root || strings.HasPrefix(path, root+"/") {
+			return fmt.Errorf("refusing to use %q as a data directory: it is under protected root %s", path, root)
+		}
+	}
+	return nil
+}
+
 // AssertKphaseHome 在 AssertRemovable 之上，对 --data-dir 追加一条：
 // 要么目录名就是 kphase（默认布局 /usr/local/kphase），要么至少三层深。
 // 这挡住 `--data-dir /etc`、`--data-dir /home` 这类"手一滑指向系统目录"的输入，

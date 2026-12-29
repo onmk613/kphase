@@ -391,6 +391,58 @@ func TestRestoreCancellationStillRollsBack(t *testing.T) {
 	}
 }
 
+// statErrorFS 让对指定路径的 Stat 返回注入的错误，其余操作走真实文件系统。
+type statErrorFS struct {
+	FileSystem
+	path string
+	err  error
+}
+
+func (f *statErrorFS) Stat(path string) (os.FileInfo, error) {
+	if path == f.path {
+		return nil, f.err
+	}
+	return f.FileSystem.Stat(path)
+}
+
+// TestRestoreFailsBeforeChangingAnythingWhenDataDirStatFails：权限/IO 错误
+// 不能被当成“数据目录不存在”。必须停服务之前失败，旧目录原地不动。
+func TestRestoreFailsBeforeChangingAnythingWhenDataDirStatFails(t *testing.T) {
+	rf := newRestoreFixture(t, 1, "cid-local")
+	opts := rf.opts(false)
+	opts.FS = &statErrorFS{
+		FileSystem: NewOSFileSystem(),
+		path:       rf.dataDir,
+		err:        &os.PathError{Op: "stat", Path: rf.dataDir, Err: os.ErrPermission},
+	}
+	res, err := Restore(context.Background(), opts)
+	if err == nil {
+		t.Fatal("数据目录 Stat 失败时必须拒绝恢复")
+	}
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "before restore") {
+		t.Fatalf("错误应保留权限原因并说明在恢复前失败：%v", err)
+	}
+	if len(rf.svc.calls) != 0 {
+		t.Errorf("Stat 失败发生在停服务之前，systemctl 不应被调用：%v", rf.svc.calls)
+	}
+	if rf.runner.contains("snapshot restore") {
+		t.Errorf("Stat 失败后不得执行 etcdutl restore：%v", rf.runner.commands())
+	}
+	if res == nil || res.Restored || res.RolledBack || res.PreviousDataDir != "" {
+		t.Errorf("不应报告恢复或回滚成功：%+v", res)
+	}
+	db, readErr := os.ReadFile(filepath.Join(rf.dataDir, "member", "snap", "db"))
+	if readErr != nil || string(db) != "old-db" {
+		t.Fatalf("旧数据目录必须保留在原地：content=%q err=%v", db, readErr)
+	}
+	if matches, _ := filepath.Glob(rf.dataDir + ".pre-restore-*"); len(matches) != 0 {
+		t.Errorf("不应改名旧目录：%v", matches)
+	}
+	if !rf.svc.active[apiUnit] || !rf.svc.active[etcdUnit] {
+		t.Errorf("拒绝恢复后 apiserver 与 etcd 应保持原状态：%v", rf.svc.active)
+	}
+}
+
 // fileExists 报告路径存在。
 func fileExists(path string) bool {
 	_, err := os.Stat(path)

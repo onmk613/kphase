@@ -28,7 +28,7 @@ func RenderContainerdConfig(c *Context) ([]byte, error) {
 		return nil, fmt.Errorf("render: missing cluster configuration")
 	}
 	spec := c.Cluster
-	conf := spec.Node.Runtime.Containerd
+	conf := spec.Worker.Runtime.Containerd
 
 	root := conf.Root
 	if root == "" {
@@ -121,7 +121,7 @@ func RenderRegistryHosts(c *Context) map[string][]byte {
 	if c == nil || c.Cluster == nil {
 		return nil
 	}
-	reg := c.Cluster.Node.Runtime.Containerd.Registries
+	reg := c.Cluster.Worker.Runtime.Containerd.Registries
 	out := map[string][]byte{}
 
 	for _, host := range slices.Sorted(maps.Keys(reg.Mirrors)) {

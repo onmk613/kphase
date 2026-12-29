@@ -345,7 +345,7 @@ func (s stubBuilder) Render(c *Context, spec *Spec) error {
 func TestRegistryHostsRenderBasicAuth(t *testing.T) {
 	const host = "reg.internal:5000"
 	cluster := clusterFor()
-	cluster.Node.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
+	cluster.Worker.Runtime.Containerd.Registries.Configs = map[string]clusterconfig.RegistryAuthSpec{
 		host: {Username: "kphase", Password: "s3cret", CAFile: "/usr/local/kphase/registry-ca.crt"},
 	}
 	c := builderContext(t, cluster, "w1")
@@ -421,7 +421,7 @@ func TestSandboxImageFollowsImageOverride(t *testing.T) {
 func TestKubeletCgroupDriverFollowsContainerd(t *testing.T) {
 	falseVal := false
 	cluster := clusterFor()
-	cluster.Node.Runtime.Containerd.SystemdCgroup = &falseVal
+	cluster.Worker.Runtime.Containerd.SystemdCgroup = &falseVal
 	c := builderContext(t, cluster, "w1")
 	spec, err := Render(c, DefaultBuilders()...)
 	if err != nil {

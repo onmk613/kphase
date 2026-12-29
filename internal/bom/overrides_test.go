@@ -9,8 +9,8 @@ import (
 
 func TestParseComponentVersion(t *testing.T) {
 	// 版本比较（Compare）已随死代码清理删除：它没有任何生产调用方。
-	// 解析结果只用于确认版本字符串合法（例如整组固定 k8s 版本时）；
-	// kphase 不比较组件版本，也不做规范化。
+	// 解析结果只用于确认版本字符串合法；kphase 不比较组件版本。前导 v 的
+	// 规范化由 canonicalComponentVersion 在覆盖入口完成。
 	cases := []struct {
 		in   string
 		want [3]int
@@ -83,6 +83,7 @@ func TestWithVersionOverridesRejects(t *testing.T) {
 		"kphase":            {"kphase": "v1.37.4-kp.2"},
 		"unknown":           {"not-a-component": "v1.0.0"},
 		"empty version":     {"coredns": " "},
+		"double v":          {"coredns": "vv1.14.7"},
 	}
 	for name, overrides := range cases {
 		if _, _, err := base.WithVersionOverrides(overrides); err == nil {
@@ -236,5 +237,63 @@ func TestWithVersionOverridesAcceptsBelowOldFloor(t *testing.T) {
 	}
 	if len(warnings) == 0 || !strings.Contains(strings.Join(warnings, "\n"), "non-default version") {
 		t.Fatalf("非默认版本应告警: %v", warnings)
+	}
+}
+
+func TestWithVersionOverridesNormalizesLeadingV(t *testing.T) {
+	base := MustLoad()
+	effective, _, err := base.WithVersionOverrides(map[string]string{
+		"coredns":    "1.14.7",
+		"pause":      "v3.10.3",
+		"containerd": "2.4.3",
+	})
+	if err != nil {
+		t.Fatalf("带/不带 v 的版本都应接受: %v", err)
+	}
+	for name, want := range map[string]string{
+		"coredns": "v1.14.7", "pause": "3.10.3", "containerd": "v2.4.3",
+	} {
+		if got := effective.ComponentVersion(name); got != want {
+			t.Errorf("%s version = %q, want canonical %q", name, got, want)
+		}
+	}
+	if img, err := effective.Image("pause"); err != nil || !strings.HasSuffix(img.Reference(), ":3.10.3") {
+		t.Fatalf("pause image 未使用规范化的无 v 版本: img=%q err=%v", img.Reference(), err)
+	}
+	if url, err := effective.SourceURL("containerd", "amd64"); err != nil ||
+		!strings.Contains(url, "/download/v2.4.3/containerd-2.4.3-linux-amd64.tar.gz") {
+		t.Fatalf("containerd source 未使用规范化的 v 版本: url=%q err=%v", url, err)
+	}
+
+	// 省略 v 的写法与默认版本等价时，不应产生覆盖或告警。
+	effective, warnings, err := base.WithVersionOverrides(map[string]string{
+		"coredns": "1.14.6",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isOverridden(effective, base) || len(warnings) != 0 {
+		t.Fatalf("仅省略 v 的同版本输入不应产生覆盖: warnings=%v", warnings)
+	}
+}
+
+func TestWithVersionOverridesKubernetesAcceptsMissingV(t *testing.T) {
+	base := MustLoad()
+	cur, err := ParseComponentVersion(base.Kubernetes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := fmt.Sprintf("%d.%d.%d", cur.Major, cur.Minor, cur.Patch+1)
+	effective, _, err := base.WithVersionOverrides(k8sGroup(t, base, next))
+	if err != nil {
+		t.Fatalf("kubernetesVersion 不带 v 也应接受: %v", err)
+	}
+	if want := "v" + next; effective.Kubernetes != want {
+		t.Fatalf("kubernetes = %q, want canonical %q", effective.Kubernetes, want)
+	}
+	for _, name := range base.kubernetesComponentNames() {
+		if got := effective.ComponentVersion(name); got != "v"+next {
+			t.Errorf("%s version = %q, want v%s", name, got, next)
+		}
 	}
 }

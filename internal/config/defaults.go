@@ -115,19 +115,19 @@ func setVIPDefaults(c *Cluster) {
 }
 
 func setNodeDefaults(c *Cluster) {
-	if c.Node.Runtime.Containerd.Root == "" {
-		c.Node.Runtime.Containerd.Root = "/var/lib/containerd"
+	if c.Worker.Runtime.Containerd.Root == "" {
+		c.Worker.Runtime.Containerd.Root = "/var/lib/containerd"
 	}
-	if c.Node.Runtime.Containerd.SystemdCgroup == nil {
-		c.Node.Runtime.Containerd.SystemdCgroup = new(true)
+	if c.Worker.Runtime.Containerd.SystemdCgroup == nil {
+		c.Worker.Runtime.Containerd.SystemdCgroup = new(true)
 	}
-	if c.Node.Kubelet.RootDir == "" {
-		c.Node.Kubelet.RootDir = constants.KubeletDir
+	if c.Worker.Kubelet.RootDir == "" {
+		c.Worker.Kubelet.RootDir = constants.KubeletDir
 	}
 }
 
 func setNetworkDefaults(c *Cluster) {
-	n := &c.Network
+	n := &c.Cluster.Network
 	if n.PodCIDR == "" {
 		n.PodCIDR = constants.DefaultPodCIDR
 	}
@@ -185,25 +185,25 @@ func setNetworkDefaults(c *Cluster) {
 // 用户可以在 cluster.yaml 里直接看到并调整整份清单；没有隐藏的默认值 +
 // extra 追加模式。显式写空列表/空 map 表示一项都不做。
 func setHostDefaults(c *Cluster) {
-	if c.Node.Host.KernelModules == nil {
-		c.Node.Host.KernelModules = defaultKernelModules(c)
+	if c.Node.KernelModules == nil {
+		c.Node.KernelModules = defaultKernelModules(c)
 	}
-	if c.Node.Host.Sysctls == nil {
-		c.Node.Host.Sysctls = defaultSysctls()
+	if c.Node.Sysctls == nil {
+		c.Node.Sysctls = defaultSysctls()
 	}
 }
 
 func defaultKernelModules(c *Cluster) []string {
 	out := []string{"overlay", "br_netfilter", "nf_conntrack"}
 	if c.KubeProxyEnabled() {
-		if c.Network.KubeProxy.Mode == KubeProxyModeNFTables {
+		if c.Cluster.Network.KubeProxy.Mode == KubeProxyModeNFTables {
 			out = append(out, "nf_tables")
 		} else {
 			out = append(out, "ip_vs", "ip_vs_rr", "ip_vs_wrr", "ip_vs_sh")
 		}
 	}
 	if c.KubeRouterEnabled() &&
-		(c.Network.KubeRouter.EnableOverlay == nil || *c.Network.KubeRouter.EnableOverlay) {
+		(c.Cluster.Network.KubeRouter.EnableOverlay == nil || *c.Cluster.Network.KubeRouter.EnableOverlay) {
 		out = append(out, "ipip")
 	}
 	return out

@@ -79,7 +79,7 @@ func TestKubeProxyModes(t *testing.T) {
 	for _, mode := range []string{clusterconfig.KubeProxyModeIPVS, clusterconfig.KubeProxyModeIPTables, clusterconfig.KubeProxyModeNFTables} {
 		t.Run(mode, func(t *testing.T) {
 			cluster := testCluster(t, clusterYAML(true))
-			cluster.Network.KubeProxy.Mode = mode
+			cluster.Cluster.Network.KubeProxy.Mode = mode
 			c := testContext(t, cluster, "w1", t.TempDir())
 			plan, err := network.Build(c)
 			if err != nil {
@@ -97,7 +97,7 @@ func TestKubeProxyModes(t *testing.T) {
 // TestKubeProxyCanBeDisabled 断言自带 kube-proxy replacement 的 CNI 可以关掉它。
 func TestKubeProxyCanBeDisabled(t *testing.T) {
 	cluster := testCluster(t, clusterYAML(false))
-	cluster.Network.KubeProxy.Enabled = new(false)
+	cluster.Cluster.Network.KubeProxy.Enabled = new(false)
 	c := testContext(t, cluster, "w1", t.TempDir())
 	plan, err := network.Build(c)
 	if err != nil {
@@ -149,7 +149,7 @@ func objectYAMLs(t *testing.T, set *render.ObjectSet) []string {
 // TestExtraArgsFlowToKubeRouter 断言 extraArgs 进入 kube-router 的 argv。
 func TestExtraArgsFlowToKubeRouter(t *testing.T) {
 	cluster := testCluster(t, clusterYAML(true))
-	cluster.Network.KubeRouter.ExtraArgs = map[string]string{"v": "3"}
+	cluster.Cluster.Network.KubeRouter.ExtraArgs = map[string]string{"v": "3"}
 	c := testContext(t, cluster, "w1", t.TempDir())
 	plan, err := network.Build(c)
 	if err != nil {
@@ -163,7 +163,7 @@ func TestExtraArgsFlowToKubeRouter(t *testing.T) {
 // 并关闭 kube-router 的自动 MTU；kphase 不再把 MTU 写进最终 CNI 文件。
 func TestKubeRouterSelfManagesCNIWithExplicitMTU(t *testing.T) {
 	cluster := testCluster(t, clusterYAML(true))
-	cluster.Network.KubeRouter.MTU = 1400
+	cluster.Cluster.Network.KubeRouter.MTU = 1400
 	c := testContext(t, cluster, "w1", t.TempDir())
 	plan, err := network.Build(c)
 	if err != nil {

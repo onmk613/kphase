@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -217,6 +218,17 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 	apiUnit := constants.ComponentAPIServer + ".service"
 	etcdUnit := o.Local.ServiceName
 	ts := fsutil.Timestamp(o.Now())
+	backup := o.Local.DataDir + ".pre-restore-" + ts
+
+	// 在停任何服务、做任何变更之前确认数据目录状态。只有 os.ErrNotExist 才能
+	// 当作“没有旧数据目录”；权限/IO 等 Stat 错误如果被当成不存在，后续可能
+	// 直接把恢复结果写进旧目录，回滚时还会把它当成恢复目录移走。
+	dataDirExists := false
+	if _, err := o.FS.Stat(o.Local.DataDir); err == nil {
+		dataDirExists = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to check etcd data directory %s before restore: %w; refusing to stop services or modify anything until the path can be read (fix the permissions or I/O error and retry)", o.Local.DataDir, err)
+	}
 
 	// 1. 停 apiserver：恢复期间不能有任何客户端往 etcd 写入。
 	step := o.Report.Step("stop kube-apiserver")
@@ -253,8 +265,7 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 
 	// 3. 旧数据目录改名保留：不删除，回退只差一次 rename。
 	step = o.Report.Step("preserve old data directory")
-	backup := o.Local.DataDir + ".pre-restore-" + ts
-	if _, err := o.FS.Stat(o.Local.DataDir); err == nil {
+	if dataDirExists {
 		if err := o.FS.Rename(o.Local.DataDir, backup); err != nil {
 			step(err)
 			return err
@@ -371,13 +382,15 @@ func (o *RestoreOptions) rollback(ctx context.Context, st *restoreState, res *Re
 		return fmt.Errorf("failed to stop etcd; cannot safely switch back the data directory: %w", err)
 	}
 	// etcdutl 失败也可能留下半成品目录（WAL 已建、db 未写完），所以只要目标存在就移开。
-	if _, err := o.FS.Stat(o.Local.DataDir); err == nil {
+	if _, statErr := o.FS.Stat(o.Local.DataDir); statErr == nil {
 		failed := o.Local.DataDir + ".restored-" + ts
 		if err := o.FS.Rename(o.Local.DataDir, failed); err != nil {
 			return fmt.Errorf("failed to move the restored data directory aside: %w", err)
 		}
 		res.FailedDataDir = failed
 		o.Report.Infof("restored data directory moved to %s (for investigation)", failed)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("failed to check the restored data directory %s before rollback: %w", o.Local.DataDir, statErr)
 	}
 	if st.oldDir != "" {
 		if err := o.FS.Rename(st.oldDir, o.Local.DataDir); err != nil {

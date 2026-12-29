@@ -122,7 +122,7 @@ func Build(c *render.Context) (*Plan, error) {
 
 	// ---- Service 代理 ----
 	// 与 CNI 解耦：关闭 kube-router 时仍默认部署 kube-proxy；使用自带
-	// kube-proxy replacement 的 CNI 时用 network.kubeProxy.enabled=false 关闭。
+	// kube-proxy replacement 的 CNI 时用 cluster.network.kubeProxy.enabled=false 关闭。
 	proxyPlan, err := kubeProxyPlan(c)
 	if err != nil {
 		return nil, err

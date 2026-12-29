@@ -98,8 +98,8 @@ func testContext(t *testing.T) *phase.Context {
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster}},
 		{Name: "w1", Address: "10.0.0.11", Roles: []clusterconfig.Role{clusterconfig.RoleWorker}},
 	}
-	cluster.Node.Host.KernelModules = []string{"overlay", "br_netfilter"}
-	cluster.Node.Host.Sysctls = map[string]string{"net.ipv4.ip_forward": "1"}
+	cluster.Node.KernelModules = []string{"overlay", "br_netfilter"}
+	cluster.Node.Sysctls = map[string]string{"net.ipv4.ip_forward": "1"}
 	clusterconfig.SetDefaults(cluster)
 	host, _ := cluster.Cluster.Hosts.FindHost("m1")
 	return &phase.Context{

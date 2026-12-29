@@ -2,6 +2,8 @@ package kubeconfig
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -126,7 +128,13 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 		// worker 完成 TLS Bootstrap 后 kubelet.conf 由 kubelet 自己写入、
 		// bootstrap 文件被删除，两者之一属于本节点即视为完成。
 		kubeletConf := c.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
-		if user, _, err := kubeconfigIdentity(kubeletConf); err == nil && user == "system:node:"+c.NodeName() {
+		if cred, err := readKubeconfigCredential(kubeletConf); err == nil && cred.user == "system:node:"+c.NodeName() {
+			// kubelet.conf 的身份不止 CN：O 与签发 CA 也必须正确，否则这份凭据
+			// 会被 apiserver 拒绝。worker 上没有 CA 私钥，只读 CA 证书即可验证
+			// 签发者（不需要也不能用 CA 私钥重签）。
+			if !workerKubeletCredentialReady(c, cred) {
+				return false, nil
+			}
 			// kubelet.conf 已出现不代表完成：bootstrap 文件里还有明文 join
 			// token，必须确认它已被删除；否则清理失败只 Warn 后会永远
 			// 被这里当作完成，下次 repair 也不会重试删除。
@@ -137,14 +145,21 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 			return true, nil
 		}
 		bootstrapConf := c.Paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)
-		if user, server, err := kubeconfigIdentity(bootstrapConf); err == nil &&
-			user == constants.UserKubeletBootstrap && server == serverForBootstrap(c) &&
+		if cred, err := readKubeconfigCredential(bootstrapConf); err == nil &&
+			cred.user == constants.UserKubeletBootstrap && cred.server == serverForBootstrap(c) &&
 			bootstrapTokenMatches(bootstrapConf, c.JoinSecret) {
 			return true, nil
 		}
 		return false, nil
 	}
 
+	// 客户端证书的签发者校验只需要 CA 证书；worker 无 CA 私钥时也走这里。
+	issuer, err := pki.LoadCertificate(c.Paths.CertPath(constants.CACertName))
+	if err != nil {
+		// CA 缺失/不可解析时无法证明任何客户端证书有效；Run 会给出缺失 CA
+		// 的明确错误（master 需要私钥签发）。
+		return false, nil
+	}
 	ids, err := desiredIdentities(c)
 	if err != nil {
 		return false, err
@@ -154,14 +169,30 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 		if id.conf == constants.KubeletKubeconfigName {
 			expected = "system:node:" + c.NodeName()
 		}
-		user, server, err := kubeconfigIdentity(c.Paths.KubeconfigPath(id.conf))
-		if err != nil || user != expected {
+		cred, err := readKubeconfigCredential(c.Paths.KubeconfigPath(id.conf))
+		if err != nil || cred.user != expected {
 			return false, nil
 		}
 		if id.server != nil {
-			if want := id.server(c); server != want {
+			if want := id.server(c); cred.server != want {
 				return false, nil
 			}
+		}
+		if cred.credentialErr != nil {
+			return false, nil
+		}
+		// Run 总是把 kubeconfig 指向 kubeconfig phase 管理的那对证书/私钥文件；
+		// 指向别处的“同身份副本”不算收敛，否则 certrenew 续期的会是另一对文件。
+		certPath := filepath.Clean(c.Paths.CertPath(id.certFile))
+		keyPath := filepath.Clean(c.Paths.CertPath(id.keyFile))
+		if cred.certFile == "" || cred.keyFile == "" || cred.certFile != certPath || cred.keyFile != keyPath {
+			return false, nil
+		}
+		if !pki.CertificatePairMatches(certPath, keyPath) {
+			return false, nil
+		}
+		if !clientCertMatchesCertificate(cred.cert, issuer, id) {
+			return false, nil
 		}
 	}
 	if !userKubeconfigReady(c) {
@@ -198,34 +229,107 @@ func userKubeconfigReady(c *phase.Context) bool {
 	return false
 }
 
-// kubeconfigIdentity 返回当前上下文的用户与 server。
-func kubeconfigIdentity(path string) (string, string, error) {
+// kubeconfigCredential 是 kubeconfig 当前上下文实际使用的身份与凭据。
+type kubeconfigCredential struct {
+	// user 是有客户端证书时的证书 CN；只有令牌时回退到 AuthInfo 条目名。
+	user string
+	// server 是当前上下文的 apiserver 地址。
+	server string
+	// cert 是读到的客户端证书（令牌凭据为 nil）。
+	cert *x509.Certificate
+	// certFile/keyFile 是解析后的文件路径；内嵌凭据时为空。
+	certFile string
+	keyFile  string
+	// credentialErr 非 nil 表示证书/私钥这对凭据不可用（缺私钥、不配对等）。
+	// 证书 CN 仍会被解析出来，让 Check 能识别这是不是本节点的 kubelet.conf，
+	// 而不是把坏凭据误当成“还没 TLS Bootstrap”。
+	credentialErr error
+}
+
+// resolveKubeconfigPath 把 kubeconfig 里的相对证书路径按 kubeconfig 所在目录解析。
+func resolveKubeconfigPath(configPath, value string) string {
+	if filepath.IsAbs(value) {
+		return filepath.Clean(value)
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(configPath), value))
+}
+
+// readKubeconfigCredential 读取 kubeconfig 当前上下文的用户、server 与客户端凭据，
+// 并校验证书/私钥配对。支持引用文件与内嵌 base64 两种形式（TLS Bootstrap 写的
+// kubelet.conf 是内嵌证书/私钥）。权限过宽与配置损坏返回错误。
+func readKubeconfigCredential(path string) (*kubeconfigCredential, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return "", "", fmt.Errorf("%s: permissions %04o are too broad; kubeconfig must be 0600 (readable and writable only by the owner)", path, info.Mode().Perm())
+		return nil, fmt.Errorf("%s: permissions %04o are too broad; kubeconfig must be 0600 (readable and writable only by the owner)", path, info.Mode().Perm())
 	}
 	cfg, err := kubeconfig.Load(path)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	ctx, ok := cfg.Contexts[cfg.CurrentContext]
 	if !ok || ctx == nil {
-		return "", "", fmt.Errorf("%s: missing current context", path)
+		return nil, fmt.Errorf("%s: missing current context", path)
 	}
 	cluster, ok := cfg.Clusters[ctx.Cluster]
 	if !ok || cluster == nil {
-		return "", "", fmt.Errorf("%s: missing cluster %q", path, ctx.Cluster)
+		return nil, fmt.Errorf("%s: missing cluster %q", path, ctx.Cluster)
 	}
-	// 身份名相同不代表证书身份相同：读实际的客户端证书 CN，不能只相信
-	// context.AuthInfo 这个字符串。令牌凭据无法离线得到身份名，仍用条目名。
-	identity, err := kubeconfig.ClientIdentity(&cfg, path)
-	if err != nil {
-		return "", "", err
+	auth, ok := cfg.AuthInfos[ctx.AuthInfo]
+	if !ok || auth == nil {
+		return nil, fmt.Errorf("%s: user %q is missing", path, ctx.AuthInfo)
 	}
-	return identity, cluster.Server, nil
+	out := &kubeconfigCredential{server: cluster.Server}
+	certPEM := auth.ClientCertificateData
+	if len(certPEM) == 0 && auth.ClientCertificate != "" {
+		out.certFile = resolveKubeconfigPath(path, auth.ClientCertificate)
+		data, err := os.ReadFile(out.certFile)
+		if err != nil {
+			return nil, fmt.Errorf("%s: failed to read client certificate: %w", path, err)
+		}
+		certPEM = data
+	}
+	keyPEM := auth.ClientKeyData
+	var keyReadErr error
+	if len(keyPEM) == 0 && auth.ClientKey != "" {
+		out.keyFile = resolveKubeconfigPath(path, auth.ClientKey)
+		data, err := os.ReadFile(out.keyFile)
+		if err != nil {
+			keyReadErr = fmt.Errorf("%s: failed to read client key: %w", path, err)
+		} else {
+			keyPEM = data
+		}
+	}
+	if len(certPEM) > 0 {
+		// 身份名相同不代表证书身份相同：读实际的客户端证书 CN，不能只相信
+		// context.AuthInfo 这个字符串。
+		certs, err := pki.ParseCertsPEM(certPEM)
+		if err != nil || len(certs) == 0 {
+			return nil, fmt.Errorf("%s: cannot parse client certificate: %w", path, err)
+		}
+		out.cert = certs[0]
+		out.user = out.cert.Subject.CommonName
+		if keyReadErr != nil {
+			out.credentialErr = keyReadErr
+			return out, nil
+		}
+		if len(keyPEM) == 0 {
+			out.credentialErr = fmt.Errorf("%s: client certificate has no private key; cannot verify the credential pair", path)
+			return out, nil
+		}
+		if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
+			out.credentialErr = fmt.Errorf("%s: client certificate and private key are not a valid pair: %w", path, err)
+		}
+		return out, nil
+	}
+	if auth.Token == "" && auth.TokenFile == "" {
+		return nil, fmt.Errorf("%s: user %q has no client certificate or token", path, ctx.AuthInfo)
+	}
+	// 令牌凭据无法离线得到身份名，仍用条目名。
+	out.user = ctx.AuthInfo
+	return out, nil
 }
 
 // bootstrapTokenMatches 报告 bootstrap-kubelet.conf 里的令牌是否就是本次 join
@@ -257,7 +361,19 @@ func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 		return err
 	}
 	if boot, ok := bootstrapIdentity(c); ok {
-		ids = append(ids, boot)
+		// worker 的 kubelet.conf 已经由 TLS Bootstrap 写成正确身份时，剩下的
+		// bootstrap-kubelet.conf 只是含明文 token 的残留：直接删除即可，
+		// 不能再去追加 token-only 的 bootstrap 身份（node repair 没有
+		// JoinSecret / --token，否则会永远卡在“要求 token”）。
+		// 真正尚未完成 TLS Bootstrap（kubelet.conf 缺失或身份不对）时仍走
+		// 原来的路径，必须有 JoinSecret 才能生成引导 kubeconfig。
+		if workerKubeletKubeconfigReady(c) {
+			if err := clearBootstrapKubeconfig(c); err != nil {
+				return err
+			}
+		} else {
+			ids = append(ids, boot)
+		}
 	}
 
 	// 需要签发证书的身份必须先有 CA；只有引导凭据（token）的节点不需要。
@@ -372,7 +488,12 @@ func installUserKubeconfig(c *phase.Context, report interface {
 // 但复用必须校验“身份 + 签发者”：只按文件存在/未到期复用，会在 CA 被替换或
 // 使用另一套集群材料时留下旧 CA 签发的证书，apiserver 直接拒绝。
 func ensureClientCert(c *phase.Context, ca *pki.CA, id identity, certPath, keyPath string, validity time.Duration) (bool, error) {
-	if pki.CertificateExists(certPath, keyPath) && clientCertMatches(certPath, ca, id) {
+	// 用 CertificatePairMatches 而不是 CertificateExists：后者把 30 天续期窗口
+	// 也算作“不可复用”。KubeconfigLeaves 不在 certs phase 的 CertsLeaves 里，
+	// 进入续期窗口后的重签与组件重启是 certrenew 的职责（它会登记 pending
+	// restart）；kubeconfig phase 若也在窗口内重签，会绕开 certrenew 的重启标记。
+	// Check 必须与这里保持同一判定：CN、O、issuer 与证书/私钥配对，不看到期窗口。
+	if pki.CertificatePairMatches(certPath, keyPath) && clientCertMatches(certPath, ca.Cert, id) {
 		return false, nil
 	}
 	issued, err := ca.Issue(pki.CertConfig{
@@ -394,12 +515,19 @@ func ensureClientCert(c *phase.Context, ca *pki.CA, id identity, certPath, keyPa
 }
 
 // clientCertMatches 报告现有证书是否具有预期身份，并由当前 CA 签发。
-func clientCertMatches(certPath string, ca *pki.CA, id identity) bool {
-	if ca == nil || ca.Cert == nil {
-		return false
-	}
+func clientCertMatches(certPath string, issuer *x509.Certificate, id identity) bool {
 	cert, err := pki.LoadCertificate(certPath)
 	if err != nil {
+		return false
+	}
+	return clientCertMatchesCertificate(cert, issuer, id)
+}
+
+// clientCertMatchesCertificate 是 kubeconfig phase 检查客户端证书的唯一判定：
+// CN、O 组与签发者都必须匹配。证书/私钥配对由调用方用 CertificatePairMatches
+// 或 tls.X509KeyPair 校验（内嵌凭据没有文件路径）。
+func clientCertMatchesCertificate(cert, issuer *x509.Certificate, id identity) bool {
+	if cert == nil || issuer == nil {
 		return false
 	}
 	if cert.Subject.CommonName != id.user {
@@ -408,7 +536,52 @@ func clientCertMatches(certPath string, ca *pki.CA, id identity) bool {
 	if !stringsx.SetEqual(cert.Subject.Organization, id.groups) {
 		return false
 	}
-	return cert.CheckSignatureFrom(ca.Cert) == nil
+	return cert.CheckSignatureFrom(issuer) == nil
+}
+
+// workerKubeletKubeconfigReady 报告 worker 的 kubelet.conf 是否已经完成 TLS
+// Bootstrap：证书 CN/O 正确、由当前集群 CA 签发、证书与私钥配对。它只读 CA
+// 证书而不需要 CA 私钥，因此 worker（无 CA 私钥）也能完成这个判定。
+// 不检查到期窗口：kubelet 会通过 TLS Bootstrap 自动轮换自己的客户端证书。
+func workerKubeletKubeconfigReady(c *phase.Context) bool {
+	cfg, err := readKubeconfigCredential(c.Paths.KubeconfigPath(constants.KubeletKubeconfigName))
+	if err != nil {
+		return false
+	}
+	return workerKubeletCredentialReady(c, cfg)
+}
+
+// workerKubeletCredentialReady 对已解析的 kubelet.conf 凭据做完整身份校验。
+func workerKubeletCredentialReady(c *phase.Context, cred *kubeconfigCredential) bool {
+	if cred == nil || cred.credentialErr != nil || cred.cert == nil {
+		return false
+	}
+	if cred.user != "system:node:"+c.NodeName() {
+		return false
+	}
+	issuer, err := pki.LoadCertificate(c.Paths.CertPath(constants.CACertName))
+	if err != nil {
+		return false
+	}
+	return clientCertMatchesCertificate(cred.cert, issuer, identity{
+		user:   cred.user,
+		groups: []string{constants.GroupSystemNodes},
+	})
+}
+
+// clearBootstrapKubeconfig 删除 TLS Bootstrap 完成后残留的引导 kubeconfig。
+// 文件不存在是幂等的；删除失败必须返回错误（否则 Check 会一直 false，
+// 但只有下一次 repair 才重试）。
+func clearBootstrapKubeconfig(c *phase.Context) error {
+	path := c.Paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to remove leftover %s: %w", path, err)
+	}
+	c.Reporter().Infof("removed %s (TLS Bootstrap is complete; prevents a leftover join token)", path)
+	return nil
 }
 
 // needsCA 报告是否有任何身份需要客户端证书。

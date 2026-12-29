@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/onmk613/kphase/internal/artifact"
+	"github.com/onmk613/kphase/internal/bininstall"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/fsutil"
@@ -40,7 +41,7 @@ func (p *containerdProvider) Install(_ context.Context) error {
 			}
 			continue
 		}
-		src, err := p.locate(b)
+		ref, err := p.locate(b)
 		if err != nil {
 			if b.Required {
 				return err
@@ -48,9 +49,9 @@ func (p *containerdProvider) Install(_ context.Context) error {
 			report.Debugf("skipping optional %s: %v", b.Name, err)
 			continue
 		}
-		written, err := installBinary(p.opts.installDir(), b, src)
+		written, err := bininstall.Install(ref, LinkPath(p.opts.installDir(), b.Name))
 		if err != nil {
-			return fmt.Errorf("failed to install %s: %w; confirm the artifacts are complete (%s)", b.Name, err, src)
+			return fmt.Errorf("failed to install %s: %w; confirm the artifacts are complete (%s)", b.Name, err, ref.Path)
 		}
 		if written {
 			p.rewrote = true
@@ -79,26 +80,27 @@ func (p *containerdProvider) Install(_ context.Context) error {
 }
 
 // locate 在物料目录中定位一个可执行文件。
-func (p *containerdProvider) locate(b Binary) (string, error) {
+func (p *containerdProvider) locate(b Binary) (artifact.BinaryRef, error) {
 	return locateBinary(p.opts.artifactDir(), b)
 }
 
 // locateBinary 在物料目录中定位一个可执行文件，并校验它与 meta 记录一致。
 // meta.json 损坏时 fail-closed：不能静默退化成"不校验哈希"。
-func locateBinary(root string, b Binary) (string, error) {
+func locateBinary(root string, b Binary) (artifact.BinaryRef, error) {
 	m, err := artifact.LoadMetaOptional(root)
 	if err != nil {
-		return "", fmt.Errorf("%w (artifact manifest is corrupted; re-import with `kphase bundle load <archive> --overwrite`)", err)
+		return artifact.BinaryRef{}, fmt.Errorf("%w (artifact manifest is corrupted; re-import with `kphase bundle load <archive> --overwrite`)", err)
 	}
-	ref, err := artifact.LocateBinary(root, m, b.Component, b.Name, b.Category)
+	ref, err := bininstall.Locate(root, m, bininstall.Binary{Name: b.Name, Component: b.Component, Category: b.Category})
 	if err != nil {
-		return "", fmt.Errorf("%w (artifacts are incomplete; re-run `kphase bundle load <archive>` to import the complete artifacts for release %s)",
+		var locateErr *bininstall.LocateError
+		if errors.As(err, &locateErr) && locateErr.Stage == bininstall.StageVerify {
+			return artifact.BinaryRef{}, fmt.Errorf("%w (re-run `kphase bundle load <archive> --overwrite` to import the complete artifacts)", locateErr.Err)
+		}
+		return artifact.BinaryRef{}, fmt.Errorf("%w (artifacts are incomplete; re-run `kphase bundle load <archive>` to import the complete artifacts for release %s)",
 			err, orDefault(b.Version, "?"))
 	}
-	if err := ref.Verify(); err != nil {
-		return "", fmt.Errorf("%w (re-run `kphase bundle load <archive> --overwrite` to import the complete artifacts)", err)
-	}
-	return ref.Path, nil
+	return ref, nil
 }
 
 // orDefault 在值为空时返回回退值（仅用于错误消息）。
@@ -156,6 +158,21 @@ func (p *containerdProvider) ApplyConfig(ctx context.Context, spec *render.Spec)
 // Status 实现 Provider：systemctl is-active + socket/containerd API 探测。
 func (p *containerdProvider) Status(ctx context.Context) (Status, error) {
 	return probe(ctx, p.opts, p.cfg)
+}
+
+// MissingImages 实现 Provider：用一次 ctr images ls 核对 containerd 中实际
+// 存在的镜像引用。数据目录重建、ctr images prune 或镜像 GC/误删之后 sentinel
+// 仍可能存在，所以不能只信 sentinel。
+func (p *containerdProvider) MissingImages(ctx context.Context, refs []string) ([]string, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	checker := CTRImageChecker{
+		Address:  p.opts.Paths.Resolve(strings.TrimPrefix(DefaultCRISocket, "unix://")),
+		Path:     filepath.Join(p.opts.installDir(), "ctr"),
+		Commands: p.opts.commands(),
+	}
+	return checker.MissingImages(ctx, refs)
 }
 
 // probe 是状态探测：systemctl is-active + socket + ctr API 探测。

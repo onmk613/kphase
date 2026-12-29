@@ -30,14 +30,14 @@ func clusterYAML(kubeRouterEnabled bool) string {
     - { name: m2, address: 10.0.0.2, roles: [master] }
     - { name: m3, address: 10.0.0.3, roles: [master] }
     - { name: w1, address: 10.0.0.11, roles: [worker] }
+  network:
+    kubeRouter:
+      enabled: %t
+    podCIDR: 10.244.0.0/16
+    serviceCIDR: 10.96.0.0/12
+    nodeCIDRMaskSize: 24
 controlPlane:
   endpoint: "https://10.0.0.100:6443"
-network:
-  kubeRouter:
-    enabled: %t
-  podCIDR: 10.244.0.0/16
-  serviceCIDR: 10.96.0.0/12
-  nodeCIDRMaskSize: 24
 `, kubeRouterEnabled)
 }
 

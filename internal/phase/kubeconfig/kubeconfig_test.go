@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 	kubeconfigpkg "github.com/onmk613/kphase/internal/kubeconfig"
@@ -618,5 +620,269 @@ func TestWorkerCheckFailsWhileBootstrapFileRemains(t *testing.T) {
 	}
 	if done, err := (&Phase{}).Check(ctx, c); err != nil || !done {
 		t.Fatalf("bootstrap 清理完成且 kubelet.conf 正确后 Check 应为 true: done=%v err=%v", done, err)
+	}
+}
+
+// writeEmbeddedWorkerKubeletConf 写入 TLS Bootstrap 完成后的 kubelet.conf：
+// kubelet 会把客户端证书与私钥以 base64 内嵌进 kubeconfig（而不是引用文件）。
+func writeEmbeddedWorkerKubeletConf(t *testing.T, c *phase.Context, cert *x509.Certificate, key any) {
+	t.Helper()
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	certPEM := pki.EncodeCertPEM(cert)
+	name := "system:node:" + c.NodeName()
+	cfg := clientcmdapi.Config{
+		Clusters: map[string]*clientcmdapi.Cluster{
+			kubeconfigpkg.ClusterName: {
+				Server:               serverForBootstrap(c),
+				CertificateAuthority: c.Paths.CertPath(constants.CACertName),
+			},
+		},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{
+			name: {ClientCertificateData: certPEM, ClientKeyData: keyPEM},
+		},
+		Contexts: map[string]*clientcmdapi.Context{
+			name + "@" + kubeconfigpkg.ClusterName: {Cluster: kubeconfigpkg.ClusterName, AuthInfo: name},
+		},
+		CurrentContext: name + "@" + kubeconfigpkg.ClusterName,
+	}
+	if err := kubeconfigpkg.WriteToFile(c.Paths.KubeconfigPath(constants.KubeletKubeconfigName), cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWorkerRepairCleansLeftoverBootstrapWithoutTokenOrCAKey 固定 B：
+// kubelet.conf 已由 TLS Bootstrap 写成正确身份时，残留 bootstrap-kubelet.conf
+// 只需直接删除；node repair 不提供 JoinSecret、worker 也没有 CA 私钥。
+func TestWorkerRepairCleansLeftoverBootstrapWithoutTokenOrCAKey(t *testing.T) {
+	cluster := testCluster()
+	c := testContext(t, cluster, "w1")
+	prepareCA(t, c)
+	ctx := context.Background()
+	c.JoinSecret = &clusterconfig.JoinSecret{Role: clusterconfig.RoleWorker, Token: "abcdef.0123456789abcdef"}
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("worker join kubeconfig Run: %v", err)
+	}
+	ca, err := pki.LoadCA(c.Paths.CertPath(constants.CACertName), c.Paths.CertPath(constants.CAKeyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := ca.Issue(pki.CertConfig{
+		CommonName: "system:node:w1", Organizations: []string{constants.GroupSystemNodes}, Usages: pki.UsageClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeEmbeddedWorkerKubeletConf(t, c, issued.Cert, issued.Key)
+	// 真实 worker 没有 CA 私钥；这里删掉它，证明清理只需要 CA 证书。
+	if err := os.Remove(c.Paths.CertPath(constants.CAKeyName)); err != nil {
+		t.Fatal(err)
+	}
+	// node repair 不携带 JoinSecret / --token。
+	c.JoinSecret = nil
+
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || done {
+		t.Fatalf("bootstrap 文件仍在时 Check 必须为 false: done=%v err=%v", done, err)
+	}
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("worker repair without a token must clean the leftover bootstrap file: %v", err)
+	}
+	if _, err := os.Stat(c.Paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)); !os.IsNotExist(err) {
+		t.Fatalf("bootstrap-kubelet.conf should be removed: err=%v", err)
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || !done {
+		t.Fatalf("cleanup must converge without CA private key: done=%v err=%v", done, err)
+	}
+	// 没有 bootstrap 文件、也没有 token 的再次 repair 仍应幂等成功。
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("idempotent worker repair without a token: %v", err)
+	}
+}
+
+// TestWorkerCheckValidatesIssuerWithoutCAKey 固定 C 的 worker 侧：
+// worker 只有 CA 证书、没有 CA 私钥，也要能发现 kubelet.conf 的证书不是当前 CA 签发的。
+func TestWorkerCheckValidatesIssuerWithoutCAKey(t *testing.T) {
+	cluster := testCluster()
+	c := testContext(t, cluster, "w1")
+	prepareCA(t, c)
+	ctx := context.Background()
+	ca, err := pki.LoadCA(c.Paths.CertPath(constants.CACertName), c.Paths.CertPath(constants.CAKeyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := ca.Issue(pki.CertConfig{
+		CommonName: "system:node:w1", Organizations: []string{constants.GroupSystemNodes}, Usages: pki.UsageClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeEmbeddedWorkerKubeletConf(t, c, issued.Cert, issued.Key)
+	if err := os.Remove(c.Paths.CertPath(constants.CAKeyName)); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || !done {
+		t.Fatalf("issuer matches the CA cert (no CA key needed): done=%v err=%v", done, err)
+	}
+	// 只替换 CA 证书（没有 CA 私钥可用）：kubelet.conf 的旧证书必须被判未完成。
+	newCA, err := pki.NewCA("kubernetes-ca", pki.RSA2048, constants.DefaultCATTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.Paths.CertPath(constants.CACertName), pki.EncodeCertPEM(newCA.Cert), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || done {
+		t.Fatalf("kubelet.conf cert from the old CA must not be considered complete: done=%v err=%v", done, err)
+	}
+}
+
+// TestCheckDetectsCAReplacementAndReissuesClientCerts 固定 C：
+// CA 文件被替换后 Check 必须为 false，Run 必须用新 CA 重新签发 kubeconfig
+// 客户端证书（certs phase 不管理 KubeconfigLeaves，不能指望它）。
+func TestCheckDetectsCAReplacementAndReissuesClientCerts(t *testing.T) {
+	cluster := testCluster()
+	c := testContext(t, cluster, "m1")
+	prepareCA(t, c)
+	ctx := context.Background()
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("initial Run: %v", err)
+	}
+	adminCertPath := c.Paths.CertPath(constants.AdminClientCertName)
+	oldCert, err := os.ReadFile(adminCertPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 用一套全新的 CA 替换 certs 写出的 CA 文件。
+	prepareCA(t, c)
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || done {
+		t.Fatalf("CA 被替换后 Check 必须为 false: done=%v err=%v", done, err)
+	}
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("repair Run after CA replacement: %v", err)
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || !done {
+		t.Fatalf("重新签发后 Check 必须为 true: done=%v err=%v", done, err)
+	}
+	newCA, err := pki.LoadCertificate(c.Paths.CertPath(constants.CACertName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newCert := readCert(t, adminCertPath)
+	if newCert.CheckSignatureFrom(newCA) != nil {
+		t.Fatal("admin 客户端证书必须由新 CA 重新签发")
+	}
+	newCertPEM, err := os.ReadFile(adminCertPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(newCertPEM) == string(oldCert) {
+		t.Fatal("CA 替换后 admin 客户端证书必须真的重新签发")
+	}
+}
+
+// TestCheckDetectsGroupChangeAndReissues 固定 C：证书 CN 不变但 O 组变化的
+// kubeconfig 叶子证书必须判未完成并由 Run 重签。
+func TestCheckDetectsGroupChangeAndReissues(t *testing.T) {
+	cluster := testCluster()
+	c := testContext(t, cluster, "m1")
+	prepareCA(t, c)
+	ctx := context.Background()
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("initial Run: %v", err)
+	}
+	ca, err := pki.LoadCA(c.Paths.CertPath(constants.CACertName), c.Paths.CertPath(constants.CAKeyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCert, adminKey := c.Paths.CertPath(constants.AdminClientCertName), c.Paths.CertPath(constants.AdminClientKeyName)
+	bad, err := ca.Issue(pki.CertConfig{
+		CommonName:    constants.UserAdmin,
+		Organizations: []string{constants.GroupSystemMasters},
+		Usages:        pki.UsageClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pki.WriteCertAndKey(adminCert, adminKey, bad.Cert, bad.Key); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || done {
+		t.Fatalf("O 组变化后 Check 必须为 false: done=%v err=%v", done, err)
+	}
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("repair Run after group change: %v", err)
+	}
+	assertSubject(t, adminCert, constants.UserAdmin, []string{constants.GroupClusterAdmins})
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || !done {
+		t.Fatalf("组恢复后 Check 必须为 true: done=%v err=%v", done, err)
+	}
+}
+
+// TestCheckDetectsClientKeyMismatchAndReissues 固定 C 的证书/私钥配对判定：
+// 证书身份正确但与私钥不配对时必须判未完成并由 Run 重新成对签发。
+func TestCheckDetectsClientKeyMismatchAndReissues(t *testing.T) {
+	cluster := testCluster()
+	c := testContext(t, cluster, "m1")
+	prepareCA(t, c)
+	ctx := context.Background()
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("initial Run: %v", err)
+	}
+	adminCert, adminKey := c.Paths.CertPath(constants.AdminClientCertName), c.Paths.CertPath(constants.AdminClientKeyName)
+	otherKey, err := os.ReadFile(c.Paths.CertPath(constants.ControllerManagerClientKeyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adminKey, otherKey, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || done {
+		t.Fatalf("证书/私钥不配对时 Check 必须为 false: done=%v err=%v", done, err)
+	}
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("repair Run after key mismatch: %v", err)
+	}
+	if !pki.CertificatePairMatches(adminCert, adminKey) {
+		t.Fatal("Run 必须把 admin 证书/私钥重新签成一对")
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || !done {
+		t.Fatalf("配对修复后 Check 必须为 true: done=%v err=%v", done, err)
+	}
+}
+
+// TestCheckDoesNotTreatRenewalWindowAsIncomplete 固定与 certrenew 的分工：
+// 进入 30 天续期窗口的 kubeconfig 叶子证书由 certrenew 重签（并登记组件
+// 重启），kubeconfig phase 的 Check/Run 不因到期窗口重签，避免绕开它的重启
+// 标记。身份/签发者/配对仍然必须正确。
+func TestCheckDoesNotTreatRenewalWindowAsIncomplete(t *testing.T) {
+	cluster := testCluster()
+	c := testContext(t, cluster, "m1")
+	prepareCA(t, c)
+	ctx := context.Background()
+	if err := (&Phase{}).Run(ctx, c); err != nil {
+		t.Fatalf("initial Run: %v", err)
+	}
+	ca, err := pki.LoadCA(c.Paths.CertPath(constants.CACertName), c.Paths.CertPath(constants.CAKeyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminCert, adminKey := c.Paths.CertPath(constants.AdminClientCertName), c.Paths.CertPath(constants.AdminClientKeyName)
+	short, err := ca.Issue(pki.CertConfig{
+		CommonName:    constants.UserAdmin,
+		Organizations: []string{constants.GroupClusterAdmins},
+		Usages:        pki.UsageClient,
+		Validity:      24 * time.Hour, // 在默认 30 天续期窗口内
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pki.WriteCertAndKey(adminCert, adminKey, short.Cert, short.Key); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := (&Phase{}).Check(ctx, c); err != nil || !done {
+		t.Fatalf("identity/issuer 正确、仅进入续期窗口的证书应由 certrenew 处理，Check 应为 true: done=%v err=%v", done, err)
 	}
 }

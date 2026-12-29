@@ -1,13 +1,14 @@
-package kubelet
+// Package kubeletfake 提供 kubelet 相关单元测试使用的内存替身。
+//
+// 这些类型不依赖 root、systemd 或 apiserver，因此 internal/kubelet 与
+// internal/phase/kubelet 的测试可以完整跑在开发机上。
+package kubeletfake
 
 import (
 	"context"
 	"slices"
 	"sync"
 )
-
-// 本文件是给单元测试和离线预览用的内存实现。它们不依赖 root、systemd 或
-// apiserver，因此 internal/phase/kubelet 的测试可以完整跑在开发机上。
 
 // MemoryServiceManager 是内存版 ServiceManager。
 type MemoryServiceManager struct {

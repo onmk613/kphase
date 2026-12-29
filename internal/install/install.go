@@ -212,6 +212,13 @@ func identityPlan(opts *Options) (*Plan, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	// master 的审计策略文件是这台机器的本地文件：在第一个有副作用的 phase
+	// 之前就校验并读取，不能等 cluster-init/render 才发现文件缺失。
+	if res.Host != nil && res.Host.IsMaster() {
+		if _, err := opts.Cluster.ControlPlane.Audit.EffectivePolicy(); err != nil {
+			return nil, "", fmt.Errorf("invalid master-local audit policy: %w", err)
+		}
+	}
 	return planFromResult(res)
 }
 
@@ -340,6 +347,16 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 			strings.Join(missing, ", "))
 	}
 
+	// init 在生成 clusterID 之后、第一个有副作用的 phase 之前落下“安装进行中”
+	// 记录：之后即使 etcd 已有数据或 node.yaml 尚未写成，原命令也能凭匹配的
+	// 记录续跑并复用同一个 clusterID，而不是被 residual etcd 拒绝或换新 ID。
+	// dry-run 预览不是一次执行，不写记录。
+	if !opts.DryRun && plan.Action == ActionInit {
+		if err := writeInstallIntent(opts, plan); err != nil {
+			return result, fmt.Errorf("failed to persist the unfinished install record: %w", err)
+		}
+	}
+
 	runner := phase.NewRunner(opts.registry(), phase.NewFileStore(opts.Paths))
 	summary, err := runner.Run(ctx, pc, phase.Options{
 		Only:  plan.Phases,
@@ -374,9 +391,17 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 		// control-plane-vip/kubelet 等局部状态”，钩子里的业务动作不该被一次
 		// 局部修复触发。
 		if len(opts.Only) == 0 {
-			if err := hostinit.RunHooks(ctx, pc.Cluster.Hooks.PostInstall, opts.Report.Infof); err != nil {
+			if err := hostinit.RunHooks(ctx, pc.Cluster.Node.Hooks.PostInstall, opts.Report.Infof); err != nil {
 				return result, fmt.Errorf("postInstall hook failed: %w", err)
 			}
+		}
+	}
+	// 全部提交步骤（node.yaml、desired、cluster.yaml 缓存、postInstall）成功后才
+	// 清除安装记录。崩溃在 node.yaml 写后、清理前时，记录仍在：原 init 命令
+	// 仍可凭它续跑并复用 clusterID，完整的 node repair 成功后也会清掉它。
+	if !opts.DryRun && len(opts.Only) == 0 && (plan.Action == ActionInit || plan.Action == ActionSync) {
+		if err := clearInstallIntentAfterCommit(opts, plan.Action); err != nil {
+			return result, err
 		}
 	}
 	return result, nil
@@ -469,16 +494,46 @@ func forcedPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID
 		if !host.IsMaster() {
 			return nil, fmt.Errorf("init can only run on a master: local host %s has roles %s", host.Name, host.RolesString())
 		}
-		if installedID != "" && !opts.ForceInit {
-			return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): init would mix the new state with the old identity/CA; "+
-				"use kphase node repair for normal changes, reset --purge before rebuilding, or add --force-init for explicit disaster recovery", installedID)
-		}
-		residual, err := hasRegularFiles(opts.Paths.EtcdData())
+		intent, err := loadInstallIntent(opts.Paths)
 		if err != nil {
 			return nil, err
 		}
-		if residual && !opts.ForceInit {
-			return nil, fmt.Errorf("this machine has etcd data (%s); use --force-init when you really want to rebuild (disaster recovery only)", opts.Paths.EtcdData())
+		if intent != nil {
+			if err := intent.validate(opts, plan); err != nil {
+				return nil, fmt.Errorf("found an unfinished install record at %s (clusterID=%s) that does not match this init request: %v; "+
+					"refusing to replace the original clusterID: restore the original identity/configuration and rerun, or remove that record only if you intend to abandon the unfinished cluster",
+					installIntentPath(opts.Paths), intent.ClusterID, err)
+			}
+			if installedID != "" && installedID != intent.ClusterID && !opts.ForceInit {
+				// 这个差异是 --force-init 的正常中间态：旧 node.yaml 要等全部
+				// phase 成功提交后才被新 clusterID 覆盖。若 force-init 中途失败，
+				// 重跑必须仍然显式带 --force-init 才能继续，不能悄悄越过已安装
+				// 节点保护；一旦带上，就继续复用记录里的新 clusterID。
+				return nil, fmt.Errorf("local identity file %s records clusterID=%s, but unfinished install record %s records clusterID=%s; "+
+					"this is expected after an interrupted --force-init: rerun with --force-init to continue clusterID=%s, "+
+					"or restore the original identity", opts.Paths.NodeConfig(), installedID, installIntentPath(opts.Paths), intent.ClusterID, intent.ClusterID)
+			}
+			// 续跑必须复用原 clusterID；包括显式 --force-init 在内，都不能
+			// 在这里悄悄生成新的 ID 覆盖尚未完成的集群身份。
+			opts.ClusterID = intent.ClusterID
+			plan.Reasons = append(plan.Reasons,
+				fmt.Sprintf("resume the unfinished install recorded at %s and reuse clusterID=%s", installIntentPath(opts.Paths), intent.ClusterID))
+		} else {
+			if installedID != "" && !opts.ForceInit {
+				return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): init would mix the new state with the old identity/CA; "+
+					"use kphase node repair for normal changes, reset --purge before rebuilding, or add --force-init for explicit disaster recovery", installedID)
+			}
+			// external etcd 下本机不运行本地 etcd；同名的 /var/lib/etcd 是
+			// 无关残留，不能因为配置里有一个被忽略的 local.dataDir 就拒绝 init。
+			if !opts.Cluster.ControlPlane.Etcd.IsExternal() {
+				residual, err := hasRegularFiles(opts.Paths.EtcdData())
+				if err != nil {
+					return nil, err
+				}
+				if residual && !opts.ForceInit {
+					return nil, fmt.Errorf("this machine has etcd data (%s); use --force-init when you really want to rebuild (disaster recovery only)", opts.Paths.EtcdData())
+				}
+			}
 		}
 		plan.Action = ActionInit
 		plan.Reasons = append(plan.Reasons, "explicitly initialize the cluster with kphase init")

@@ -66,7 +66,7 @@ func HasHooks(cfg *clusterconfig.Cluster) bool {
 	if cfg == nil {
 		return false
 	}
-	hooks := cfg.Hooks
+	hooks := cfg.Node.Hooks
 	return len(hooks.PreHostInit) > 0 || len(hooks.PostRuntime) > 0 || len(hooks.PostInstall) > 0
 }
 
@@ -171,12 +171,12 @@ func portCatalog() []portEntry {
 
 // runRouter 报告 kube-router 是否运行路由转发。
 func runRouter(cfg *clusterconfig.Cluster) bool {
-	return cfg.KubeRouterEnabled() && (cfg.Network.KubeRouter.RunRouter == nil || *cfg.Network.KubeRouter.RunRouter)
+	return cfg.KubeRouterEnabled() && (cfg.Cluster.Network.KubeRouter.RunRouter == nil || *cfg.Cluster.Network.KubeRouter.RunRouter)
 }
 
 // overlayEnabled 报告是否启用 IPIP overlay。
 func overlayEnabled(cfg *clusterconfig.Cluster) bool {
-	return cfg.KubeRouterEnabled() && (cfg.Network.KubeRouter.EnableOverlay == nil || *cfg.Network.KubeRouter.EnableOverlay)
+	return cfg.KubeRouterEnabled() && (cfg.Cluster.Network.KubeRouter.EnableOverlay == nil || *cfg.Cluster.Network.KubeRouter.EnableOverlay)
 }
 
 // DefaultPorts 返回附录 A 的完整端口清单（全部角色并集）。
@@ -270,7 +270,7 @@ type PreflightOptions struct {
 	Ports []PortSpec
 	// RequiredCommands 是必须存在的命令。
 	RequiredCommands []string
-	// KubeProxyMode 是 network.kubeProxy.mode；nftables 模式会额外校验内核。
+	// KubeProxyMode 是 cluster.network.kubeProxy.mode；nftables 模式会额外校验内核。
 	KubeProxyMode string
 	// AllowCgroupV1 允许 cgroup v1 继续（仅 Kubernetes < 1.35）。
 	// 1.35 起 kubelet 默认 failCgroupV1=true，v1 节点上 kubelet 不会启动，

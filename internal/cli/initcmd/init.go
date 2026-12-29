@@ -39,7 +39,11 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !allowExisting {
+			// 一次未完成的 init 可能已经启动了 apiserver；命中持久化的安装
+			// 进行中记录时，原命令应能直接续跑，不被“已有 apiserver 在监听”
+			// 的前置检查挡住。记录是否真的匹配当前身份/配置由 Decide 严格
+			// 校验，不匹配时会在那里明确拒绝。
+			if !allowExisting && !installpkg.PendingInit(opts.Paths()) {
 				if endpoint, reachable := reachableAPIServer(cmd.Context(), cluster); reachable {
 					return fmt.Errorf("an existing apiserver is already reachable (%s): this host may belong to a running cluster; "+
 						"use kphase join --token ... instead; pass --allow-existing-cluster to rebuild the cluster anyway", endpoint)

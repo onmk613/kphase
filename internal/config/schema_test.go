@@ -24,7 +24,7 @@ other:
 	}
 }
 
-// TestDefaultClusterUsesSixSections 固定根结构。
+// TestDefaultClusterUsesSixSections 固定根结构（kubernetesVersion 之外共五段）。
 func TestDefaultClusterUsesSixSections(t *testing.T) {
 	raw, err := MarshalCluster(DefaultCluster())
 	if err != nil {
@@ -34,12 +34,18 @@ func TestDefaultClusterUsesSixSections(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
-	for _, key := range []string{"cluster", "node", "controlPlane", "network", "addons", "images"} {
+	for _, key := range []string{"cluster", "node", "controlPlane", "worker", "addons"} {
 		if _, ok := doc[key]; !ok {
 			t.Errorf("默认配置缺少顶层字段 %q", key)
 		}
 	}
-	for _, unexpected := range []string{"apiVersion", "kind", "metadata", "spec"} {
+	nested, _ := doc["cluster"].(map[string]any)
+	for _, key := range []string{"hosts", "network"} {
+		if _, ok := nested[key]; !ok {
+			t.Errorf("默认配置缺少 cluster.%s", key)
+		}
+	}
+	for _, unexpected := range []string{"apiVersion", "kind", "metadata", "spec", "network", "images", "hooks"} {
 		if _, ok := doc[unexpected]; ok {
 			t.Errorf("默认配置不应包含顶层字段 %q", unexpected)
 		}
@@ -104,8 +110,8 @@ controlPlane:
 `,
 		"network plugin": `cluster:
   hosts: [{name: m1, address: 10.0.0.1, roles: [master]}]
-network:
-  plugin: kube-router
+  network:
+    plugin: kube-router
 `,
 	}
 	for field, doc := range cases {

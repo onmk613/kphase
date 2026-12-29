@@ -22,7 +22,7 @@ func kubeRouterCNIConfigTemplate(c *render.Context) (string, error) {
 	}
 	mtu := 0
 	if c != nil && c.Cluster != nil {
-		mtu = c.Cluster.Network.KubeRouter.MTU
+		mtu = c.Cluster.Cluster.Network.KubeRouter.MTU
 	}
 	rendered, err := p.RenderTemplate(profile.TmplKubeRouterCNIConfig, profile.KubeRouterCNIData{
 		Name: "kphase",

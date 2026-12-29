@@ -8,20 +8,20 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/bom"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/execx"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/systemd"
-	"github.com/onmk613/kphase/internal/util/fsutil"
 	"github.com/onmk613/kphase/internal/util/output"
 )
 
 // ComponentContainerd 是 containerd 在 BOM、渲染结果与备份中的组件名。
 const ComponentContainerd = "containerd"
 
-// node.runtime 默认值：kphase 托管的 containerd。
+// worker.runtime 默认值：kphase 托管的 containerd。
 const (
 	// DefaultCRISocket 是 kphase 托管 containerd 的 CRI socket。
 	DefaultCRISocket = "unix:///run/containerd/containerd.sock"
@@ -66,6 +66,9 @@ type Provider interface {
 	ApplyConfig(ctx context.Context, spec *render.Spec) (*Plan, error)
 	// Status 返回运行时状态；containerd 托管时用 ctr 确认 API 可用。
 	Status(ctx context.Context) (Status, error)
+	// MissingImages 返回 refs 中在 containerd 的 k8s.io namespace 里不存在的
+	// 镜像引用。查询失败返回 error；调用方必须把它当作未收敛，不能跳过导入。
+	MissingImages(ctx context.Context, refs []string) ([]string, error)
 }
 
 // InstallReporter 是 Provider 的可选扩展：报告最近一次 Install 是否改写了运行时的
@@ -243,7 +246,7 @@ func InstalledBinaryDrift(paths constants.Paths, installDir string, b *bom.BOM, 
 			out = append(out, bin.Name)
 			continue
 		}
-		if !sameContent(src, LinkPath(installDir, bin.Name)) {
+		if !bininstall.Matches(src.Path, LinkPath(installDir, bin.Name)) {
 			out = append(out, bin.Name)
 		}
 	}
@@ -256,7 +259,7 @@ func InstalledBinaryDrift(paths constants.Paths, installDir string, b *bom.BOM, 
 			out = append(out, name)
 			continue
 		}
-		if !sameContent(src, filepath.Join(paths.CNIBin(), name)) {
+		if !bininstall.Matches(src.Path, filepath.Join(paths.CNIBin(), name)) {
 			out = append(out, name)
 		}
 	}
@@ -279,57 +282,4 @@ func checkBinary(installDir string, b Binary) error {
 		return fmt.Errorf("%s is not a regular executable file (%s)", b.Name, target)
 	}
 	return nil
-}
-
-// installBinary 把源文件复制到安装目录（幂等），返回是否真的写了文件。
-func installBinary(installDir string, b Binary, src string) (bool, error) {
-	return copyExecutable(src, LinkPath(installDir, b.Name))
-}
-
-// copyExecutable 内容不同才落盘，避免每次 install 都重写大文件。
-// 复制本身走 fsutil.CopyFileStreaming：流式 + 原子写，几十 MiB 的容器运行时
-// 二进制不必整体读进内存，失败也不会在 /usr/local/bin 留下半截文件。
-// 安装后的权限固定 0755：物料文件若带着 0644/0700 之类的权限位，不能原样带到
-// /usr/local/bin（前者不可执行，后者 kubelet 等非 root 进程读不到）。
-// written 报告目标文件是否真的被重写（内容或权限有变化、目标是软链、目标不存在）。
-func copyExecutable(src, dst string) (written bool, err error) {
-	info, err := os.Stat(src)
-	if err != nil {
-		return false, fmt.Errorf("failed to read artifact %s: %w", src, err)
-	}
-	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("artifact %s is not a regular file", src)
-	}
-	// 目标位置若是软链，必须替换成真实文件；不能因为内容相同就跳过。
-	// 内容与权限都一致（sameContent）才跳过，因此旧版本装成 0700/0644 的二进制
-	// 会在下一次 install 收敛到 0755。
-	if dstInfo, err := os.Lstat(dst); err == nil && dstInfo.Mode().IsRegular() && sameContent(src, dst) {
-		return false, nil
-	}
-	if err := fsutil.CopyFileStreaming(src, dst, 0o755); err != nil {
-		return false, fmt.Errorf("failed to write %s: %w", dst, err)
-	}
-	return true, nil
-}
-
-// sameContent 判断两个文件是否一致：先比权限与大小，再比摘要。
-// 权限不同（例如旧版本装成了 0700）也算不一致，这样 repair 会把它收敛到 0755。
-func sameContent(a, b string) bool {
-	ai, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	bi, err := os.Stat(b)
-	if err != nil || ai.Size() != bi.Size() || ai.Mode().Perm() != bi.Mode().Perm() {
-		return false
-	}
-	ah, err := fsutil.SHA256File(a)
-	if err != nil {
-		return false
-	}
-	bh, err := fsutil.SHA256File(b)
-	if err != nil {
-		return false
-	}
-	return ah == bh
 }

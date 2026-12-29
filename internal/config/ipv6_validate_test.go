@@ -15,9 +15,9 @@ func TestValidateRejectsIPv6(t *testing.T) {
 			c.Cluster.Hosts[0].Address = "10.0.0.1"
 			c.Cluster.Hosts[0].MatchAddresses = []string{"fd00::1"}
 		}},
-		{"podCIDR", func(c *Cluster) { c.Network.PodCIDR = "fd10::/48" }},
-		{"serviceCIDR", func(c *Cluster) { c.Network.ServiceCIDR = "fd01::/108" }},
-		{"clusterDNS", func(c *Cluster) { c.Network.ClusterDNS = "fd01::a" }},
+		{"podCIDR", func(c *Cluster) { c.Cluster.Network.PodCIDR = "fd10::/48" }},
+		{"serviceCIDR", func(c *Cluster) { c.Cluster.Network.ServiceCIDR = "fd01::/108" }},
+		{"clusterDNS", func(c *Cluster) { c.Cluster.Network.ClusterDNS = "fd01::a" }},
 		{"controlPlane.endpoint", func(c *Cluster) { c.ControlPlane.Endpoint = "https://[fd00::1]:6443" }},
 	}
 	for _, tc := range cases {

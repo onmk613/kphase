@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -15,6 +14,7 @@ import (
 
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
+	"github.com/onmk613/kphase/internal/discovery"
 	joincerts "github.com/onmk613/kphase/internal/join/certs"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/fsutil"
@@ -26,14 +26,6 @@ type Options struct {
 	Cluster *clusterconfig.Cluster
 	// ClusterID 是不可变的集群身份。
 	ClusterID string
-	// PublishClusterID 表示本次渲染把 clusterID 写进 cluster-info。
-	// 只有 init 节点为 true：repair 要保留 token create 写入的身份与签名；
-	// 重新 init 则需要用新的 clusterID 覆盖旧身份。
-	PublishClusterID bool
-	// PublishTopology 表示本次渲染把集群拓扑写进 kube-system/kphase-cluster。
-	// 只有 init 为 true；repair 保留已有 topology，master join 用 PublishTopology
-	// 显式更新，避免旧配置把集群内拓扑缩回本地视图。
-	PublishTopology bool
 	// Paths 解析磁盘上的路径（读取 CA 用于 cluster-info）。
 	Paths constants.Paths
 }
@@ -188,7 +180,8 @@ func clusterInfoRole() (*rbacv1.Role, *rbacv1.RoleBinding) {
 		Subjects: []rbacv1.Subject{
 			{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "system:unauthenticated"},
 			// cluster-info 已经匿名可读；把已认证节点也纳入同一读取角色，
-			// 让 worker 的 kubelet 客户端能比对 sharedConfigDigest。
+			// 让 discovery 在验明 CA 后能以 bootstrap token 复读配置摘要（以及
+			// 让 worker 的 kubelet 客户端能比对 sharedConfigDigest）。
 			{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "system:authenticated"},
 		},
 	}
@@ -236,18 +229,12 @@ func binding(name, roleName, kind, subject string) *rbacv1.ClusterRoleBinding {
 
 // clusterStateConfigMap 渲染 kube-system/kphase-cluster。
 func clusterStateConfigMap(opts Options) *corev1.ConfigMap {
-	data := map[string]string{"clusterID": opts.ClusterID}
-	if opts.PublishTopology && opts.Cluster != nil {
-		if topo, err := opts.Cluster.Topology().Marshal(); err == nil {
-			data["topology"] = topo
-		}
-	}
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      constants.ClusterStateName,
 			Namespace: constants.KubeSystemNamespace,
 		},
-		Data: data,
+		Data: map[string]string{"clusterID": opts.ClusterID},
 	}
 }
 
@@ -331,12 +318,13 @@ func (rs *ResourceSet) Check(ctx context.Context, client kubernetes.Interface) (
 	if client == nil {
 		return false, fmt.Errorf("clusterinit: missing Kubernetes client")
 	}
+	if err := rs.validateClusterIdentities(ctx, client); err != nil {
+		return false, fmt.Errorf("cluster-init: %w", err)
+	}
 	var plain []render.Object
 	for _, o := range rs.objects() {
-		// cluster-info 里有 token create 动态写入的 JWS/clusterID 键；
-		// kphase-cluster 的 topology 由 master join/repair 逐步合并。两者都只比较
-		// 本包管理的键，否则每次 node repair 都会重跑 cluster-init 或把 topology
-		// 缩回本地视图。
+		// cluster-info 里有 token create 动态写入的逐令牌 JWS 键；ConfigMap
+		// 只比较本包管理的键，否则每次 node repair 都会重跑 cluster-init。
 		if o.Kind() == "ConfigMap" && (o.Name() == constants.ClusterInfoName || o.Name() == constants.ClusterStateName) {
 			matched, err := configMapKeysMatch(ctx, client, rs.configMapDesired(o.Name()))
 			if err != nil {
@@ -356,6 +344,34 @@ func (rs *ResourceSet) Check(ctx context.Context, client kubernetes.Interface) (
 	return len(drifted) == 0, nil
 }
 
+// validateClusterIdentities 拒绝对 cluster-info 的不一致 clusterID 做静默
+// 覆盖。node.yaml 的 ClusterID 是本机唯一的身份依据：缺失的受管键可以由
+// Apply 恢复，但如果 live 已经公布了另一个非空身份，继续写回本地值会把
+// 集群指向另一套身份，必须报错让人介入。
+func (rs *ResourceSet) validateClusterIdentities(ctx context.Context, client kubernetes.Interface) error {
+	desired := rs.configMapDesired(constants.ClusterInfoName)
+	if desired == nil {
+		return nil
+	}
+	want := strings.TrimSpace(desired.Data[discovery.ClusterIDKey])
+	if want == "" {
+		return nil
+	}
+	live, err := client.CoreV1().ConfigMaps(desired.Namespace).Get(ctx, desired.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read %s/%s: %w", desired.Namespace, desired.Name, err)
+	}
+	got := strings.TrimSpace(live.Data[discovery.ClusterIDKey])
+	if got != "" && got != want {
+		return fmt.Errorf("%s/%s publishes clusterID %q, but this host's node.yaml records %q: refusing to overwrite the immutable cluster identity",
+			desired.Namespace, desired.Name, got, want)
+	}
+	return nil
+}
+
 // configMapDesired 返回集合中指定名字的 ConfigMap。
 func (rs *ResourceSet) configMapDesired(name string) *corev1.ConfigMap {
 	for _, cm := range rs.ConfigMaps {
@@ -367,7 +383,7 @@ func (rs *ResourceSet) configMapDesired(name string) *corev1.ConfigMap {
 }
 
 // configMapKeysMatch 只比较 desired 里出现的键；live 多出的键不算漂移。
-// cluster-info 的逐令牌 JWS 与 kphase-cluster 的 topology 由其他组件写入。
+// cluster-info 的逐令牌 JWS 由 token create 写入。
 func configMapKeysMatch(ctx context.Context, client kubernetes.Interface, desired *corev1.ConfigMap) (bool, error) {
 	if desired == nil {
 		return true, nil
@@ -387,53 +403,6 @@ func configMapKeysMatch(ctx context.Context, client kubernetes.Interface, desire
 	return true, nil
 }
 
-// PublishTopology 把本地 topology 与集群内已有 topology 合并后写回
-// kube-system/kphase-cluster。master join 成功后调用：它只增加节点，不删除
-// 已有节点；冲突时重读重试。
-func PublishTopology(ctx context.Context, client kubernetes.Interface, cluster *clusterconfig.Cluster) error {
-	if client == nil {
-		return fmt.Errorf("clusterinit: missing Kubernetes client")
-	}
-	if cluster == nil {
-		return fmt.Errorf("clusterinit: cluster configuration is empty")
-	}
-	for attempt := range 5 {
-		cm, err := client.CoreV1().ConfigMaps(constants.KubeSystemNamespace).Get(ctx, constants.ClusterStateName, metav1.GetOptions{})
-		if err != nil {
-			return fmt.Errorf("failed to read %s/%s: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
-		}
-		existing, err := clusterconfig.ParseTopology([]byte(cm.Data["topology"]))
-		if err != nil {
-			return fmt.Errorf("topology in %s/%s is unusable: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
-		}
-		merged, err := clusterconfig.Clone(cluster)
-		if err != nil {
-			return err
-		}
-		if err := clusterconfig.MergeTopology(merged, existing); err != nil {
-			return err
-		}
-		topo, err := merged.Topology().Marshal()
-		if err != nil {
-			return err
-		}
-		if cm.Data == nil {
-			cm.Data = map[string]string{}
-		}
-		if cm.Data["topology"] == topo {
-			return nil
-		}
-		cm.Data["topology"] = topo
-		if _, err := client.CoreV1().ConfigMaps(constants.KubeSystemNamespace).Update(ctx, cm, metav1.UpdateOptions{}); err == nil {
-			return nil
-		} else if !apierrors.IsConflict(err) {
-			return fmt.Errorf("failed to update topology in %s/%s: %w", constants.KubeSystemNamespace, constants.ClusterStateName, err)
-		}
-		time.Sleep(time.Duration(attempt+1) * 200 * time.Millisecond)
-	}
-	return fmt.Errorf("failed to update topology in %s/%s: persistent conflict", constants.KubeSystemNamespace, constants.ClusterStateName)
-}
-
 // Apply 幂等地创建或更新每一个资源。
 // 幂等是硬要求：`install` 可以在任意时刻重复执行，集群初始化不能因为
 // "对象已存在" 而失败。已存在对象会被更新到期望状态（人工改动会被纠正）。
@@ -443,6 +412,9 @@ func (rs *ResourceSet) Apply(ctx context.Context, client kubernetes.Interface, r
 	}
 	if report == nil {
 		report = func(string, ...any) {}
+	}
+	if err := rs.validateClusterIdentities(ctx, client); err != nil {
+		return err
 	}
 	if err := preserveConfigMapKeys(ctx, client, rs.ConfigMaps, constants.ClusterInfoName); err != nil {
 		return err

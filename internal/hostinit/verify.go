@@ -158,17 +158,19 @@ func modulePresentInSysfs(name string) (bool, error) {
 	return info.IsDir(), nil
 }
 
-// verifyHook 报告 hook 是否已按当前命令执行过：journal 里存在同一步骤的 hook
-// 记录，且记录的摘要（After）等于当前命令的摘要。命令改了、记录丢了都算未执行。
+// verifyHook 报告 hook 是否已按当前命令执行过：只看该步骤最新的一条 hook
+// 记录，其摘要（After）必须等于当前命令的摘要。命令改了（A→B→A）、记录丢了
+// 都算未执行；旧 journal 可能残留同一 StepID 的多条记录，不能任取一条命中。
 // 没有 journal 就无从判断，按"未知即通过"处理（不制造假阳性）。
 func verifyHook(journal *Journal, st Step, p HookPayload) bool {
 	if journal == nil {
 		return true
 	}
 	digest := hookDigest(p.Command)
-	for _, e := range journal.Entries {
-		if e.Kind == KindHook && e.StepID == st.ID && e.After == digest {
-			return true
+	for i := len(journal.Entries) - 1; i >= 0; i-- {
+		e := journal.Entries[i]
+		if e.Kind == KindHook && e.StepID == st.ID {
+			return e.After == digest
 		}
 	}
 	return false

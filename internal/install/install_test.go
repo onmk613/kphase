@@ -670,7 +670,7 @@ func TestJoinEndpointsPreferredFirst(t *testing.T) {
 // TestDefaultsApplyDataDirs 校验 install 使用配置中的 kubelet/etcd 数据目录。
 func TestDefaultsApplyDataDirs(t *testing.T) {
 	cluster := &clusterconfig.Cluster{}
-	cluster.Node.Kubelet.RootDir = "/data/kubelet"
+	cluster.Worker.Kubelet.RootDir = "/data/kubelet"
 	cluster.ControlPlane.Etcd.Local.DataDir = "/data/etcd"
 	o := &Options{Cluster: cluster, Paths: constants.Paths{Root: "/root"}}
 	o.defaults()

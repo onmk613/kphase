@@ -62,8 +62,8 @@ func typedObject[T any](t *testing.T, set *render.ObjectSet, kind, name string) 
 
 func TestCoreDNSCorefile(t *testing.T) {
 	cfg := testAddonCluster()
-	cfg.Network.ClusterDNS = "10.96.0.10"
-	cfg.Network.DNSDomain = "cluster.local"
+	cfg.Cluster.Network.ClusterDNS = "10.96.0.10"
+	cfg.Cluster.Network.DNSDomain = "cluster.local"
 	cfg.Addons.CoreDNS.Upstream = []string{"1.1.1.1", "8.8.8.8"}
 	cfg.Addons.CoreDNS.Hosts = []string{"10.0.0.9 registry.local"}
 	list, err := All(cfg, map[string]string{constants.ComponentCoreDNS: "img"})

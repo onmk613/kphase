@@ -10,14 +10,13 @@ import (
 	"github.com/onmk613/kphase/internal/jsonx"
 )
 
-// defaultSectionComments 给 config default 的 6 个命名段加阅读提示。
+// defaultSectionComments 给 config default 的顶层命名段加阅读提示。
 var defaultSectionComments = map[string]string{
-	"cluster:":      "Cluster members",
-	"node:":         "Node host, runtime, and kubelet",
+	"cluster:":      "Cluster members and shared networking",
+	"node:":         "Node-local host baseline and hooks",
 	"controlPlane:": "Control plane: PKI, etcd, component settings, and access endpoints",
-	"network:":      "Networking, service proxy, and routing",
+	"worker:":       "Worker runtime and kubelet",
 	"addons:":       "Built-in addons",
-	"images:":       "Per-component images and versions (optional)",
 }
 
 // withSectionComments 在顶层段之间插入空行与中文说明。

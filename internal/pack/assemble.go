@@ -95,7 +95,7 @@ type placedFile struct {
 
 // Package 从本地缓存（必要时下载）组装一个 release/arch 的物料并写出归档。
 // 归档是“全量”的：BOM 里所有有 Source 的组件都会进包，不按 cluster.yaml 裁剪。
-// cluster.yaml 只在打包前决定版本（kubernetesVersion/componentVersions）。
+// cluster.yaml 只在打包前决定版本（kubernetesVersion / 各组件的 version）。
 func Package(ctx context.Context, opts PackageOptions) (*Result, error) {
 	o, err := resolvePackageOptions(opts)
 	if err != nil {

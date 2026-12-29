@@ -1,17 +1,14 @@
 package configcmd_test
 
 import (
-	"bytes"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
 	"github.com/onmk613/kphase/internal/cli"
-	"github.com/onmk613/kphase/internal/cli/options"
+	"github.com/onmk613/kphase/internal/cli/clitest"
 )
 
 // captureStdout 临时把进程 os.Stdout 接到管道上并返回还原函数。
@@ -46,7 +43,7 @@ func TestExamplesClusterYAMLValidates(t *testing.T) {
 	}
 
 	restore := captureStdout(t)
-	out, err := executeRoot(t, "config", "validate", "-f", example)
+	out, err := clitest.ExecuteRoot(t, cli.NewRootCmd, "config", "validate", "-f", example)
 	stdout := restore()
 
 	if err != nil {
@@ -60,26 +57,5 @@ func TestExamplesClusterYAMLValidates(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("校验摘要缺少 %q：\n%s", want, out)
 		}
-	}
-}
-
-func executeRoot(t *testing.T, args ...string) (string, error) {
-	t.Helper()
-	root := cli.NewRootCmd()
-	// 测试以普通用户运行：去掉命令树上的 root 标记，守卫本身由 options 包的单测覆盖。
-	stripRootCheck(root)
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetIn(strings.NewReader(""))
-	root.SetArgs(args)
-	err := root.Execute()
-	return out.String(), err
-}
-
-func stripRootCheck(cmd *cobra.Command) {
-	delete(cmd.Annotations, options.AnnotationRequiresRoot)
-	for _, child := range cmd.Commands() {
-		stripRootCheck(child)
 	}
 }

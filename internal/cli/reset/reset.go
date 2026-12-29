@@ -71,10 +71,15 @@ func newWithClient(opts *options.GlobalOptions, newClient clusterClientFunc) *co
 			if cluster != nil {
 				paths = cluster.WithDataDirs(paths)
 			}
+			skips := dataDirSkipsFor(cluster, opts)
 			prompt := "Reset this host and delete the files managed by kphase?"
 			if purge {
-				prompt = fmt.Sprintf("Permanently clean this host (binaries/CNI/containerd data/config/services/artifacts)? This will delete %s and %s",
-					paths.Kphase(), containerdDataDirFor(cluster))
+				if skips.Containerd {
+					prompt = fmt.Sprintf("Permanently clean this host (binaries/CNI/config/services/artifacts)? This will delete %s", paths.Kphase())
+				} else {
+					prompt = fmt.Sprintf("Permanently clean this host (binaries/CNI/containerd data/config/services/artifacts)? This will delete %s and %s",
+						paths.Kphase(), containerdDataDirFor(cluster))
+				}
 			}
 			// 提示写 stderr：--output json 的 stdout 不能被 [y/N] 污染。
 			if err := utils.ConfirmOrCancel(cmd.InOrStdin(), cmd.ErrOrStderr(),
@@ -82,14 +87,17 @@ func newWithClient(opts *options.GlobalOptions, newClient clusterClientFunc) *co
 				return err
 			}
 			ro := &kphasereset.Options{
-				Paths:             paths,
-				KeepData:          keepData,
-				KeepHostInit:      keepHostInit,
-				Purge:             purge,
-				ContainerdDataDir: containerdDataDirFor(cluster),
-				KubeRouterEnabled: kubeRouterEnabledFor(cluster),
-				DryRun:            opts.DryRun,
-				Report:            opts.Reporter,
+				Paths:              paths,
+				KeepData:           keepData,
+				KeepHostInit:       keepHostInit,
+				Purge:              purge,
+				ContainerdDataDir:  containerdDataDirFor(cluster),
+				SkipKubeletData:    skips.Kubelet,
+				SkipEtcdData:       skips.Etcd,
+				SkipContainerdData: skips.Containerd,
+				KubeRouterEnabled:  kubeRouterEnabledFor(cluster),
+				DryRun:             opts.DryRun,
+				Report:             opts.Reporter,
 			}
 			lk, err := opts.LockForWrite()
 			if err != nil {
@@ -123,10 +131,11 @@ func runLeave(cmd *cobra.Command, opts *options.GlobalOptions, keepData, keepHos
 	defer func() { _ = lk.Close() }()
 	lo, err := newLeaveOptions(opts, keepData, keepHostInit, purge, forceLeave, newClient)
 	if err != nil {
+		printLeaveResult(opts, nil, "", err)
 		return err
 	}
 	res, err := kphasereset.Leave(cmd.Context(), lo)
-	printLeaveResult(opts, res, "This node has left the cluster")
+	printLeaveResult(opts, res, "This node has left the cluster", err)
 	return err
 }
 

@@ -202,11 +202,16 @@ func (c *Client) Health(ctx context.Context) ([]MemberHealth, error) {
 	for _, m := range members {
 		byID[m.ID] = m
 	}
+	return c.probeEndpoints(ctx, byID), nil
+}
+
+// probeEndpoints 探测配置里的每个 endpoint（Health 与法定人数校验共用）。
+func (c *Client) probeEndpoints(ctx context.Context, byID map[uint64]Member) []MemberHealth {
 	out := make([]MemberHealth, 0, len(c.cfg.Endpoints))
 	for _, endpoint := range c.cfg.Endpoints {
 		out = append(out, c.probeEndpoint(ctx, endpoint, byID))
 	}
-	return out, nil
+	return out
 }
 
 // probeEndpoint 探测一个 endpoint 并聚合出健康结论（Health 的循环体）。
@@ -471,22 +476,37 @@ func (c *Client) checkRemoval(ctx context.Context, members []Member, target Memb
 }
 
 // healthByMember 返回成员 ID → 是否健康（依据配置里的 endpoints）。
+// 健康判定复用 probeEndpoint：Status 只说明进程还能应答，必须再做一次线性
+// 一致读，确认该成员仍能参与法定人数。checkRemoval 用这里的结论做移除闸门，
+// 不能只看 Status，否则一个与 leader 失联的成员会被算作健康投票者。
 // 只统计配置范围内的 endpoint：不在配置里的成员无法探测，按“不健康”处理，
 // 这样校验会偏保守（宁可拒绝，也不要移除后失去法定人数）。
 func (c *Client) healthByMember(ctx context.Context) (map[uint64]bool, error) {
+	members, err := c.Members(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[uint64]Member{}
+	for _, m := range members {
+		byID[m.ID] = m
+	}
 	out := map[uint64]bool{}
 	reachable := 0
 	var lastErr error
-	for _, endpoint := range c.cfg.Endpoints {
-		st, err := c.Status(ctx, endpoint)
-		if err != nil {
-			lastErr = err
+	for _, h := range c.probeEndpoints(ctx, byID) {
+		if h.Status == nil {
+			if h.Error != "" {
+				lastErr = errors.New(h.Error)
+			}
 			continue
 		}
 		reachable++
-		out[st.MemberID] = st.Healthy
+		out[h.MemberID] = h.Healthy
 	}
 	if reachable == 0 {
+		if lastErr == nil {
+			lastErr = errors.New("no endpoint returned a status response")
+		}
 		return nil, fmt.Errorf("cannot reach any etcd endpoint (%v): %w; cannot safely change membership while the cluster is unreachable", c.cfg.Endpoints, lastErr)
 	}
 	return out, nil

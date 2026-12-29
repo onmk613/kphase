@@ -14,6 +14,8 @@ func validateAddons(res *ValidationResult, c *Cluster, spec *field.Path) {
 	// 或 Corefile 的结构字符（"{"、"}"、"# 注释"）会让区块解析失败，CoreDNS
 	// 起不来；错误要到 addon phase 等待 Pod 就绪时才暴露。
 	p := spec.Child("coredns")
+	validateVersionOverride(res, p.Child("version"), c.Addons.CoreDNS.Version)
+	validateImageReference(res, p.Child("image"), c.Addons.CoreDNS.Image)
 	for i, entry := range c.Addons.CoreDNS.Upstream {
 		// upstream 是单个 forward 目标（文件路径或 IP[:port]），多项之间由
 		// 渲染时用空格连接，条目内部不能再有空白。

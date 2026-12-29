@@ -8,6 +8,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"time"
 
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
@@ -116,10 +117,10 @@ func apiServerSANs(c *phase.Context) ([]string, []net.IP) {
 	spec := c.Cluster
 	apiDNS := []string{
 		"kubernetes", "kubernetes.default", "kubernetes.default.svc",
-		"kubernetes.default.svc." + spec.Network.DNSDomain,
+		"kubernetes.default.svc." + spec.Cluster.Network.DNSDomain,
 	}
 	var apiIPs []string
-	if ip, err := clusterconfig.FirstUsableServiceIP(spec.Network.ServiceCIDR, 1); err == nil {
+	if ip, err := clusterconfig.FirstUsableServiceIP(spec.Cluster.Network.ServiceCIDR, 1); err == nil {
 		apiIPs = append(apiIPs, ip)
 	}
 	apiIPs = append(apiIPs, "127.0.0.1")
@@ -180,7 +181,7 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 	}
 	for _, t := range targets {
 		certPath, keyPath := t.leaf.Paths(c.Paths)
-		if !pki.CertificateExists(certPath, keyPath) {
+		if pki.CertificateNeedsRenewal(certPath, keyPath, issuers[t.leaf.CA], t.cfg.Validity, constants.DefaultCertWarnBefore, time.Now()) {
 			return false, nil
 		}
 		// 读取/解析失败必须上抛而不是当作"未完成"：本地文件损坏不会自愈，
@@ -294,13 +295,13 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) 
 		if ca, ok := kas[t.leaf.CA]; ok {
 			issuer = ca.Cert
 		}
-		if pki.CertificateExists(certPath, keyPath) {
+		if !pki.CertificateNeedsRenewal(certPath, keyPath, issuer, t.cfg.Validity, constants.DefaultCertWarnBefore, time.Now()) {
 			// 证书“有效”不等于“仍是期望的身份”：SAN/CN/O/EKU 变化、或 CA 被替换
 			// （旧 CA 签发的证书）都必须重签，否则新增 externalEndpoint/certSAN 或
 			// join --replace-pki 之后 apiserver 会继续出示旧证书。
 			matches, matchErr := pki.CertificateMatchesConfig(certPath, t.cfg, issuer)
 			if matchErr == nil && matches {
-				// CertificateExists 已经判过续期窗口，这里不重复读盘校验到期。
+				// CertificateNeedsRenewal 已经判过续期窗口与 CA 到期上限。
 				report.Debugf("certificate %s exists, is valid, was issued by the current CA, and matches the expected SANs; skipping", certPath)
 				continue
 			}

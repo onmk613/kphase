@@ -47,7 +47,7 @@ func (p *Phase) client(c *phase.Context) (kubeletpkg.NodeClient, error) {
 	// 纯 master 持有 admin.conf，具备审批权限：审批全集群积压的 serving CSR。
 	nc.Node = ""
 	if c.Cluster != nil {
-		nc.ServiceCIDR = c.Cluster.Network.ServiceCIDR
+		nc.ServiceCIDR = c.Cluster.Cluster.Network.ServiceCIDR
 	}
 	return nc, nil
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/controlplane"
 	kubeletpkg "github.com/onmk613/kphase/internal/kubelet"
+	"github.com/onmk613/kphase/internal/kubelet/kubeletfake"
 	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/profile"
 	"github.com/onmk613/kphase/internal/render"
@@ -92,8 +93,8 @@ type harness struct {
 	phase  *Phase
 	pc     *phase.Context
 	spec   *render.Spec
-	svc    *MemoryServiceManager
-	node   *FakeNodeClient
+	svc    *kubeletfake.MemoryServiceManager
+	node   *kubeletfake.FakeNodeClient
 	inst   *kubeletpkg.BinaryInstaller
 	clock  *fakeClock
 	report *testReporter
@@ -145,8 +146,8 @@ func newHarness(t *testing.T, node string, withArtifact bool) *harness {
 		}
 	}
 	inst := &kubeletpkg.BinaryInstaller{Paths: paths, Release: b.Release, BOM: b}
-	svc := NewMemoryServiceManager()
-	nc := &FakeNodeClient{Ready: map[string]bool{node: true}}
+	svc := kubeletfake.NewMemoryServiceManager()
+	nc := &kubeletfake.FakeNodeClient{Ready: map[string]bool{node: true}}
 	clock := newFakeClock()
 	p := &Phase{
 		ServiceManager: svc,
@@ -531,7 +532,7 @@ func TestRunApprovesPendingServingCSRs(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.node.Pending = 2
-	h.node.ApproveResult = ApproveResult{
+	h.node.ApproveResult = kubeletfake.ApproveResult{
 		Approved: 1,
 		Rejected: []string{"csr-odd（system:node:w9）：DNS SAN \"evil\" 不属于节点 w9"},
 	}

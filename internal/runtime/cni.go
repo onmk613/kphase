@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/onmk613/kphase/internal/artifact"
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
@@ -35,14 +36,14 @@ func installCNIPlugins(opts Options) error {
 			strings.Join(missing, ", "), len(names))
 	}
 	for _, name := range names {
-		src, err := locateBinary(opts.artifactDir(), Binary{
+		ref, err := locateBinary(opts.artifactDir(), Binary{
 			Name: name, Component: "cni-plugins", Category: bom.CategoryCNI,
 			Version: opts.BOM.ComponentVersion("cni-plugins"),
 		})
 		if err != nil {
 			return fmt.Errorf("failed to validate CNI plugin %s: %w", name, err)
 		}
-		if _, err := copyExecutable(src, filepath.Join(cniBin, name)); err != nil {
+		if _, err := bininstall.Install(ref, filepath.Join(cniBin, name)); err != nil {
 			return fmt.Errorf("failed to install CNI plugin %s: %w", name, err)
 		}
 	}

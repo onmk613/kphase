@@ -18,9 +18,18 @@ import (
 
 // fakeReader 按 endpoint 返回预置的 ConfigMap。
 type fakeReader struct {
-	byServer map[string]*corev1.ConfigMap
-	errs     map[string]error
-	calls    []string
+	byServer         map[string]*corev1.ConfigMap
+	errs             map[string]error
+	verifiedByServer map[string]*corev1.ConfigMap
+	verifiedErrs     map[string]error
+	calls            []string
+	verifiedCalls    []verifiedCall
+}
+
+type verifiedCall struct {
+	server string
+	ca     []byte
+	token  bootstrap.Token
 }
 
 func (f *fakeReader) ClusterInfo(_ context.Context, server string) (*corev1.ConfigMap, error) {
@@ -28,6 +37,21 @@ func (f *fakeReader) ClusterInfo(_ context.Context, server string) (*corev1.Conf
 	if err := f.errs[server]; err != nil {
 		return nil, err
 	}
+	if cm, ok := f.byServer[server]; ok {
+		return cm, nil
+	}
+	return nil, errors.New("connection refused")
+}
+
+func (f *fakeReader) ClusterInfoAuthenticated(_ context.Context, server string, ca []byte, token bootstrap.Token) (*corev1.ConfigMap, error) {
+	f.verifiedCalls = append(f.verifiedCalls, verifiedCall{server: server, ca: append([]byte(nil), ca...), token: token})
+	if err := f.verifiedErrs[server]; err != nil {
+		return nil, err
+	}
+	if cm, ok := f.verifiedByServer[server]; ok {
+		return cm, nil
+	}
+	// 默认用同一份 map 模拟“首跳与认证复读内容一致”，方便与旧测试兼容。
 	if cm, ok := f.byServer[server]; ok {
 		return cm, nil
 	}
@@ -113,6 +137,12 @@ func TestProbeVerifiesSignatureAndIdentity(t *testing.T) {
 	}
 	if len(info.CA) == 0 {
 		t.Fatal("CA 应为空")
+	}
+	if len(reader.verifiedCalls) != 1 {
+		t.Fatalf("验签后应通过 CA 验证的认证通道复读一次，实际 %v", reader.verifiedCalls)
+	}
+	if got := reader.verifiedCalls[0]; got.server != "https://10.0.0.1:6443" || string(got.ca) != string(ca) || got.token != token {
+		t.Fatalf("认证复读的参数不正确: %+v", got)
 	}
 }
 
@@ -204,6 +234,126 @@ func TestProbeHonoursCACertPins(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("正确的 pin 应通过: %v", err)
 	}
+}
+
+// TestProbeTamperedFirstHopDigestDoesNotBypassConfigGate 固定配置漂移闸门
+// 的数据来源：首跳的摘要不在任何 JWS 覆盖范围内，中间人保留合法 JWS 后可以
+// 随意改写；只有 CA 已验证的认证复读返回的摘要才能进入 Info。
+func TestProbeTamperedFirstHopDigestDoesNotBypassConfigGate(t *testing.T) {
+	token, _ := bootstrap.NewToken()
+	ca := testCA(t)
+	first := clusterInfo(t, token, ca, "cid-1")
+	first.Data[SharedConfigDigestKey] = "tampered-shared"
+	first.Data[MasterConfigDigestKey] = "tampered-master"
+	verified := clusterInfo(t, token, ca, "cid-1")
+	verified.Data[SharedConfigDigestKey] = "trusted-shared"
+	verified.Data[MasterConfigDigestKey] = "trusted-master"
+
+	reader := &fakeReader{
+		byServer:         map[string]*corev1.ConfigMap{"https://10.0.0.1:6443": first},
+		verifiedByServer: map[string]*corev1.ConfigMap{"https://10.0.0.1:6443": verified},
+	}
+	info, err := Probe(context.Background(), Options{
+		Endpoints: []string{"10.0.0.1"}, Token: token, Reader: reader,
+	})
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if info.SharedConfigDigest != "trusted-shared" || info.MasterConfigDigest != "trusted-master" {
+		t.Fatalf("Info 采用了未经认证的首跳摘要: shared=%q master=%q", info.SharedConfigDigest, info.MasterConfigDigest)
+	}
+	if len(reader.verifiedCalls) != 1 || reader.verifiedCalls[0].token != token {
+		t.Fatalf("应使用同一 token 在 CA 验证的通道上复读: %+v", reader.verifiedCalls)
+	}
+}
+
+// TestProbeDigestUpdateKeepsExistingTokenUsable 确认摘要变化不依赖重新签发
+// token：JWS 只覆盖 kubeconfig 与 clusterID，认证复读会取到新的摘要，而同一
+// 个 token 仍然有效，不需要新增签名生命周期。
+func TestProbeDigestUpdateKeepsExistingTokenUsable(t *testing.T) {
+	token, _ := bootstrap.NewToken()
+	ca := testCA(t)
+	first := clusterInfo(t, token, ca, "cid-1")
+	first.Data[SharedConfigDigestKey] = "old-shared"
+	first.Data[MasterConfigDigestKey] = "old-master"
+	verified := clusterInfo(t, token, ca, "cid-1")
+	verified.Data[SharedConfigDigestKey] = "new-shared"
+	verified.Data[MasterConfigDigestKey] = "new-master"
+
+	reader := &fakeReader{
+		byServer:         map[string]*corev1.ConfigMap{"https://10.0.0.1:6443": first},
+		verifiedByServer: map[string]*corev1.ConfigMap{"https://10.0.0.1:6443": verified},
+	}
+	info, err := Probe(context.Background(), Options{
+		Endpoints: []string{"10.0.0.1"}, Token: token, Reader: reader,
+	})
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if info.SharedConfigDigest != "new-shared" || info.MasterConfigDigest != "new-master" {
+		t.Fatalf("摘要变化后应返回新摘要: shared=%q master=%q", info.SharedConfigDigest, info.MasterConfigDigest)
+	}
+}
+
+// TestProbeFailsWhenAuthenticatedReadFails 确认认证通道失败时绝不会回退到
+// 未认证首跳的摘要。
+func TestProbeFailsWhenAuthenticatedReadFails(t *testing.T) {
+	token, _ := bootstrap.NewToken()
+	ca := testCA(t)
+	reader := &fakeReader{
+		byServer:     map[string]*corev1.ConfigMap{"https://10.0.0.1:6443": clusterInfo(t, token, ca, "cid-1")},
+		verifiedErrs: map[string]error{"https://10.0.0.1:6443": errors.New("authenticated read denied")},
+	}
+	info, err := Probe(context.Background(), Options{
+		Endpoints: []string{"10.0.0.1"}, Token: token, Reader: reader,
+	})
+	if err == nil || info != nil {
+		t.Fatalf("认证复读失败时必须拒绝整个端点: info=%+v err=%v", info, err)
+	}
+	if errors.Is(err, ErrUnreachable) {
+		t.Fatalf("认证失败是确定性错误，不能当成集群未就绪: %v", err)
+	}
+}
+
+// TestProbeRejectsIdentityChangedOnAuthenticatedRead 确认已认证通道不能把首跳
+// 已由 JWS 确认的集群身份换成另一个。
+func TestProbeRejectsIdentityChangedOnAuthenticatedRead(t *testing.T) {
+	token, _ := bootstrap.NewToken()
+	ca := testCA(t)
+	reader := &fakeReader{
+		byServer:         map[string]*corev1.ConfigMap{"https://10.0.0.1:6443": clusterInfo(t, token, ca, "cid-1")},
+		verifiedByServer: map[string]*corev1.ConfigMap{"https://10.0.0.1:6443": clusterInfo(t, token, ca, "cid-2")},
+	}
+	if _, err := Probe(context.Background(), Options{
+		Endpoints: []string{"10.0.0.1"}, Token: token, Reader: reader,
+	}); err == nil {
+		t.Fatal("认证复读返回不同 clusterID 时必须拒绝")
+	}
+}
+
+// TestProbeRejectsReaderWithoutAuthenticatedRead 确认自定义 reader 不能只提供
+// 未认证首跳而绕过摘要来源要求。
+func TestProbeRejectsReaderWithoutAuthenticatedRead(t *testing.T) {
+	token, _ := bootstrap.NewToken()
+	reader := &anonymousOnlyReader{cm: clusterInfo(t, token, testCA(t), "cid-1")}
+	if _, err := Probe(context.Background(), Options{
+		Endpoints: []string{"10.0.0.1"}, Token: token, Reader: reader,
+	}); err == nil || !strings.Contains(err.Error(), "authenticated") {
+		t.Fatalf("不支持认证复读的 reader 必须被拒绝: %v", err)
+	}
+	if len(reader.calls) != 0 {
+		t.Fatalf("拒绝发生在首跳之前，不应发起未认证读取: %v", reader.calls)
+	}
+}
+
+type anonymousOnlyReader struct {
+	cm    *corev1.ConfigMap
+	calls []string
+}
+
+func (r *anonymousOnlyReader) ClusterInfo(_ context.Context, server string) (*corev1.ConfigMap, error) {
+	r.calls = append(r.calls, server)
+	return r.cm, nil
 }
 
 func TestProbeWithoutTokenFails(t *testing.T) {

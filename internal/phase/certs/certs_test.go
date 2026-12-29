@@ -67,7 +67,7 @@ func TestRunCreatesFullPKI(t *testing.T) {
 		t.Fatalf("apiserver CN = %s", cert.Subject.CommonName)
 	}
 	wantDNS := []string{
-		"kubernetes.default.svc." + cluster.Network.DNSDomain,
+		"kubernetes.default.svc." + cluster.Cluster.Network.DNSDomain,
 		"m1", "api.internal.example.com", "k8s.example.com",
 	}
 	for _, dns := range wantDNS {

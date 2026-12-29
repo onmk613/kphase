@@ -4,12 +4,14 @@ import (
 	"testing"
 
 	"github.com/onmk613/kphase/internal/bom"
+	"github.com/onmk613/kphase/internal/cli"
+	"github.com/onmk613/kphase/internal/cli/clitest"
 	"github.com/onmk613/kphase/internal/jsonx"
 )
 
 // TestVersionJSONComponents 检查 JSON 输出仍携带完整的组件版本对象。
 func TestVersionJSONComponents(t *testing.T) {
-	out, err := executeRoot(t, "version", "--output", "json")
+	out, err := clitest.ExecuteRoot(t, cli.NewRootCmd, "version", "--output", "json")
 	if err != nil {
 		t.Fatalf("version --output json: %v\n%s", err, out)
 	}

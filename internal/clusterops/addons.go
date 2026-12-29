@@ -393,8 +393,8 @@ func All(cfg *clusterconfig.Cluster, images map[string]string) ([]CoreDNS, error
 			replicas = *cfg.Addons.CoreDNS.Replicas
 		}
 		coreDNS := CoreDNS{
-			ClusterDNS: cfg.Network.ClusterDNS,
-			Domain:     cfg.Network.DNSDomain,
+			ClusterDNS: cfg.Cluster.Network.ClusterDNS,
+			Domain:     cfg.Cluster.Network.DNSDomain,
 			Replicas:   replicas,
 			Upstream:   cfg.Addons.CoreDNS.Upstream,
 			Hosts:      cfg.Addons.CoreDNS.Hosts,
@@ -420,8 +420,8 @@ func Disabled(cfg *clusterconfig.Cluster) []CoreDNS {
 			replicas = *cfg.Addons.CoreDNS.Replicas
 		}
 		out = append(out, CoreDNS{
-			ClusterDNS: cfg.Network.ClusterDNS,
-			Domain:     cfg.Network.DNSDomain,
+			ClusterDNS: cfg.Cluster.Network.ClusterDNS,
+			Domain:     cfg.Cluster.Network.DNSDomain,
 			Replicas:   replicas,
 			Upstream:   cfg.Addons.CoreDNS.Upstream,
 			Hosts:      cfg.Addons.CoreDNS.Hosts,

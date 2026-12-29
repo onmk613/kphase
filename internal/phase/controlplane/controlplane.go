@@ -106,8 +106,8 @@ func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane
 	// 文件丢失后 apiserver 下次重启会起不来，而 unit/健康检查都还是正常的。
 	if c.IsMaster() {
 		enc := c.Paths.EncryptionConfig() + "/" + constants.EncryptionConfigName
-		if !fsutil.FileExists(enc) {
-			c.Reporter().Debugf("encryption config is missing: %s", enc)
+		if err := encryption.ValidateConfig(enc); err != nil {
+			c.Reporter().Debugf("encryption config is missing or unusable: %v; rerun required", err)
 			return false, nil
 		}
 	}

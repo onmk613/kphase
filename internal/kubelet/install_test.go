@@ -325,3 +325,23 @@ func TestInstallReplacesSymlink(t *testing.T) {
 		t.Fatalf("权限 = %04o", info.Mode().Perm())
 	}
 }
+
+// TestInstallRejectsCorruptMeta 固定损坏的 meta 不能静默退化成不校验摘要：
+// Install 报可操作的清单损坏错误，Verify 返回 false 而不是 error。
+func TestInstallRejectsCorruptMeta(t *testing.T) {
+	paths := constants.Paths{Root: t.TempDir()}
+	release := bom.MustLoad().Release
+	artifactFixture(t, paths, release, "bin/k8s/kubelet", "kubelet-binary")
+	if err := os.WriteFile(filepath.Join(paths.ArtifactDir(release), artifact.MetaName), []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst := &BinaryInstaller{Paths: paths, Release: release}
+	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err == nil {
+		t.Fatal("损坏的 meta 必须 fail-closed")
+	} else if !strings.Contains(err.Error(), "manifest") || !strings.Contains(err.Error(), "Re-import") {
+		t.Fatalf("错误应说明清单损坏与修复动作: %v", err)
+	}
+	if ok, err := inst.Verify(context.Background(), constants.ComponentKubelet); ok || err != nil {
+		t.Fatalf("损坏的 meta 时 Verify = %v, %v, want false, nil", ok, err)
+	}
+}

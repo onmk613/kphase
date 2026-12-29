@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,13 +36,15 @@ func clusterInfoConfigMap(opts Options) (*corev1.ConfigMap, error) {
 		return nil, err
 	}
 
-	// cluster-info 发布加入方需要的信任起点（kubeconfig）。
-	// clusterID 由 init 节点写入（不带签名）；每个令牌的 kubeconfig JWS 和
-	// 集群身份 JWS 由 kphase token create 在签发时一起写入。没有令牌时
-	// 不会有人用未签名的 clusterID 做校验，因此 init 阶段写它是安全的。
+	// cluster-info 发布加入方需要的信任起点（kubeconfig）和不可变的集群身份。
+	// clusterID 不是 token JWS 的覆盖对象：它由 discovery 的 clusterID JWS
+	// 校验。每个令牌的 kubeconfig JWS 与 clusterID JWS 由 kphase token create
+	// 在签发时一起写入；repair 必须把 clusterID 纳入 desired，才能在它被
+	// 误删后恢复，同时不能把另一个身份覆盖成本机 node.yaml 的值
+	// （ResourceSet 的校验会先拒绝）。
 	data := map[string]string{"kubeconfig": string(blob)}
-	if opts.PublishClusterID && opts.ClusterID != "" {
-		data[discovery.ClusterIDKey] = opts.ClusterID
+	if id := strings.TrimSpace(opts.ClusterID); id != "" {
+		data[discovery.ClusterIDKey] = id
 	}
 	if opts.Cluster != nil {
 		shared, err := clusterconfig.SharedConfigDigest(opts.Cluster)

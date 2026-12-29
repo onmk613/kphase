@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/onmk613/kphase/internal/cli/clitest"
 )
 
 // TestEveryCommandHelpRenders 遍历整棵命令树并运行 `--help`。
@@ -31,7 +33,7 @@ func TestEveryCommandHelpRenders(t *testing.T) {
 	}
 	for _, path := range paths {
 		args := append(append([]string(nil), path...), "--help")
-		out, err := executeRoot(t, args...)
+		out, err := clitest.ExecuteRoot(t, NewRootCmd, args...)
 		if err != nil {
 			t.Errorf("kphase %s: %v\n%s", strings.Join(args, " "), err, out)
 			continue
@@ -57,7 +59,7 @@ func TestCriticalFlagsAreRegistered(t *testing.T) {
 		{"cert renew", []string{"--cert", "--all", "--assume-yes", "--dry-run"}},
 	}
 	for _, tc := range cases {
-		out, err := executeRoot(t, append(strings.Fields(tc.path), "--help")...)
+		out, err := clitest.ExecuteRoot(t, NewRootCmd, append(strings.Fields(tc.path), "--help")...)
 		if err != nil {
 			t.Fatalf("kphase %s --help: %v\n%s", tc.path, err, out)
 		}

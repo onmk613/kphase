@@ -40,6 +40,11 @@ type LeaveOptions struct {
 	Purge bool
 	// ContainerdDataDir 是 --purge 时要删除的 containerd 数据目录。
 	ContainerdDataDir string
+	// SkipKubeletData / SkipEtcdData / SkipContainerdData 原样传给本机 reset：
+	// 本机安装角色或 etcd 模式不会使用对应目录时，不能把它当成删除目标。
+	SkipKubeletData    bool
+	SkipEtcdData       bool
+	SkipContainerdData bool
 	// KubeRouterEnabled 原样传给本机 reset；只清理 kube-router 启用时 kphase
 	// 自管的 CNI 文件。
 	KubeRouterEnabled *bool
@@ -76,16 +81,26 @@ type LeaveResult struct {
 }
 
 // Leave 让本节点退出集群。
-// 顺序与 doc.go 一致：cordon → etcd 成员前置检查（法定人数）→ 停 kubelet
+// 顺序：etcd 成员前置检查（法定人数）→ cordon → 停 kubelet
 // → 删除 Node 对象 → 提示从 cluster.yaml 删除节点条目 → etcd 成员移除 → 本机 reset。
-// etcd 的只读检查放在停 kubelet 之前：法定人数不足时在这里失败，节点仍留在集群里
-// 正常工作；停了 kubelet 再失败会让一个"半退出"的节点留在集群里。
+// etcd 的只读检查放在所有会改变状态的步骤之前（包括 cordon）：法定人数不足时
+// 在这里失败，节点仍留在集群里并保持可调度、正常工作；先 cordon 再失败会把
+// 一个不再接新负载的节点留在集群里。
 func Leave(ctx context.Context, opts *LeaveOptions) (*LeaveResult, error) {
 	o, err := opts.withDefaults()
 	if err != nil {
 		return nil, err
 	}
 	res := &LeaveResult{NodeName: o.NodeName}
+
+	// etcd 成员前置检查（成员存在性、法定人数）：只读，失败时什么都没改。
+	var member *etcd.Member
+	if o.RemoveEtcdMember && !o.DryRun {
+		member, err = checkEtcdRemovable(ctx, o, res)
+		if err != nil {
+			return res, err
+		}
+	}
 
 	// cordon；驱逐由运维在执行前用 kubectl drain 完成。
 	if o.DryRun {
@@ -99,15 +114,6 @@ func Leave(ctx context.Context, opts *LeaveOptions) (*LeaveResult, error) {
 	} else {
 		o.Report.Infof("marked node %s unschedulable", o.NodeName)
 		warnPodsOnNode(ctx, o, o.NodeName)
-	}
-
-	// etcd 成员前置检查（成员存在性、法定人数）：只读，失败时什么都没改。
-	var member *etcd.Member
-	if o.RemoveEtcdMember && !o.DryRun {
-		member, err = checkEtcdRemovable(ctx, o, res)
-		if err != nil {
-			return res, err
-		}
 	}
 
 	// 先停 kubelet，避免删除 Node 后 kubelet 立刻重新注册；随后
@@ -261,14 +267,17 @@ func localNodeName(paths constants.Paths) (string, error) {
 // LeaveOptions 保持平铺的公开字段（cli/reset 以字面量构造），因此不嵌入 reset.Options。
 func (o *LeaveOptions) resetOptions() *Options {
 	return &Options{
-		Paths:             o.Paths,
-		KeepData:          o.KeepData,
-		KeepHostInit:      o.KeepHostInit,
-		Purge:             o.Purge,
-		ContainerdDataDir: o.ContainerdDataDir,
-		KubeRouterEnabled: o.KubeRouterEnabled,
-		DryRun:            o.DryRun,
-		Report:            o.Report,
+		Paths:              o.Paths,
+		KeepData:           o.KeepData,
+		KeepHostInit:       o.KeepHostInit,
+		Purge:              o.Purge,
+		ContainerdDataDir:  o.ContainerdDataDir,
+		SkipKubeletData:    o.SkipKubeletData,
+		SkipEtcdData:       o.SkipEtcdData,
+		SkipContainerdData: o.SkipContainerdData,
+		KubeRouterEnabled:  o.KubeRouterEnabled,
+		DryRun:             o.DryRun,
+		Report:             o.Report,
 	}
 }
 
