@@ -136,7 +136,9 @@ type CommandRunner = execx.Runner
 // 唯一的等待实现在 internal/util/waitx；这里只负责把最后一次探测错误与
 // 组件名拼成面向运维的文案。
 func waitHealthy(ctx context.Context, opts Options, component Component, h HealthCheck) error {
-	if opts.Health == nil {
+	if opts.Health == nil || h.Address == "" {
+		// 没有定义健康端点的组件（例如 kube-vip）只确认 systemd restart 成功，
+		// 不能拿空地址拼出无效 URL 后一直等到超时。
 		return nil
 	}
 	var lastErr error

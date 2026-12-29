@@ -7,16 +7,15 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes/fake"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	networkphase "github.com/onmk613/kphase/internal/phase/network"
 )
 
-// TestNetworkSwitchPluginRemovesStaleObjects：plugin kube-router -> none
+// TestDisablingKubeRouterRemovesStaleObjects：kubeRouter.enabled=true -> false
 // 时必须删除旧 DaemonSet 等集群对象。
-func TestNetworkSwitchPluginRemovesStaleObjects(t *testing.T) {
+func TestDisablingKubeRouterRemovesStaleObjects(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset()
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	c := testPhaseContext(t, clusterDoc(true), "m1")
 	p := &networkphase.Phase{Client: client}
 	if err := p.Run(ctx, c); err != nil {
 		t.Fatalf("Run kube-router: %v", err)
@@ -25,11 +24,11 @@ func TestNetworkSwitchPluginRemovesStaleObjects(t *testing.T) {
 		t.Fatalf("kube-router DaemonSet 未创建：%v", err)
 	}
 
-	c2 := testPhaseContext(t, clusterDoc(clusterconfig.PluginNone), "m1")
-	c2.Paths = c.Paths // 同一个测试根：模拟同一台节点切换 plugin
+	c2 := testPhaseContext(t, clusterDoc(false), "m1")
+	c2.Paths = c.Paths // 同一个测试根：模拟同一台节点关闭 kube-router
 	p2 := &networkphase.Phase{Client: client}
 	if err := p2.Run(ctx, c2); err != nil {
-		t.Fatalf("Run plugin=none: %v", err)
+		t.Fatalf("Run with kube-router disabled: %v", err)
 	}
 	if _, err := client.AppsV1().DaemonSets("kube-system").Get(ctx, "kube-router", metaGet); !apierrors.IsNotFound(err) {
 		t.Fatalf("旧 kube-router DaemonSet 应被删除，err=%v", err)
@@ -41,16 +40,16 @@ func TestNetworkSwitchPluginRemovesStaleObjects(t *testing.T) {
 func TestStaleObjectsDeletedWorkloadsBeforeRBAC(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset()
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	c := testPhaseContext(t, clusterDoc(true), "m1")
 	p := &networkphase.Phase{Client: client}
 	if err := p.Run(ctx, c); err != nil {
 		t.Fatalf("Run kube-router: %v", err)
 	}
-	// 切到 plugin=none 且关闭 kube-proxy：所有网络对象都变成遗留。
-	c.Cluster.Network.Plugin = clusterconfig.PluginNone
-	c.Cluster.Network.KubeProxy.Enabled = func() *bool { b := false; return &b }()
+	// 关闭 kube-router 与 kube-proxy：所有网络对象都变成遗留。
+	c.Cluster.Network.KubeRouter.Enabled = new(false)
+	c.Cluster.Network.KubeProxy.Enabled = new(false)
 	if err := p.Run(ctx, c); err != nil {
-		t.Fatalf("Run plugin=none: %v", err)
+		t.Fatalf("Run with kube-router/kube-proxy disabled: %v", err)
 	}
 	var order []string
 	for _, a := range client.Actions() {

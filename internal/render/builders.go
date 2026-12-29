@@ -6,6 +6,7 @@ import (
 
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/profile"
+	"github.com/onmk613/kphase/internal/systemd"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
 
@@ -39,6 +40,10 @@ func DefaultBuilders() []Builder {
 			return c.Host != nil && c.Host.IsWorker()
 		}, RenderFn: renderRuntime},
 		BuilderFunc{N: "control-plane", AppliesFn: func(c *Context) bool { return c.IsMaster() }, RenderFn: renderControlPlane},
+		// kube-vip 是控制面 VIP 提供者：仅显式启用 kubeVip.enabled 的 master 渲染。
+		BuilderFunc{N: constants.ComponentKubeVIP, AppliesFn: func(c *Context) bool {
+			return c.IsMaster() && c.Cluster != nil && c.Cluster.ControlPlane.KubeVIPEnabled()
+		}, RenderFn: renderKubeVIP},
 		// etcd 以 systemd unit 运行，由 etcd-member builder 渲染：
 		// stacked 形态是 master 上的 etcd.service；external 由用户管理，不渲染。
 		BuilderFunc{N: "etcd-member", AppliesFn: RunsEtcd, RenderFn: renderEtcdMemberBuilder},
@@ -178,7 +183,7 @@ func renderRuntime(c *Context, spec *Spec) error {
 }
 
 // SystemdUnit 是一个最小化的 systemd unit 渲染器。
-// 放在渲染包里，保证 binary 模式的单元文件与静态 Pod 清单使用同一份 FlagsData。
+// 放在渲染包里，保证所有 systemd 单元使用同一份 FlagsData。
 type SystemdUnit struct {
 	Name             string
 	Description      string
@@ -195,36 +200,11 @@ type SystemdUnit struct {
 	Type string
 }
 
-// execStartEscaper 把一个 argv 元素转义成 systemd ExecStart 的双引号字面量。
-//
-// 为什么必须转义：systemd 解析 ExecStart 时会对未加引号的 token 做两类展开，
-// 任何一类都会悄悄改变参数值或让整个 unit 加载失败——
-//   - `$VAR` / `${VAR}` 是环境变量展开：值里出现 "$"（例如 kube-proxy 风格的
-//     "$(NODE_NAME)"、extraArgs 里带的密码）会被替换成服务进程的环境，变成空串
-//     或完全不同的东西；systemd 用 "$$" 表示字面量 "$"。
-//   - `%n`、`%i`、`%H` 等是 unit 说明符（specifier）：会被展开成 unit 名、主机名等；
-//     落单的 "%" 则让 systemd 报 "Invalid escape sequence"，unit 直接加载失败。
-//     systemd 用 "%%" 表示字面量 "%"。
-//
-// 另外 systemd 只认双引号，单引号不是 quoting 字符：一个落单的 "'" 会让 unit
-// 解析失败，所以不能靠单引号"包裹"参数。
-//
-// 做法是给每个 token 都套上双引号，并在套引号前转义反斜杠、双引号、"$"、"%"。
-// systemd 对带引号的 token 会去引号并处理转义，组件拿到的 argv 与渲染时的值
-// 逐字节一致。第一个 token（二进制路径）同样处理：路径里出现 "$"/"%" 的可能
-// 性很小，但统一处理比留一个例外更安全。
-var execStartEscaper = strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "$", "$$", "%", "%%")
-
-// quoteExecArg 输出 systemd ExecStart 里一个带双引号的参数字面量（见 execStartEscaper）。
-func quoteExecArg(arg string) string {
-	return `"` + execStartEscaper.Replace(arg) + `"`
-}
-
 // renderExecStart 把单行 argv 渲染成 systemd 反斜杠续行的多行 ExecStart。
 // 参数值不允许含空白（profile.validateFlagValue），因此按空白切分不会拆坏参数；
 // 续行缩进只为人读，systemd 合并后仍按空白切分 argv。最后一个参数不带反斜杠。
-// 每个 token（含 argv[0]）都经 quoteExecArg 转义并加双引号，防止 "$VAR" 展开、
-// "%n" 说明符与落单的单引号改变参数值或让 unit 加载失败。
+// 每个 token（含 argv[0]）都经 systemd.ExecArg 转义，防止 "$VAR" 展开、"%n"
+// 说明符与引号改变参数值或让 unit 加载失败。
 func renderExecStart(execStart string) string {
 	args := strings.Fields(execStart)
 	if len(args) == 0 {
@@ -237,7 +217,7 @@ func renderExecStart(execStart string) string {
 		} else {
 			b.WriteString(" \\\n    ")
 		}
-		b.WriteString(quoteExecArg(arg))
+		b.WriteString(systemd.ExecArg(arg))
 	}
 	b.WriteString("\n")
 	return b.String()

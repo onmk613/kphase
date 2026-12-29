@@ -83,6 +83,7 @@ func desiredTargets(c *phase.Context) ([]desiredCert, error) {
 		IsMaster: host.IsMaster(),
 		IsWorker: host.IsWorker(),
 		RunsEtcd: runsEtcd(c),
+		KubeVIP:  c.Cluster != nil && c.Cluster.ControlPlane.KubeVIPEnabled(),
 	}
 	var out []desiredCert
 	for _, leaf := range pki.DefaultCatalogue.CertsLeaves(target) {
@@ -103,11 +104,11 @@ func desiredTargets(c *phase.Context) ([]desiredCert, error) {
 //
 // 只断言"本节点真正能服务的名字"：
 //   - 公共：kubernetes 的四个 Service 名、Service IP、127.0.0.1、localhost，
-//     以及 externalEndpoints / certSANs（VIP、DNS、LB 这类集群共享入口）；
+//     以及 controlPlane.endpoint、kubeVip.address 与 certSANs；
 //   - 本机：Host.Name、NodeName、Host.AllAddresses()。
 //
 // 不把其它 master 的名字/地址塞进每台证书：证书只应覆盖持有者实际服务的
-// 端点，m2 的私钥不该顺带冒充 m1。共享入口请显式写 externalEndpoints/certSANs。
+// 端点，m2 的私钥不该顺带冒充 m1。共享入口请显式写 controlPlane.endpoint/kubeVip.address/certSANs。
 // 附带的好处是新增/删除 master 不改变存量 master 的 desired SAN——否则每次
 // 扩容都会让所有 master 的 certs phase 判成漂移、重签并重启 apiserver。
 func apiServerSANs(c *phase.Context) ([]string, []net.IP) {
@@ -129,13 +130,16 @@ func apiServerSANs(c *phase.Context) ([]string, []net.IP) {
 	if nodeName := c.NodeName(); nodeName != "" && (host == nil || nodeName != host.Name) {
 		apiDNS = append(apiDNS, nodeName)
 	}
-	for _, ep := range spec.ControlPlane.ExternalEndpoints {
+	if ep := strings.TrimSpace(spec.ControlPlane.Endpoint); ep != "" {
 		dns, ip := splitEndpoint(ep)
 		if ip != nil {
 			apiIPs = append(apiIPs, ip.String())
-			continue
+		} else {
+			apiDNS = append(apiDNS, dns)
 		}
-		apiDNS = append(apiDNS, dns)
+	}
+	if address, ok := spec.KubeVIPAddress(); ok {
+		apiIPs = append(apiIPs, address)
 	}
 	for _, san := range spec.ControlPlane.CertSANs {
 		if ip := net.ParseIP(strings.TrimSpace(san)); ip != nil {
@@ -541,7 +545,7 @@ func ips(addrs []string) []net.IP {
 		if a == "" {
 			continue
 		}
-		// externalEndpoints 可能带端口。
+		// endpoint 可能带端口。
 		if host, _, err := net.SplitHostPort(a); err == nil {
 			a = host
 		}

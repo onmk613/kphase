@@ -15,7 +15,7 @@ import (
 // 自身条目有意不包含在这里：每台节点可以有自己的一份 cluster.yaml。
 type sharedConfigView struct {
 	MasterHosts       []Host      `json:"masterHosts"`
-	ExternalEndpoints []string    `json:"externalEndpoints"`
+	Endpoint          string      `json:"endpoint"`
 	APIServerPort     int         `json:"apiServerPort"`
 	KubernetesVersion string      `json:"kubernetesVersion"`
 	Network           NetworkSpec `json:"network"`
@@ -29,7 +29,7 @@ type masterConfigView struct {
 }
 
 // SharedConfigDigest 返回所有节点必须一致的共享配置摘要。摘要覆盖完整
-// master host 条目、externalEndpoints、apiServer.port、kubernetesVersion、
+// master host 条目、controlPlane.endpoint、apiServer.port、kubernetesVersion、
 // network.* 与 images.*；node.*、顶层 hooks、worker host 和 clusterID 不参与。
 func SharedConfigDigest(c *Cluster) (string, error) {
 	if c == nil {
@@ -50,7 +50,7 @@ func SharedConfigDigest(c *Cluster) (string, error) {
 	sort.Slice(masters, func(i, j int) bool { return masters[i].Name < masters[j].Name })
 	view := sharedConfigView{
 		MasterHosts:       masters,
-		ExternalEndpoints: append([]string(nil), c.ControlPlane.ExternalEndpoints...),
+		Endpoint:          strings.TrimSpace(c.ControlPlane.Endpoint),
 		APIServerPort:     c.APIServerPort(),
 		KubernetesVersion: strings.TrimSpace(c.KubernetesVersion),
 		Network:           c.Network,

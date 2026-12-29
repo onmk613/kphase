@@ -15,6 +15,7 @@ func joinTestCluster() *clusterconfig.Cluster {
 		{Name: "m1", Address: "10.0.0.11", Roles: []clusterconfig.Role{clusterconfig.RoleMaster}},
 		{Name: "w1", Address: "10.0.0.21", Roles: []clusterconfig.Role{clusterconfig.RoleWorker}},
 	}
+	c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
 	clusterconfig.SetDefaults(c)
 	return c
 }

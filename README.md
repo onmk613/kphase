@@ -4,7 +4,8 @@ kphase 是一个面向 Linux 的 Kubernetes 安装与运维工具：**单二进�
 
 ## 特性
 
-- 单/多 master、本地或外部 etcd、kube-router（自管 CNI 配置）或 `plugin: none`（第三方 CNI）
+- 单/多 master、本地或外部 etcd、kube-router（默认启用，自管 CNI 配置；`network.kubeRouter.enabled: false` 时交给第三方 CNI）
+- 控制面 API 入口支持 kube-vip（宿主机二进制 + systemd，ARP VIP）或用户自备的外部 LB/VIP/DNS
 - 容器运行时固定为 kphase 托管的 containerd（二进制、unit、config.toml、CNI 插件）
 - `init` / `join` / `node repair` / `reset` 等幂等命令，逐台执行
 - `bundle pack` / `list` / `load` / `verify` 离线物料闭环
@@ -31,6 +32,9 @@ sudo bin/kphase token create
 每个节点都要有一份自己的 `cluster.yaml`（共享字段一致，节点本地字段可不同）；
 其他节点先 `bundle load`，准备文件后再执行 `token create` 打印出的 `join` 命令。
 worker 可以在 `cluster.hosts` 中省略自己，join 时用 `--name/--address` 指定或使用默认身份。
+存在纯 worker，或多 master 集群中存在 worker 角色时，必须配置 `controlPlane.endpoint`：可以设置
+`controlPlane.kubeVip.enabled: true` + `kubeVip.address` 启用 kube-vip，也可以指向用户自备的外部 LB/VIP/DNS；
+示例见 [cluster.yaml](cluster.yaml)。
 
 ## 命令一览
 

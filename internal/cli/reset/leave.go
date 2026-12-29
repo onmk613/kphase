@@ -46,7 +46,7 @@ func newLeaveOptions(opts *options.GlobalOptions, keepData, keepHostInit, purge,
 		KeepHostInit:      keepHostInit,
 		Purge:             purge,
 		ContainerdDataDir: containerdDataDirFor(cluster),
-		CNIPlugin:         cniPluginFor(cluster),
+		KubeRouterEnabled: kubeRouterEnabledFor(cluster),
 		StopKubelet: func(ctx context.Context) error {
 			units := systemd.UnitController{Runner: execx.Default(), Report: opts.ReporterOrDiscard()}
 			return units.Stop(ctx, constants.ComponentKubelet+".service")
@@ -108,13 +108,14 @@ func containerdDataDirFor(cluster *clusterconfig.Cluster) string {
 	return "/var/lib/containerd"
 }
 
-// cniPluginFor 返回集群配置声明的 CNI 插件；读不到配置时返回空，由 reset
-// 保守地跳过 CNI 配置清理，绝不按“默认 kube-router”去删第三方 CNI。
-func cniPluginFor(cluster *clusterconfig.Cluster) string {
+// kubeRouterEnabledFor 返回集群配置是否启用 kube-router；读不到配置时返回 nil，
+// 由 reset 保守地跳过 CNI 配置清理。
+func kubeRouterEnabledFor(cluster *clusterconfig.Cluster) *bool {
 	if cluster == nil {
-		return ""
+		return nil
 	}
-	return cluster.Network.Plugin
+	enabled := cluster.KubeRouterEnabled()
+	return &enabled
 }
 
 // printLeaveResult 输出 leave 的摘要。

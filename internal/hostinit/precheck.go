@@ -43,17 +43,6 @@ const (
 	CheckCommands  = "commands"
 )
 
-// 本机监听但不在 constants 里的端口。
-const (
-	// kubeProxyMetricsPort 是 kube-proxy 的 metrics 端口（附录 A；kube-proxy 在所有
-	// 节点上运行，含纯控制面 master）。
-	kubeProxyMetricsPort = 10249
-	// haproxyStatsPort 是 worker 本地代理的统计端口。与 loadbalancer.LocalProxyStatsPort
-	// 和 profile 的 haproxy 模板一致；三处必须保持一致，hostinit 不为此引入
-	// loadbalancer/render 依赖。
-	haproxyStatsPort = 8404
-)
-
 // 预检阈值默认值。
 const (
 	// DefaultMinKernelMajor / DefaultMinKernelMinor 是最低内核版本。
@@ -117,10 +106,10 @@ type portEntry struct {
 }
 
 // portFor 返回该条目在给定配置下的生效端口。
-// kube-apiserver 与本地代理跟随 controlPlane.apiServer.port；其余端口固定。
+// kube-apiserver 跟随 controlPlane.apiServer.port；其余端口固定。
 func (e portEntry) portFor(cfg *clusterconfig.Cluster) int {
 	switch e.spec.Component {
-	case constants.ComponentAPIServer, constants.ComponentLocalProxy:
+	case constants.ComponentAPIServer:
 		return cfg.APIServerPort()
 	default:
 		return e.spec.Port
@@ -132,10 +121,6 @@ func portCatalog() []portEntry {
 	return []portEntry{
 		{PortSpec{constants.APIServerPort, "tcp", constants.ComponentAPIServer},
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
-		{PortSpec{constants.APIServerPort, "tcp", constants.ComponentLocalProxy},
-			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
-				return host.IsWorker() && !host.IsMaster() && cfg.ControlPlane.LocalProxyEnabled()
-			}},
 		{PortSpec{constants.EtcdClientPort, "tcp", "etcd client"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsMaster() && !cfg.ControlPlane.Etcd.IsExternal()
@@ -152,11 +137,7 @@ func portCatalog() []portEntry {
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
 		{PortSpec{constants.KubeletHealthzPort, "tcp", "kubelet healthz"},
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
-		{PortSpec{haproxyStatsPort, "tcp", constants.ComponentLocalProxy + " stats"},
-			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
-				return host.IsWorker() && !host.IsMaster() && cfg.ControlPlane.LocalProxyEnabled()
-			}},
-		{PortSpec{kubeProxyMetricsPort, "tcp", constants.ComponentKubeProxy + " metrics"},
+		{PortSpec{constants.KubeProxyMetricsPort, "tcp", constants.ComponentKubeProxy + " metrics"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				// 纯控制面 master 不安装 kubelet/容器运行时；kube-proxy 的
 				// hostNetwork DaemonSet 不会在该节点落 Pod。只有 worker
@@ -177,7 +158,7 @@ func portCatalog() []portEntry {
 			}},
 		{PortSpec{constants.KubeRouterHealthzPort, "tcp", "kube-router healthz"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
-				return host.IsWorker() && cfg.Network.Plugin == clusterconfig.PluginKubeRouter
+				return host.IsWorker() && cfg.KubeRouterEnabled()
 			}},
 		// IP 协议 4（IPIP）不是 socket 端口，用 Port=0、Protocol="ipip" 表示，
 		// 端口检查会跳过它。
@@ -190,14 +171,12 @@ func portCatalog() []portEntry {
 
 // runRouter 报告 kube-router 是否运行路由转发。
 func runRouter(cfg *clusterconfig.Cluster) bool {
-	kubeRouter := cfg.Network.Plugin == clusterconfig.PluginKubeRouter
-	return kubeRouter && (cfg.Network.KubeRouter.RunRouter == nil || *cfg.Network.KubeRouter.RunRouter)
+	return cfg.KubeRouterEnabled() && (cfg.Network.KubeRouter.RunRouter == nil || *cfg.Network.KubeRouter.RunRouter)
 }
 
 // overlayEnabled 报告是否启用 IPIP overlay。
 func overlayEnabled(cfg *clusterconfig.Cluster) bool {
-	kubeRouter := cfg.Network.Plugin == clusterconfig.PluginKubeRouter
-	return kubeRouter && (cfg.Network.KubeRouter.EnableOverlay == nil || *cfg.Network.KubeRouter.EnableOverlay)
+	return cfg.KubeRouterEnabled() && (cfg.Network.KubeRouter.EnableOverlay == nil || *cfg.Network.KubeRouter.EnableOverlay)
 }
 
 // DefaultPorts 返回附录 A 的完整端口清单（全部角色并集）。

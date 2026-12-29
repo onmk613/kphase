@@ -43,7 +43,7 @@ type GlobalOptions struct {
 	KubeconfigPath string
 	// APIEndpoint 覆盖 kubeconfig 里的 apiserver 地址。
 	// 只给 node repair 的逃生路径使用：worker 的 kubelet.conf 默认指向
-	// 127.0.0.1 的 local-proxy，proxy 故障时可以显式直连一台 master。
+	// kube-vip VIP（或外部 LB）；入口故障时可以显式直连一台 master 修复。
 	APIEndpoint string
 	// Reporter 输出进度消息。
 	Reporter *output.Console

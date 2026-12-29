@@ -32,9 +32,9 @@ func daemonSetConfigHash(t *testing.T, plan *network.Plan, name string) string {
 
 // TestRouterConfigHashCoversAPIServerEndpoint 守住"配置变了要滚动"：
 // 必须同时哈希 argv 与 ConfigMap 里的 kubeconfig，否则改 master 地址 /
-// externalEndpoints 时 DaemonSet 不滚动，kube-router 继续用旧端点。
+// controlPlane.endpoint 时 DaemonSet 不滚动，kube-router 继续用旧端点。
 func TestRouterConfigHashCoversAPIServerEndpoint(t *testing.T) {
-	cluster := testCluster(t, clusterYAML("kube-router"))
+	cluster := testCluster(t, clusterYAML(true))
 	plan1, err := network.Build(testContext(t, cluster, "w1", t.TempDir()))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -44,10 +44,10 @@ func TestRouterConfigHashCoversAPIServerEndpoint(t *testing.T) {
 		t.Fatal("DaemonSet 缺少 kphase.io/config-hash 注解")
 	}
 
-	// 只加 externalEndpoints：argv 不变，但内嵌 kubeconfig 的 server 从本地
-	// haproxy 变成外部入口。外部入口必须参与 config-hash，否则 DaemonSet 不会滚动。
+	// 只改 controlPlane.endpoint：argv 不变，但内嵌 kubeconfig 的 server 改变。
+	// 外部入口必须参与 config-hash，否则 DaemonSet 不会滚动。
 	mutated := *cluster
-	mutated.ControlPlane.ExternalEndpoints = []string{"https://api.example.com:6443"}
+	mutated.ControlPlane.Endpoint = "https://api.example.com:6443"
 	plan2, err := network.Build(testContext(t, &mutated, "w1", t.TempDir()))
 	if err != nil {
 		t.Fatalf("Build(mutated): %v", err)
@@ -61,7 +61,7 @@ func TestRouterConfigHashCoversAPIServerEndpoint(t *testing.T) {
 // TestRouterConfigHashCoversCNITemplate 守住 kube-router 自管 CNI 的模板：
 // MTU 等模板内容变化必须触发 DaemonSet 滚动，让新模板被 kube-router 读取。
 func TestRouterConfigHashCoversCNITemplate(t *testing.T) {
-	cluster := testCluster(t, clusterYAML("kube-router"))
+	cluster := testCluster(t, clusterYAML(true))
 	plan1, err := network.Build(testContext(t, cluster, "w1", t.TempDir()))
 	if err != nil {
 		t.Fatalf("Build: %v", err)

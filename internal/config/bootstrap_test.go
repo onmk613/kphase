@@ -7,7 +7,7 @@ import (
 func TestTopologyRoundTripAndMerge(t *testing.T) {
 	c := DefaultCluster()
 	c.Cluster.Hosts = append(c.Cluster.Hosts, Host{Name: "m2", Address: "10.0.0.12", Roles: []Role{RoleMaster}})
-	c.ControlPlane.ExternalEndpoints = []string{"k8s.example.com:6443"}
+	c.ControlPlane.Endpoint = "https://k8s.example.com:6443"
 	topo, err := c.Topology().Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -23,8 +23,8 @@ func TestTopologyRoundTripAndMerge(t *testing.T) {
 	if _, ok := local.Cluster.Hosts.FindHost("m2"); !ok {
 		t.Fatal("缺失的 master 未被补齐")
 	}
-	if len(local.ControlPlane.ExternalEndpoints) == 0 {
-		t.Fatal("externalEndpoints 未被补齐")
+	if local.ControlPlane.Endpoint == "" {
+		t.Fatal("controlPlane.endpoint 未被补齐")
 	}
 }
 
@@ -37,6 +37,7 @@ func TestMergeTopologyRejectsPortMismatch(t *testing.T) {
 
 func TestApplyMasters(t *testing.T) {
 	c := DefaultCluster()
+	c.ControlPlane.Endpoint = "https://k8s.example.com:6443"
 	if err := ApplyMasters(c, []string{"m1=10.0.0.11", "m2=10.0.0.12"}); err != nil {
 		t.Fatalf("ApplyMasters: %v", err)
 	}

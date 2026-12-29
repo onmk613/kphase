@@ -12,7 +12,6 @@ import (
 	"github.com/onmk613/kphase/internal/cli/options"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
-	"github.com/onmk613/kphase/internal/discovery"
 	jointoken "github.com/onmk613/kphase/internal/join/token"
 )
 
@@ -162,8 +161,8 @@ func formatJoinCommand(endpoint string, m *jointoken.Material, configPath string
 	return strings.Join(parts, " ")
 }
 
-// firstJoinEndpoint 返回打印 join 命令时使用的第一个入口：
-// 优先 externalEndpoints（VIP/DNS），否则按配置顺序取第一台 master。
+// firstJoinEndpoint 返回打印 join 命令时使用的入口：
+// 优先 controlPlane.endpoint（或 kube-vip VIP），否则按配置顺序取第一台 master。
 // 返回值统一规范成 host:port（不带 scheme），缺少端口时按
 // controlPlane.apiServer.port 补齐（默认 6443）；
 // join 命令因此不会因为省略端口而让人误以为用的是别的端口。
@@ -172,13 +171,8 @@ func firstJoinEndpoint(cluster *clusterconfig.Cluster) string {
 		return ""
 	}
 	port := cluster.APIServerPort()
-	if ep, ok := cluster.ExternalEndpointsAPIEndpoint(port); ok {
+	if ep, ok := cluster.APIEndpoint(port); ok {
 		return strings.TrimPrefix(ep, "https://")
-	}
-	for _, raw := range discovery.MasterEndpoints(cluster) {
-		if ep, ok := clusterconfig.NormalizeEndpoint(raw, port); ok {
-			return strings.TrimPrefix(ep, "https://")
-		}
 	}
 	return ""
 }

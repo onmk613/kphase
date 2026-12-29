@@ -17,7 +17,7 @@ import (
 
 // WriteFileAtomic 原子地把 data 写入 path，并按需创建父目录。
 // 临时文件与目标文件同目录，保证 rename 是同一文件系统内的原子操作；
-// static pod 清单、unit 文件、kubeconfig 都依赖这一点。
+// unit 文件、配置文件、kubeconfig 都依赖这一点。
 func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return WriteStreamingAtomic(path, mode, func(w io.Writer) error {
 		_, err := w.Write(data)
@@ -260,8 +260,13 @@ func WriteFilesAtomic(files map[string]FileContent) error {
 		stagedFiles = append(stagedFiles, staged{tmp: tmp, dest: p})
 	}
 	var committed []string
-	for _, s := range stagedFiles {
+	for i, s := range stagedFiles {
 		if err := os.Rename(s.tmp, s.dest); err != nil {
+			// 已经 rename 成功的文件无法回滚；把当前及后续尚未提交的临时文件
+			// 清掉，避免失败后留下 .part* 垃圾。
+			for _, pending := range stagedFiles[i:] {
+				_ = os.Remove(pending.tmp)
+			}
 			return fmt.Errorf("failed to commit %s (already committed: %v): %w", s.dest, committed, err)
 		}
 		committed = append(committed, s.dest)

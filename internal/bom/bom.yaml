@@ -37,7 +37,7 @@ components:
     version: v1.9.1
     category: cni
     # 默认打包上游归档里的全部插件：kphase 自己的 kube-router 链路只用
-    # bridge/host-local/loopback/portmap，但 plugin=none 或自定义网络
+    # bridge/host-local/loopback/portmap，但关闭 kube-router 或自定义网络
     # （macvlan/ipvlan/SR-IOV/带宽/调优等）需要其余插件，不能让用户再去找包。
     # 部署时仍按这个白名单逐个复制到 /opt/cni/bin，不在节点上解压整包；
     # 归档里新增/删除插件会在这里显式体现（缺成员时打包直接报错）。
@@ -105,8 +105,9 @@ components:
     category: addon
     image: registry.k8s.io/coredns/coredns:{version}
 
-  # 负载均衡组件
-  haproxy:
-    version: "3.4"
+  # 控制面 API 入口：kube-vip 以宿主机二进制（systemd）运行，不使用镜像。
+  kube-vip:
+    version: v1.3.3
     category: lb
-    image: docker.io/library/haproxy:{version}
+    binaries: [kube-vip]
+    source: https://github.com/kube-vip/kube-vip/releases/download/{version}/kube-vip-linux-{arch}

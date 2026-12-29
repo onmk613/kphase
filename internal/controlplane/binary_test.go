@@ -39,7 +39,7 @@ func TestBinaryApplyRequiresUnit(t *testing.T) {
 		t.Fatal("空渲染结果必须拒绝")
 	}
 	if err := r.Apply(context.Background(), &RenderedSpec{Component: ComponentEtcd}); err == nil {
-		t.Fatal("没有 unit 内容必须拒绝（binary 模式不能退化成静态 Pod）")
+		t.Fatal("没有 unit 内容必须拒绝")
 	}
 }
 

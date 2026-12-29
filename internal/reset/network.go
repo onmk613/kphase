@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 	netpkg "github.com/onmk613/kphase/internal/network"
 )
@@ -62,7 +61,7 @@ type NetworkTargets struct {
 	// 所以只能整体清空；本机上由其他人维护的 IPVS 服务会一并被删除。
 	IPVS bool `json:"ipvs,omitzero"`
 	// Paths 是 kphase 自己拥有的 CNI 配置/状态文件或目录。不能用整个
-	// /etc/cni/net.d、/var/lib/cni 目录：plugin:none 时里面属于第三方 CNI。
+	// /etc/cni/net.d、/var/lib/cni 目录：kube-router 关闭时里面属于第三方 CNI。
 	Paths []string `json:"paths,omitempty"`
 }
 
@@ -99,11 +98,10 @@ type NetworkCleaner interface {
 	CleanNetwork(ctx context.Context, targets NetworkTargets) error
 }
 
-// managedCNIPaths 返回 kphase 在当前 CNI plugin 下确实拥有的文件/状态目录。
-// plugin:none 一个都不能删；未知/空配置（例如读不到 cluster.yaml）也按
-// 保守原则不删，让用户核对配置，而不是误伤第三方 CNI。
-func managedCNIPaths(paths constants.Paths, plugin string) []string {
-	if plugin != clusterconfig.PluginKubeRouter {
+// managedCNIPaths 返回 kube-router 启用时 kphase 确实拥有的文件/状态目录。
+// 第三方 CNI 或无法读取配置时一个都不能删，避免误伤。
+func managedCNIPaths(paths constants.Paths, kubeRouterEnabled bool) []string {
+	if !kubeRouterEnabled {
 		return nil
 	}
 	return []string{
@@ -117,7 +115,7 @@ func managedCNIPaths(paths constants.Paths, plugin string) []string {
 }
 
 // DefaultNetworkTargets 返回 kphase 会在本机创建的网络状态清单。
-func DefaultNetworkTargets(paths constants.Paths, cniPlugin string) NetworkTargets {
+func DefaultNetworkTargets(paths constants.Paths, kubeRouterEnabled bool) NetworkTargets {
 	return NetworkTargets{
 		IPTables: []IPTablesTarget{
 			{Family: FamilyIPv4, Table: "nat", Prefix: "KUBE-"},
@@ -142,6 +140,6 @@ func DefaultNetworkTargets(paths constants.Paths, cniPlugin string) NetworkTarge
 		RoutesViaLinks: true,
 		// 清空全部 IPVS 服务：见 NetworkTargets.IPVS 的说明。
 		IPVS:  true,
-		Paths: managedCNIPaths(paths, cniPlugin),
+		Paths: managedCNIPaths(paths, kubeRouterEnabled),
 	}
 }

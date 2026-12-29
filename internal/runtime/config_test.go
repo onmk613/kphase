@@ -191,8 +191,8 @@ func TestLiveSpecAndDesiredHash(t *testing.T) {
 func TestManagedFilesFiltering(t *testing.T) {
 	paths := constants.Paths{Root: t.TempDir()}
 	spec := managedSpecFor(t, paths, "version = 2\n", map[string]string{"reg.example.com": "server = \"x\"\n"})
-	spec.AddFile("/etc/kubernetes/manifests/kube-apiserver.yaml", []byte("kind: Pod\n"), 0o644,
-		"kube-apiserver", render.KindManifest, render.ActionRecreate)
+	spec.AddFile("/etc/kubernetes/kube-apiserver.conf", []byte("x\n"), 0o644,
+		"kube-apiserver", render.KindConfig, render.ActionRestart)
 	got := ManagedFiles(spec)
 	if len(got) != 2 {
 		t.Fatalf("受管文件 = %v，期望 2 个", got)

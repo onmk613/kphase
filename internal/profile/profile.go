@@ -26,11 +26,10 @@ const profileFile = "profile.yaml"
 var profilesFS embed.FS
 
 // 模板逻辑名。它们是 profile.yaml 中 components.<name>.templates 的键，必须全局唯一，
-// 这样才能用 Template/RenderTemplate 单参数定位。控制面没有静态 Pod 清单模板；
-// 只有 local-proxy 仍使用静态 Pod。apiserver.flags 与 kubelet.config
+// 这样才能用 Template/RenderTemplate 单参数定位。apiserver.flags 与 kubelet.config
 // 只通过 RenderFlags/RenderConfig 按组件定位，不需要导出常量。
 const (
-	// 网络与负载均衡。这些组件的清单同样走 profile 模板，
+	// 网络组件。这些组件的清单同样走 profile 模板，
 	// 因此不存在任何手写 YAML 字符串拼接。
 	TmplKubeRouterPodspec = "kube-router.podspec"
 	// TmplKubeProxyPodspec 是 kube-proxy DaemonSet 的 Pod 定义。
@@ -40,19 +39,18 @@ const (
 	// TmplKubeRouterCNIConfig 是交给 kube-router 自己生成 CNI conflist 的基础模板。
 	// kphase 只把它放进 ConfigMap；最终写入 /etc/cni/net.d 的是 kube-router。
 	TmplKubeRouterCNIConfig = "kube-router.cni.config"
-	TmplLocalProxyConfig    = "local-proxy.config"
-	TmplLocalProxyManifest  = "local-proxy.manifest"
+	// TmplKubeVIPConfig 是 kube-vip 的运行时配置（严格 YAML）。
+	TmplKubeVIPConfig = "kube-vip.config"
 )
 
 // 模板逻辑名后缀：RenderFlags/RenderConfig 依此在组件内定位模板。
-// podspecSuffix 标识"Pod 模板"：它既能嵌进静态 Pod 清单（.manifest），也能被
-// 集群级控制器（kube-router 的 DaemonSet，）直接反序列化成 PodSpec，
-// 因此同一份 Pod 定义不会出现两处（手写 YAML 拼接是被禁止的）。
+// podspecSuffix 标识"Pod 模板"：它被集群级控制器（kube-router / kube-proxy
+// 的 DaemonSet）直接反序列化成 PodSpec，因此同一份 Pod 定义不会出现两处
+// （手写 YAML 拼接是被禁止的）。
 const (
-	flagsSuffix    = ".flags"
-	configSuffix   = ".config"
-	podspecSuffix  = ".podspec"
-	manifestSuffix = ".manifest"
+	flagsSuffix   = ".flags"
+	configSuffix  = ".config"
+	podspecSuffix = ".podspec"
 )
 
 // Component 是一个组件的 profile 条目。
@@ -77,7 +75,7 @@ type Profile struct {
 	Components map[string]Component `json:"components"`
 }
 
-// FlagsData 是 flags/config/静态 Pod 模板的渲染数据：kphase 在渲染某个节点的
+// FlagsData 是 flags/config/Pod 模板的渲染数据：kphase 在渲染某个节点的
 // desired 状态时计算出的全部组件参数。字段名与模板中的占位符一一对应。
 // 调用方（internal/render、internal/controlplane）负责把 cluster.yaml、节点身份和 BOM
 // 组合成这里的值。
@@ -85,7 +83,7 @@ type Profile struct {
 // 组件模板各自持有专属字段（见 APIServerFlags 等），共享的只有这几项。
 type CommonFlags struct {
 	Binary    string            // 组件二进制绝对路径 / absolute path of the component binary
-	Image     string            // 静态 Pod 使用的镜像（含 tag） / image used by the static Pod (tag included)
+	Image     string            // 组件 Pod 使用的镜像（含 tag） / image used by the component Pod (tag included)
 	Hostname  string            // 节点名 / node name
 	ExtraArgs map[string]string // 操作员的 extraArgs，覆盖同名默认 flag / operator extraArgs, overriding default flags of the same name
 }
@@ -245,14 +243,19 @@ type FlagsCommoner interface {
 // FlagsCommon 实现 FlagsCommoner：嵌入 CommonFlags 的组件结构自动满足。
 func (c *CommonFlags) FlagsCommon() *CommonFlags { return c }
 
-// LocalProxyBackend 是本地代理的一个 apiserver 后端。
-type LocalProxyBackend struct {
-	// Name 是 haproxy 的 server 名，取自 master 名，保证渲染确定。
-	Name string
-	// Address 是 apiserver 的 IP 或主机名。
-	Address string
-	// Port 是 apiserver 端口，默认 6443。
-	Port int
+// KubeVIPConfigData 是 kube-vip 运行时配置模板的数据。
+type KubeVIPConfigData struct {
+	Address                     string
+	Port                        int
+	Interface                   string
+	NodeName                    string
+	KubeconfigFile              string
+	CAPath                      string
+	HealthCheckEnabled          bool
+	HealthCheckURL              string
+	HealthCheckPeriodSeconds    int
+	HealthCheckTimeoutSeconds   int
+	HealthCheckFailureThreshold int
 }
 
 // KubeRouterCNIData 是交给 kube-router 的 CNI 基础模板渲染数据。
@@ -262,19 +265,6 @@ type KubeRouterCNIData struct {
 	Name string
 	// MTU 是显式配置的 MTU；0 表示由 kube-router 自动探测，模板里省略该字段。
 	MTU int
-}
-
-// LocalProxyData 是本地代理模板的渲染数据。
-// 后端列表是唯一的变量，因此后端增删只会让"这一个文件"变化。
-type LocalProxyData struct {
-	Binary      string
-	Image       string
-	ConfigHash  string
-	RestartedAt string
-	ConfigFile  string
-	ProxyPort   int
-	StatsPort   int
-	Backends    []LocalProxyBackend
 }
 
 // loadOnce 缓存唯一的 base profile（成功与失败都缓存）。
@@ -321,9 +311,9 @@ func (p *Profile) validate() error {
 				return fmt.Errorf("component %s template %s refers to missing file %s", name, logical, rel)
 			}
 			if !strings.HasSuffix(logical, flagsSuffix) && !strings.HasSuffix(logical, configSuffix) &&
-				!strings.HasSuffix(logical, podspecSuffix) && !strings.HasSuffix(logical, manifestSuffix) {
-				return fmt.Errorf("component %s template logical name %q must end with %s, %s, %s, or %s",
-					name, logical, flagsSuffix, configSuffix, podspecSuffix, manifestSuffix)
+				!strings.HasSuffix(logical, podspecSuffix) {
+				return fmt.Errorf("component %s template logical name %q must end with %s, %s, or %s",
+					name, logical, flagsSuffix, configSuffix, podspecSuffix)
 			}
 		}
 	}
@@ -583,7 +573,7 @@ func validateFlagValue(flag, value string) error {
 	return nil
 }
 
-// argvSeq 把 argv 转成 YAML 流式序列（JSON 是 YAML 的子集），供静态 Pod 清单的
+// argvSeq 把 argv 转成 YAML 流式序列（JSON 是 YAML 的子集），供 Pod 模板的
 // command 使用。入参是 flags 函数返回的 []string。
 func argvSeq(v any) (string, error) {
 	flags, ok := v.([]string)

@@ -11,22 +11,21 @@ import (
 )
 
 // TestSelectPhasesKeepsPlanOrder 固定 --only 的排序语义：输出按计划顺序，
-// 而不是命令行顺序。local-proxy 必须先于 kubelet（worker 的 TLS Bootstrap
-// 走 127.0.0.1:6443），用户写反了也不能把顺序带错。
+// 而不是命令行顺序。用户写反了也不能把顺序带错。
 func TestSelectPhasesKeepsPlanOrder(t *testing.T) {
-	planned := []string{"host-init", "runtime", "kubeconfig", "local-proxy", "kubelet", "network"}
-	got, err := selectPhases(planned, []string{"kubelet", "local-proxy"})
+	planned := []string{"host-init", "runtime", "kubeconfig", "kubelet", "network"}
+	got, err := selectPhases(planned, []string{"network", "kubelet"})
 	if err != nil {
 		t.Fatalf("selectPhases: %v", err)
 	}
-	want := []string{"local-proxy", "kubelet"}
+	want := []string{"kubelet", "network"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("phases = %v, want %v", got, want)
 	}
 }
 
 func TestSelectPhasesRejectsUnknownAndEmpty(t *testing.T) {
-	planned := []string{"kubeconfig", "local-proxy"}
+	planned := []string{"kubeconfig", "kubelet"}
 	if _, err := selectPhases(planned, []string{"etcd"}); err == nil ||
 		!strings.Contains(err.Error(), "not in this machine's repair plan") {
 		t.Fatalf("计划外的 phase 必须被拒绝并列出可用项，got %v", err)
@@ -61,13 +60,13 @@ func repairOptions(t *testing.T) *Options {
 // 而不是只影响命令行帮助：未选中的 phase 不能出现在执行列表里。
 func TestDecideSyncOnlyFiltersPlan(t *testing.T) {
 	opts := repairOptions(t)
-	opts.Only = []string{"local-proxy"}
+	opts.Only = []string{"kubelet"}
 	plan, err := Decide(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
-	if !slices.Equal(plan.Phases, []string{"local-proxy"}) {
-		t.Fatalf("phases = %v, want [local-proxy]", plan.Phases)
+	if !slices.Equal(plan.Phases, []string{"kubelet"}) {
+		t.Fatalf("phases = %v, want [kubelet]", plan.Phases)
 	}
 }
 
@@ -128,11 +127,11 @@ func TestRunOnlyDoesNotCommitNodeIdentityOrRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts.Only = []string{"local-proxy"}
+	opts.Only = []string{"kubelet"}
 	opts.AllowReleaseMismatch = true
-	opts.Registry = registryWith("local-proxy")
+	opts.Registry = registryWith("kubelet")
 	if _, err := runForTest(context.Background(), opts); err != nil {
-		t.Fatalf("--only local-proxy: %v", err)
+		t.Fatalf("--only kubelet: %v", err)
 	}
 	got, err := store.Load()
 	if err != nil || got == nil {
@@ -150,7 +149,7 @@ func TestDecideOnlyRejectsRebindIdentity(t *testing.T) {
 	opts := repairOptions(t)
 	opts.Node = "m2"
 	opts.RebindIdentity = true
-	opts.Only = []string{"local-proxy"}
+	opts.Only = []string{"kubelet"}
 	if _, err := Decide(context.Background(), opts); err == nil ||
 		!strings.Contains(err.Error(), "--only cannot be combined with --rebind-identity") {
 		t.Fatalf("--only + --rebind-identity 必须在对节点做任何变更前拒绝，got %v", err)

@@ -87,7 +87,7 @@ func newWithClient(opts *options.GlobalOptions, newClient clusterClientFunc) *co
 				KeepHostInit:      keepHostInit,
 				Purge:             purge,
 				ContainerdDataDir: containerdDataDirFor(cluster),
-				CNIPlugin:         cniPluginFor(cluster),
+				KubeRouterEnabled: kubeRouterEnabledFor(cluster),
 				DryRun:            opts.DryRun,
 				Report:            opts.Reporter,
 			}

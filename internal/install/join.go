@@ -229,7 +229,7 @@ func (o *Options) verifyConfigDigest(info *discovery.Info) error {
 	}
 	if info.SharedConfigDigest != shared {
 		return fmt.Errorf("cluster.yaml shared fields do not match the values published by the cluster: local %s, cluster %s. "+
-			"First make master hosts, externalEndpoints, apiServer.port, kubernetesVersion, network.* and images.* consistent on all masters (see config validate for the shared fields)",
+			"First make master hosts, controlPlane.endpoint, apiServer.port, kubernetesVersion, network.* and images.* consistent on all masters (see config validate for the shared fields)",
 			shared, info.SharedConfigDigest)
 	}
 	if o.JoinSecret != nil && o.JoinSecret.Role == clusterconfig.RoleMaster {
@@ -251,7 +251,7 @@ func (o *Options) verifyConfigDigest(info *discovery.Info) error {
 
 // bootstrapClient 用引导令牌构造客户端。
 // token 只能在“确认对端是目标集群”之后发出去：先用 discovery.Probe 依次尝试
-// externalEndpoints、join 凭证里的 discoveryEndpoints 和所有 master；Probe 同时
+// controlPlane.endpoint、join 凭证里的 discoveryEndpoints 和所有 master；Probe 同时
 // 校验 cluster-info 的 JWS 与 caCertHashes。成功后用实际应答的 endpoint 做密封
 // 交换，而不是盲选第一台 master。
 func (o *Options) bootstrapClient(ctx context.Context, token bootstrap.Token) (kubernetes.Interface, *discovery.Info, error) {
@@ -328,7 +328,7 @@ func validateJoinEndpoints(endpoints []string) error {
 func (o *Options) joinServer(ctx context.Context, token bootstrap.Token) (*discovery.Info, error) {
 	endpoints := o.joinEndpoints()
 	if len(endpoints) == 0 {
-		return nil, fmt.Errorf("cluster configuration has no usable master or externalEndpoints; cannot start the join request")
+		return nil, fmt.Errorf("cluster configuration has no usable master or controlPlane.endpoint; cannot start the join request")
 	}
 	if err := validateJoinEndpoints(endpoints); err != nil {
 		return nil, err
@@ -344,14 +344,17 @@ func (o *Options) joinServer(ctx context.Context, token bootstrap.Token) (*disco
 }
 
 // joinEndpoints 汇总 join 时的候选 apiserver 端点：位置参数
-// （PreferredEndpoint）最优先，其次是 externalEndpoints、join 凭证里的
+// （PreferredEndpoint）最优先，其次是 controlPlane.endpoint、join 凭证里的
 // discoveryEndpoints、以及所有 master 地址；去重并保留顺序。
 func (o *Options) joinEndpoints() []string {
 	var raw []string
 	if ep := strings.TrimSpace(o.PreferredEndpoint); ep != "" {
 		raw = append(raw, ep)
 	}
-	raw = append(raw, o.Cluster.ControlPlane.ExternalEndpoints...)
+	if ep := strings.TrimSpace(o.Cluster.ControlPlane.Endpoint); ep != "" {
+		// 保留原始写法（包括 http://）：join 必须拒绝明文端点，而不是在这里静默改成 https。
+		raw = append(raw, ep)
+	}
 	if o.JoinSecret != nil {
 		raw = append(raw, o.JoinSecret.DiscoveryEndpoints...)
 	}

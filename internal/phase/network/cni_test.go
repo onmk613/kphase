@@ -17,7 +17,7 @@ import (
 // TestRunLeavesPluginOwnedCNIConfigAlone 固定网络层的新边界：
 // /etc/cni/net.d 下的 conflist 由插件自己写，kphase 即使看到也不能覆盖或删除。
 func TestRunLeavesPluginOwnedCNIConfigAlone(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "w1")
+	c := testPhaseContext(t, clusterDoc(true), "w1")
 	if err := os.MkdirAll(filepath.Dir(cniPath(c)), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestRunLeavesPluginOwnedCNIConfigAlone(t *testing.T) {
 // TestKubeRouterDelegatesCNIConfigToPlugin 断言 kube-router 自己生成 CNI 配置：
 // kphase 只提供模板和 env，不再写 per-node conflist。
 func TestKubeRouterDelegatesCNIConfigToPlugin(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	c := testPhaseContext(t, clusterDoc(true), "m1")
 	c.Cluster.Network.KubeRouter.MTU = 1400
 	client := fake.NewSimpleClientset()
 	p := &networkphase.Phase{Client: client}
@@ -96,7 +96,7 @@ func TestKubeRouterDelegatesCNIConfigToPlugin(t *testing.T) {
 // TestDedicatedMasterAppliesClusterObjectsOnly 断言纯控制面 master 仍应用
 // kube-router/kube-proxy 对象，但不写任何 CNI 文件。
 func TestDedicatedMasterAppliesClusterObjectsOnly(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	c := testPhaseContext(t, clusterDoc(true), "m1")
 	c.Host.Roles = []clusterconfig.Role{clusterconfig.RoleMaster}
 	c.Cluster.Cluster.Hosts = []clusterconfig.Host{*c.Host}
 	client := fake.NewSimpleClientset()

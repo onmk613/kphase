@@ -48,7 +48,7 @@ const maxRedirects = 5
 //   - 不发送 If-None-Match/If-Modified-Since：本地缓存的新鲜度由文件是否存在决定；
 //   - 非 200 一律报错；重定向最多 maxRedirects 跳，且拒绝 https→http 降级、
 //     重定向目标同样要通过协议检查（回环 http 不能跳到公网 http）；
-//   - 下载字节数受 MaxBytes 限制（见 DownloadToFile）。
+//   - 下载字节数受 MaxBytes 限制（见 DownloadToFileWithProgress）。
 type HTTPDownloader struct {
 	// Client 是 HTTP 客户端；为 nil 时使用带 DefaultDownloadTimeout 的客户端。
 	// 自定义 Client 的 CheckRedirect 会在本包的重定向策略之后被调用。
@@ -209,7 +209,7 @@ func (d *HTTPDownloader) maxBytes() int64 {
 	return DefaultMaxDownloadBytes
 }
 
-// ErrDownloadTooLarge 在响应体超过上限时返回（DownloadToFile 会包装它）。
+// ErrDownloadTooLarge 在响应体超过上限时返回（DownloadToFileWithProgress 会包装它）。
 var ErrDownloadTooLarge = errors.New("artifact: download exceeds the size limit")
 
 // DownloadProgress 是长下载期间的一次进度快照。
@@ -251,15 +251,10 @@ func (r *downloadProgressReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// DownloadToFile 把 url 下载到 dest，返回 "sha256:<hex>" 与字节数。
-// 先写临时文件再原子改名；失败时不会留下半截文件。
-// 最多读取 maxBytes(d)+1 字节：多读的那一字节用来区分"恰好到上限"与"超限"。
-func DownloadToFile(ctx context.Context, d Downloader, rawURL, dest string) (string, int64, error) {
-	return DownloadToFileWithProgress(ctx, d, rawURL, dest, nil)
-}
-
-// DownloadToFileWithProgress 与 DownloadToFile 相同，并在下载过程中以约一秒
-// 的间隔回调 onProgress，结束（含失败）时再回调一次最终值。
+// DownloadToFileWithProgress 把 url 下载到 dest，返回 "sha256:<hex>" 与字节数。
+// 先写临时文件再原子改名；失败时不会留下半截文件。最多读取 maxBytes(d)+1 字节：
+// 多读的那一字节用来区分"恰好到上限"与"超限"。onProgress 非 nil 时在下载过程中
+// 以约一秒的间隔回调，结束（含失败）时再回调一次最终值。
 func DownloadToFileWithProgress(ctx context.Context, d Downloader, rawURL, dest string, onProgress DownloadProgressFunc) (string, int64, error) {
 	if d == nil {
 		return "", 0, fmt.Errorf("artifact: no Downloader configured; cannot download %s", rawURL)

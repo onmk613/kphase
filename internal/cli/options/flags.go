@@ -89,7 +89,7 @@ func addFlags(fs *pflag.FlagSet, opts *GlobalOptions, set Flags) {
 	}
 	if set&APIEndpointFlag != 0 {
 		fs.StringVar(&opts.APIEndpoint, "api-server-endpoint", opts.APIEndpoint,
-			"override the kubeconfig apiserver address (host:port); connects directly to a master when local-proxy is unavailable")
+			"override the kubeconfig apiserver address (host:port); connects directly to a master when the API entry/VIP is unavailable")
 	}
 	if set&VerboseFlag != 0 {
 		fs.BoolVarP(&opts.Verbose, "verbose", "v", false, "enable debug output")

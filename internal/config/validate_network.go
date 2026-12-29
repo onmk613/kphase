@@ -12,7 +12,6 @@ import (
 func validateNetwork(res *ValidationResult, c *Cluster, spec *field.Path) {
 	n := c.Network
 	p := spec
-	validateEnum(res, p.Child("plugin"), n.Plugin, []string{PluginKubeRouter, PluginNone})
 
 	podPrefix, podOK := validateIPv4Prefix(res, p.Child("podCIDR"), n.PodCIDR)
 	svcPrefix, svcOK := validateIPv4Prefix(res, p.Child("serviceCIDR"), n.ServiceCIDR)

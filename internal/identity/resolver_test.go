@@ -346,7 +346,8 @@ func TestResolveByInterface(t *testing.T) {
 		hosts       []string
 		ifaces      []string
 		hostname    string
-		endpoints   []string
+		endpoint    string
+		vip         string
 		wantNode    string
 		wantAddress string
 		wantErr     []string
@@ -407,20 +408,21 @@ func TestResolveByInterface(t *testing.T) {
 			wantErr:  []string{"10.0.0.1", "m1", "w1"},
 		},
 		{
-			name:        "VIP is excluded from matching",
+			name:        "VIP address is excluded from matching",
 			hosts:       []string{"m1 10.0.0.1 master", "m2 10.0.0.2 master", "w1 10.0.0.11 worker"},
 			ifaces:      []string{"eth0 up 10.0.0.100/24", "eth1 up 10.0.0.11/24"},
 			hostname:    "w1",
-			endpoints:   []string{"10.0.0.100"},
+			endpoint:    "https://api.example.com:6443",
+			vip:         "10.0.0.100",
 			wantNode:    "w1",
 			wantAddress: "10.0.0.11",
 		},
 		{
-			name:        "externalEndpoints host is excluded",
+			name:        "endpoint host is excluded",
 			hosts:       []string{"m1 10.0.0.1 master", "w1 10.0.0.11 worker"},
 			ifaces:      []string{"eth0 up 10.0.0.50/24", "eth1 up 10.0.0.11/24"},
 			hostname:    "w1",
-			endpoints:   []string{"https://10.0.0.50:6443"},
+			endpoint:    "https://10.0.0.50:6443",
 			wantNode:    "w1",
 			wantAddress: "10.0.0.11",
 		},
@@ -429,7 +431,7 @@ func TestResolveByInterface(t *testing.T) {
 			hosts:       []string{"m1 10.0.0.1 master"},
 			ifaces:      []string{"eth0 up 10.0.0.1/24"},
 			hostname:    "m1",
-			endpoints:   []string{"10.0.0.1:6443"},
+			endpoint:    "https://10.0.0.1:6443",
 			wantNode:    "m1",
 			wantAddress: "10.0.0.1",
 		},
@@ -459,7 +461,10 @@ func TestResolveByInterface(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := testCluster(t, tc.hosts...)
-			cfg.ControlPlane.ExternalEndpoints = tc.endpoints
+			cfg.ControlPlane.Endpoint = tc.endpoint
+			if tc.vip != "" {
+				cfg.ControlPlane.KubeVIP = &clusterconfig.KubeVIPSpec{Enabled: true, Address: tc.vip}
+			}
 
 			r := resolverFor(&FakeLister{Interfaces: ifaces(t, tc.ifaces...)}, tc.hostname, missingNodeConfig(t))
 			res, err := r.Resolve(cfg, "", false)
@@ -493,6 +498,22 @@ func TestResolveByInterface(t *testing.T) {
 				t.Errorf("Warnings = %q, want none", res.Warnings)
 			}
 		})
+	}
+}
+
+// TestDisabledVIPDoesNotHideLocalAddress 固定 enabled=false 的 kubeVip 配置被忽略：
+// 遗留的 kubeVip.address 即使等于本机地址，也不能阻止网卡身份匹配。
+func TestDisabledVIPDoesNotHideLocalAddress(t *testing.T) {
+	cfg := testCluster(t, "w1 10.0.0.100 worker")
+	cfg.ControlPlane.KubeVIP = &clusterconfig.KubeVIPSpec{Enabled: false, Address: "10.0.0.100"}
+
+	r := resolverFor(&FakeLister{Interfaces: ifaces(t, "eth0 up 10.0.0.100/24")}, "w1", missingNodeConfig(t))
+	res, err := r.Resolve(cfg, "", false)
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	if res.Host == nil || res.Host.Name != "w1" || res.Address != "10.0.0.100" {
+		t.Fatalf("resolved identity = %+v, want w1 at 10.0.0.100", res)
 	}
 }
 

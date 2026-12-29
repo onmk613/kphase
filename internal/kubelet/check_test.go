@@ -160,8 +160,7 @@ func TestCheckTable(t *testing.T) {
 	}
 }
 
-func TestCheckStaticPodRequiresActiveUnit(t *testing.T) {
-	// 两种模式都由 systemd 运行 kubelet：unit 不在运行就不算完成。
+func TestCheckRequiresActiveUnit(t *testing.T) {
 	f := newCheckFixture(t)
 	f.svc.Active[UnitName] = false
 	done, err := Check(context.Background(), f.opts())
@@ -169,7 +168,7 @@ func TestCheckStaticPodRequiresActiveUnit(t *testing.T) {
 		t.Fatalf("Check: %v", err)
 	}
 	if done {
-		t.Fatal("staticpod 模式下 kubelet.service 未运行时不应报告完成")
+		t.Fatal("kubelet.service 未运行时不应报告完成")
 	}
 	f.svc.Active[UnitName] = true
 	done, err = Check(context.Background(), f.opts())
@@ -206,6 +205,6 @@ func TestCheckToleratesMissingServiceManagerError(t *testing.T) {
 	opts.ServiceManager = nil
 	_, err := Check(context.Background(), opts)
 	if err == nil || !strings.Contains(err.Error(), UnitName) {
-		t.Fatalf("binary 模式缺少 ServiceManager 时必须报错: %v", err)
+		t.Fatalf("缺少 ServiceManager 时必须报错: %v", err)
 	}
 }

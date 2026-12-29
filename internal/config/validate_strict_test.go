@@ -36,16 +36,32 @@ func TestValidateCertSANs(t *testing.T) {
 	}
 }
 
-func TestValidateExternalEndpointsStrict(t *testing.T) {
-	for _, ep := range []string{"https://", "host:abc", "https://k8s.example.com:8443/api", "http://k8s.example.com:6443"} {
+func TestValidateAPIEndpointStrict(t *testing.T) {
+	for _, ep := range []string{
+		"https://",
+		"host:abc",
+		"k8s.example.com:6443",
+		"https://k8s.example.com",
+		"https://k8s.example.com:8443/api",
+		"http://k8s.example.com:6443",
+		"https://127.0.0.1:6443",
+		"https://0.0.0.0:6443",
+		"https://169.254.10.10:6443",
+		"https://224.0.0.1:6443",
+		"https://255.255.255.255:6443",
+		"https://localhost:6443",
+		"https://api.localhost:6443",
+		"https://bad_host:6443",
+		"https://127.1:6443",
+	} {
 		c := DefaultCluster()
-		c.ControlPlane.ExternalEndpoints = []string{ep}
+		c.ControlPlane.Endpoint = ep
 		if err := Validate(c).Err(); err == nil {
-			t.Errorf("externalEndpoints %q 必须被拒绝", ep)
+			t.Errorf("controlPlane.endpoint %q 必须被拒绝", ep)
 		}
 	}
 	c := DefaultCluster()
-	c.ControlPlane.ExternalEndpoints = []string{"k8s.example.com:6443"}
+	c.ControlPlane.Endpoint = "https://k8s.example.com:6443/"
 	if err := Validate(c).Err(); err != nil {
 		t.Fatalf("合法 endpoint 被拒绝: %v", err)
 	}
@@ -61,8 +77,8 @@ func TestDefaultClusterRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCluster(MarshalCluster(default)): %v\n%s", err, data)
 	}
-	if loaded.Network.Plugin != PluginKubeRouter {
-		t.Errorf("plugin = %q", loaded.Network.Plugin)
+	if !loaded.KubeRouterEnabled() {
+		t.Error("kubeRouter.enabled 默认应为 true")
 	}
 	if loaded.ControlPlane.PKI.KeyAlgorithm != KeyAlgorithmRSA2048 {
 		t.Errorf("keyAlgorithm = %q", loaded.ControlPlane.PKI.KeyAlgorithm)

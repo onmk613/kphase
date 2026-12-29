@@ -13,8 +13,7 @@ import (
 )
 
 // configHashAnnotation 是 kphase 写入每个 Pod 模板的注解，让配置变更触发工作负载
-// 滚动更新；与 loadbalancer 本地代理静态 Pod 清单里的同名注解是同一条约定
-// （配置变了就换摘要，kubelet 据此重建 Pod）。
+// 滚动更新（配置变了就换摘要）。
 const configHashAnnotation = "kphase.io/config-hash"
 
 // newDaemonSet 构建一个使用 RollingUpdate 策略的 DaemonSet，同一时刻最多允许
@@ -43,7 +42,7 @@ func newDaemonSet(name string, labels map[string]string, podSpec corev1.PodSpec,
 
 // parsePodSpec 把 .podspec 模板渲染出的 YAML 解析成 PodSpec。
 // 模板只描述 Pod 的部分字段（没有 apiVersion/kind），因此直接解析成 PodSpec：
-// DaemonSet 的 PodTemplate 与静态 Pod 清单共用同一份定义。
+// DaemonSet 的 PodTemplate 通过 profile 模板渲染。
 func parsePodSpec(rendered string) (corev1.PodSpec, error) {
 	// .podspec 模板只描述 PodSpec 本身（没有 apiVersion/kind），因此直接解析成
 	// corev1.PodSpec：sigs.k8s.io/yaml 先转 JSON 再按 json tag 匹配，"spec:" 不是

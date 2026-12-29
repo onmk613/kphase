@@ -397,9 +397,6 @@ func TestCheckJoinComparesInitialClusterStateBeforeFirstStart(t *testing.T) {
 	clock := newTestClock()
 	paths := constants.Paths{Root: t.TempDir()}
 	// 本机是 m2，已是投票成员但没有数据目录：Check 必须比对 initial-cluster-state。
-	if err := os.MkdirAll(paths.Manifests(), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	api := &fakeAPI{}
 	api.membersFn = func(context.Context) ([]etcdapi.Member, error) {
 		return []etcdapi.Member{memberHealthy(1, "m1"), memberHealthy(2, "m2")}, nil
@@ -454,30 +451,30 @@ func TestEtcdArtifactMatches(t *testing.T) {
 		t.Fatal("未初始化时 initial-cluster 不同必须判成漂移")
 	}
 
-	// 真实 unit 形态：每个 flag 是带引号的独立 token、独占一行并以 \ 续行。
-	quotedLive := []byte(`ExecStart="/usr/local/bin/etcd" \
-    "--name=m1" \
-    "--initial-cluster=m1=https://10.0.0.1:2380,m2=https://10.0.0.2:2380" \
-    "--initial-cluster-state=existing" \
-    "--data-dir=/var/lib/etcd"
+	// 当前 render 形态：按 token 忽略 initial-cluster*。
+	plainLive := []byte(`ExecStart=/usr/local/bin/etcd \
+    --name=m1 \
+    --initial-cluster=m1=https://10.0.0.1:2380,m2=https://10.0.0.2:2380 \
+    --initial-cluster-state=existing \
+    --data-dir=/var/lib/etcd
 `)
-	quotedBase := []byte(`ExecStart="/usr/local/bin/etcd" \
-    "--name=m1" \
-    "--initial-cluster=m1=https://10.0.0.1:2380" \
-    "--initial-cluster-state=new" \
-    "--data-dir=/var/lib/etcd"
+	plainBase := []byte(`ExecStart=/usr/local/bin/etcd \
+    --name=m1 \
+    --initial-cluster=m1=https://10.0.0.1:2380 \
+    --initial-cluster-state=new \
+    --data-dir=/var/lib/etcd
 `)
-	if !etcdArtifactMatches(quotedLive, quotedBase, true) {
-		t.Fatal("带引号的 token 形态下，初始化后 initial-cluster* 变化不应判成漂移")
+	if !etcdArtifactMatches(plainLive, plainBase, true) {
+		t.Fatal("初始化后 initial-cluster* 变化不应判成漂移")
 	}
-	quotedQuota := []byte(`ExecStart="/usr/local/bin/etcd" \
-    "--name=m1" \
-    "--initial-cluster=m1=https://10.0.0.1:2380" \
-    "--initial-cluster-state=new" \
-    "--quota-backend-bytes=2147483648" \
-    "--data-dir=/var/lib/etcd"
+	plainQuota := []byte(`ExecStart=/usr/local/bin/etcd \
+    --name=m1 \
+    --initial-cluster=m1=https://10.0.0.1:2380 \
+    --initial-cluster-state=new \
+    --quota-backend-bytes=2147483648 \
+    --data-dir=/var/lib/etcd
 `)
-	if etcdArtifactMatches(quotedLive, quotedQuota, true) {
+	if etcdArtifactMatches(plainLive, plainQuota, true) {
 		t.Fatal("新增 quota flag 必须判成漂移")
 	}
 }

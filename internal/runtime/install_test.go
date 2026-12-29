@@ -60,7 +60,7 @@ func TestContainerdInstallPlacesBinariesDirectly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unit 未写入: %v", err)
 	}
-	if !strings.Contains(string(unit), "ExecStart=\"/usr/local/bin/containerd\"\n") {
+	if !strings.Contains(string(unit), "ExecStart=/usr/local/bin/containerd\n") {
 		t.Errorf("unit 缺少 ExecStart: %s", unit)
 	}
 
@@ -136,9 +136,9 @@ func TestRenderUnitContent(t *testing.T) {
 	}
 	unit := string(content)
 	// Type=notify：containerd 就绪后才 sd_notify，systemctl start/restart 不会在它
-	// 还没监听 socket 时就返回；ExecStart 的 token 由 render 加双引号转义。
+	// 还没监听 socket 时就返回；ExecStart 的 token 由 render 做 systemd 转义但不加引号。
 	for _, want := range []string{
-		"ExecStart=\"/usr/local/bin/containerd\"\n",
+		"ExecStart=/usr/local/bin/containerd\n",
 		"Type=notify",
 		"Restart=always",
 		"Delegate=yes",

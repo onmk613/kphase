@@ -28,9 +28,9 @@ func TestDownloadToFile(t *testing.T) {
 	defer srv.Close()
 
 	dest := filepath.Join(t.TempDir(), "nested", "bundle.tar.zst")
-	sum, n, err := DownloadToFile(context.Background(), NewHTTPDownloader(), srv.URL+"/bundle.tar.zst", dest)
+	sum, n, err := DownloadToFileWithProgress(context.Background(), NewHTTPDownloader(), srv.URL+"/bundle.tar.zst", dest, nil)
 	if err != nil {
-		t.Fatalf("DownloadToFile: %v", err)
+		t.Fatalf("DownloadToFileWithProgress: %v", err)
 	}
 	if n != int64(len(body)) {
 		t.Fatalf("size = %d, want %d", n, len(body))
@@ -73,7 +73,7 @@ func TestDownloadToFileReportsContentLengthAndProgress(t *testing.T) {
 func TestDownloadToFileHTTPError(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	_, _, err := DownloadToFile(context.Background(), NewHTTPDownloader(), srv.URL+"/missing", filepath.Join(t.TempDir(), "x"))
+	_, _, err := DownloadToFileWithProgress(context.Background(), NewHTTPDownloader(), srv.URL+"/missing", filepath.Join(t.TempDir(), "x"), nil)
 	if err == nil {
 		t.Fatal("404 must fail")
 	}
@@ -185,7 +185,7 @@ func TestDownloadToFileEnforcesMaxBytes(t *testing.T) {
 	dest := filepath.Join(dir, "big.bin")
 
 	d := &HTTPDownloader{Client: srv.Client(), MaxBytes: 1024}
-	_, _, err := DownloadToFile(context.Background(), d, srv.URL+"/big.bin", dest)
+	_, _, err := DownloadToFileWithProgress(context.Background(), d, srv.URL+"/big.bin", dest, nil)
 	if !errors.Is(err, ErrDownloadTooLarge) {
 		t.Fatalf("err = %v，期望 ErrDownloadTooLarge", err)
 	}
@@ -198,7 +198,7 @@ func TestDownloadToFileEnforcesMaxBytes(t *testing.T) {
 
 	// 恰好到上限：允许。
 	d.MaxBytes = int64(len(body))
-	if _, n, err := DownloadToFile(context.Background(), d, srv.URL+"/big.bin", dest); err != nil || n != int64(len(body)) {
+	if _, n, err := DownloadToFileWithProgress(context.Background(), d, srv.URL+"/big.bin", dest, nil); err != nil || n != int64(len(body)) {
 		t.Fatalf("恰好到上限应通过: n=%d err=%v", n, err)
 	}
 }

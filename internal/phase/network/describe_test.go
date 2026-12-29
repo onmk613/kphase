@@ -7,13 +7,12 @@ import (
 
 	"k8s.io/client-go/kubernetes/fake"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	networkphase "github.com/onmk613/kphase/internal/phase/network"
 )
 
 // TestDescribeDryRunDoesNotTouchHost 断言 dry-run 预览不落盘、也不写集群对象。
 func TestDescribeDryRunDoesNotTouchHost(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	c := testPhaseContext(t, clusterDoc(true), "m1")
 	client := fake.NewSimpleClientset()
 	p := &networkphase.Phase{Client: client}
 	lines, err := p.DescribeDryRun(context.Background(), c)

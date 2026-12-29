@@ -48,14 +48,11 @@ func renderAll(t *testing.T, c *Context) *Spec {
 	return spec
 }
 
-func masterSpec(t *testing.T, mode string) (*Context, *Spec) {
+func masterSpec(t *testing.T) (*Context, *Spec) {
 	t.Helper()
 	c := builderContext(t, clusterFor(), "m1")
-	if mode == "staticpod" {
-		// 加入第二个 master 的状态为 existing，便于断言 etcd 参数。
-		c.EtcdInitialClusterState = "new"
-		c.IsInitNode = true
-	}
+	c.EtcdInitialClusterState = "new"
+	c.IsInitNode = true
 	return c, renderAll(t, c)
 }
 
@@ -73,8 +70,8 @@ func TestAPIServerPortOverride(t *testing.T) {
 	}
 }
 
-func TestMasterStaticPodRendersEveryComponent(t *testing.T) {
-	c, spec := masterSpec(t, "staticpod")
+func TestMasterRendersEveryComponent(t *testing.T) {
+	c, spec := masterSpec(t)
 
 	for _, comp := range []string{
 		constants.ComponentEtcd,
@@ -89,7 +86,7 @@ func TestMasterStaticPodRendersEveryComponent(t *testing.T) {
 		if f.Kind != KindUnit {
 			t.Errorf("%s 的 Kind 不正确: %s", comp, f.Kind)
 		}
-		if !strings.Contains(string(f.Content), "ExecStart=\"/usr/local/bin/"+comp+"\"") {
+		if !strings.Contains(string(f.Content), "ExecStart=/usr/local/bin/"+comp) {
 			t.Errorf("%s 的 unit 未引用组件二进制:\n%s", comp, f.Content)
 		}
 		if !strings.Contains(string(f.Content), "Description=kphase managed "+comp) {
@@ -110,14 +107,14 @@ func TestMasterStaticPodRendersEveryComponent(t *testing.T) {
 		"--secure-port=6443",
 	} {
 		if !strings.Contains(apiYAML, want) {
-			t.Errorf("apiserver 清单缺少 %q", want)
+			t.Errorf("apiserver unit 缺少 %q", want)
 		}
 	}
 	// kcm 必须开启 CIDR 分配，否则 kube-router 无法工作。
 	kcm := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/kube-controller-manager.service")).Content)
 	for _, want := range []string{"--allocate-node-cidrs=true", "--cluster-cidr=" + c.Cluster.Network.PodCIDR} {
 		if !strings.Contains(kcm, want) {
-			t.Errorf("controller-manager 清单缺少 %q", want)
+			t.Errorf("controller-manager unit 缺少 %q", want)
 		}
 	}
 	// init 节点的 stacked etcd 只能列自己：列表里出现还没启动的成员会让它永远
@@ -126,7 +123,7 @@ func TestMasterStaticPodRendersEveryComponent(t *testing.T) {
 	etcd := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/etcd.service")).Content)
 	for _, want := range []string{"--initial-cluster-state=new", "--initial-cluster=m1=https://10.0.0.1:2380", "--name=m1"} {
 		if !strings.Contains(etcd, want) {
-			t.Errorf("etcd 清单缺少 %q", want)
+			t.Errorf("etcd unit 缺少 %q", want)
 		}
 	}
 	if strings.Contains(etcd, "m2=https://10.0.0.2:2380") {
@@ -226,7 +223,7 @@ func TestExternalEtcdSkipsLocalMember(t *testing.T) {
 	c := builderContext(t, cluster, "m1")
 	spec := renderAll(t, c)
 	if _, ok := spec.Find(c.Paths.Resolve("/etc/systemd/system/etcd.service")); ok {
-		t.Fatal("外部 etcd 时不应渲染本地 etcd 清单")
+		t.Fatal("外部 etcd 时不应渲染本地 etcd unit")
 	}
 	api := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/kube-apiserver.service")).Content)
 	if !strings.Contains(api, "--etcd-servers=https://10.0.0.31:2379,https://10.0.0.32:2379,https://10.0.0.33:2379") {
@@ -234,14 +231,14 @@ func TestExternalEtcdSkipsLocalMember(t *testing.T) {
 	}
 }
 
-func TestBinaryModeRendersUnits(t *testing.T) {
-	c, spec := masterSpec(t, "binary")
-	// staticpod 模式下不应该有单元文件；binary 模式必须有 kubelet.service。
+func TestKubeletRendersSystemdUnit(t *testing.T) {
+	c, spec := masterSpec(t)
+	// 控制面与 kubelet 都由 systemd unit 运行。
 	unit, ok := spec.Find(c.Paths.Resolve("/etc/systemd/system/kubelet.service"))
 	if !ok {
-		t.Fatal("binary 模式必须渲染 kubelet.service")
+		t.Fatal("必须渲染 kubelet.service")
 	}
-	for _, want := range []string{"[Unit]", "[Service]", "[Install]", "ExecStart=\"/usr/local/bin/kubelet\"", "WantedBy=multi-user.target"} {
+	for _, want := range []string{"[Unit]", "[Service]", "[Install]", "ExecStart=/usr/local/bin/kubelet", "WantedBy=multi-user.target"} {
 		if !strings.Contains(string(unit.Content), want) {
 			t.Errorf("kubelet.service 缺少 %q", want)
 		}
@@ -321,9 +318,8 @@ func TestMasterKubeletTaintDependsOnWorkerRole(t *testing.T) {
 	}
 }
 
-// TestBinaryModeRendersUnitsNotManifests 固定"两种模式唯一分叉点"：
-// binary 模式不产生静态 Pod 清单，而是产出 systemd unit，且 flags 完全相同。
-func TestBinaryModeRendersUnitsNotManifests(t *testing.T) {
+// TestControlPlaneRendersUnits 固定控制面组件全部以 systemd unit 运行。
+func TestControlPlaneRendersUnits(t *testing.T) {
 	cluster := clusterFor()
 	c := builderContext(t, cluster, "m1")
 	spec := renderAll(t, c)
@@ -333,16 +329,16 @@ func TestBinaryModeRendersUnitsNotManifests(t *testing.T) {
 	} {
 		unit, ok := spec.Find(c.Paths.Resolve("/etc/systemd/system/" + comp + ".service"))
 		if !ok {
-			t.Fatalf("binary 模式缺少 %s 的 unit", comp)
+			t.Fatalf("缺少 %s 的 systemd unit", comp)
 		}
 		body := string(unit.Content)
-		for _, want := range []string{"[Unit]", "[Service]", "[Install]", "ExecStart=\"/usr/local/bin/" + comp + "\"", "Restart=always"} {
+		for _, want := range []string{"[Unit]", "[Service]", "[Install]", "ExecStart=/usr/local/bin/" + comp, "Restart=always"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s 的 unit 缺少 %q:\n%s", comp, want, body)
 			}
 		}
 	}
-	// 参数必须与 staticpod 模式一致：apiserver 的 unit 里同样有这些 flag。
+	// apiserver 的 unit 必须带上关键 flag。
 	unit, _ := spec.Find(c.Paths.Resolve("/etc/systemd/system/kube-apiserver.service"))
 	body := string(unit.Content)
 	for _, want := range []string{
@@ -351,7 +347,7 @@ func TestBinaryModeRendersUnitsNotManifests(t *testing.T) {
 		"--secure-port=6443",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("binary 模式的 apiserver unit 缺少 %q", want)
+			t.Errorf("apiserver unit 缺少 %q", want)
 		}
 	}
 }
@@ -365,17 +361,15 @@ func TestJoiningMasterRendersEveryEtcdMember(t *testing.T) {
 	etcd := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/etcd.service")).Content)
 	for _, want := range []string{"--name=m2", "m1=https://10.0.0.1:2380", "m2=https://10.0.0.2:2380"} {
 		if !strings.Contains(etcd, want) {
-			t.Errorf("加入方 etcd 清单缺少 %q：\n%s", want, etcd)
+			t.Errorf("加入方 etcd unit 缺少 %q：\n%s", want, etcd)
 		}
 	}
 }
 
-// TestAuditLogPathIsWritableMount 覆盖真机踩到的坑：apiserver 的审计日志路径
-// 必须落在静态 Pod **可写**的挂载里。清单只把 /var/log/kubernetes 挂成可写
-// （audit-logs 卷），/etc/kubernetes 是只读挂载；日志写进只读目录时 apiserver
-// 直接 "ensureLogFile: ... read-only file system" 退出，控制面永远起不来。
+// TestAuditLogPathIsWritable 固定审计日志路径与策略路径分离：日志必须落在
+// /var/log/kubernetes，策略文件在 /etc/kubernetes/audit。
 func TestAuditLogPathIsWritableMount(t *testing.T) {
-	c, spec := masterSpec(t, "staticpod")
+	c, spec := masterSpec(t)
 	api := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/kube-apiserver.service")).Content)
 
 	if !strings.Contains(api, "--audit-log-path="+constants.AuditLogDir+"/") {
@@ -384,21 +378,20 @@ func TestAuditLogPathIsWritableMount(t *testing.T) {
 	if strings.Contains(api, "--audit-log-path="+constants.AuditDir+"/") {
 		t.Errorf("--audit-log-path 不得指向只读的 %s：\n%s", constants.AuditDir, api)
 	}
-	// 策略文件仍在只读目录（挂载点覆盖它）。策略路径走 Paths（测试根演练
-	// 时会带临时根），日志路径是容器内路径，不走 Paths。
+	// 策略路径走 Paths（测试根演练时会带临时根），日志路径固定不进 Paths。
 	if !strings.Contains(api, "--audit-policy-file="+c.Paths.Audit()+"/") {
 		t.Errorf("--audit-policy-file 应指向 %s：\n%s", c.Paths.Audit(), api)
 	}
 }
 
-// TestEtcdJoiningMasterUsesExistingState 覆盖真机踩到的坑。
+// TestEtcdJoiningMasterUsesExistingState 覆盖加入 master 的 etcd 初始状态。
 // 加入已有集群的 master 必须渲染 --initial-cluster-state=existing：
 // 用 new 配完整成员列表时，etcd 会**自建一个全新的集群**，与 init master 彻底分裂
 // （真机实测：m2/m3 组成独立三成员集群，m1 只看得到 m1，m2/m3 只看得到彼此，
 // RBAC 绑定也各不相干）。init master 仍然必须是 new 且只列自己。
 func TestEtcdJoiningMasterUsesExistingState(t *testing.T) {
 	// init master（m1）：new + 只列自己。
-	initCtx, _ := masterSpec(t, "staticpod")
+	initCtx, _ := masterSpec(t)
 	// 清掉夹具里的显式覆盖，验证渲染层能自己推导出正确状态。
 	initCtx.EtcdInitialClusterState = ""
 	initCtx.IsInitNode = true
@@ -410,7 +403,7 @@ func TestEtcdJoiningMasterUsesExistingState(t *testing.T) {
 	}
 
 	// 加入的 master（m2）：existing + 全成员列表。
-	joinCtx, _ := masterSpec(t, "staticpod")
+	joinCtx, _ := masterSpec(t)
 	host, _ := joinCtx.Cluster.Cluster.Hosts.FindHost("m2")
 	if host == nil {
 		t.Skip("夹具里没有 m2（该测试需要 3 master 配置）")
@@ -424,7 +417,7 @@ func TestEtcdJoiningMasterUsesExistingState(t *testing.T) {
 		t.Fatalf("加入的 master 必须是 existing，否则会自建集群导致分裂：\n%s", joinEtcd)
 	}
 	if !strings.Contains(joinEtcd, "--name=m2") {
-		t.Errorf("加入的 master 清单缺少 --name=m2：\n%s", joinEtcd)
+		t.Errorf("加入的 master unit 缺少 --name=m2：\n%s", joinEtcd)
 	}
 	if !strings.Contains(joinEtcd, "m1=https://") || !strings.Contains(joinEtcd, "m2=https://") {
 		t.Errorf("加入的 master 必须列出全部成员：\n%s", joinEtcd)
@@ -454,7 +447,7 @@ func TestKubeletHostnameUsesNodeName(t *testing.T) {
 // 纯控制面 master 不运行 Service 代理：aggregator 必须走 Endpoint 直连，
 // 否则 metrics-server 等聚合 API 在纯 master 上不可用。
 func TestAPIServerEnablesAggregatorRouting(t *testing.T) {
-	c, spec := masterSpec(t, "staticpod")
+	c, spec := masterSpec(t)
 	api := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/kube-apiserver.service")).Content)
 	if !strings.Contains(api, "--enable-aggregator-routing=true") {
 		t.Fatalf("kube-apiserver 缺少 --enable-aggregator-routing=true:\n%s", api)

@@ -61,7 +61,7 @@ type Context struct {
 	Release string
 	// PreviousRelease 是本机 node.yaml 记录的安装 release；非空且与 Release 不同
 	// 表示这是一次 release 变化——组件二进制变了但 unit/清单内容可能没变，
-	// 各 phase 必须据此重启服务/静态 Pod，否则 Check 会把"配置未变"误判为已完成。
+	// 各 phase 必须据此重启服务，否则 Check 会把"配置未变"误判为已完成。
 	PreviousRelease string
 	// DryRun 让 phase 只报告将要做什么，而不改动主机。
 	DryRun bool
@@ -69,6 +69,12 @@ type Context struct {
 	Report output.Reporter
 	// Now 返回当前时间（可注入）。
 	Now func() time.Time
+}
+
+// ReleaseChanged 报告本次运行是否在替换已安装的 release。
+// 二进制会随 release 变化而 unit/配置未必变化，相关 phase 必须据此重启组件。
+func ReleaseChanged(c *Context) bool {
+	return c != nil && c.PreviousRelease != "" && c.PreviousRelease != c.Release
 }
 
 // Reporter 返回一个非 nil 的 reporter。

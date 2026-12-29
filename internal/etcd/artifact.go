@@ -14,16 +14,15 @@ func DataInitialized(dataDir string) bool {
 	return err == nil
 }
 
-// stripFlagTokens 从一行里剔除以给定前缀开头的 flag token（容忍 token 外的引号），
+// stripFlagTokens 从一行里剔除以给定前缀开头的 flag token，
 // 其余 token 保持原顺序与间隔。
 func stripFlagTokens(line string, prefixes ...string) string {
 	tokens := strings.Fields(line)
 	kept := tokens[:0]
 	for _, tok := range tokens {
-		bare := strings.TrimLeft(tok, "\"'")
 		drop := false
 		for _, prefix := range prefixes {
-			if strings.HasPrefix(bare, prefix) {
+			if strings.HasPrefix(tok, prefix) {
 				drop = true
 				break
 			}
@@ -38,8 +37,8 @@ func stripFlagTokens(line string, prefixes ...string) string {
 // ArtifactMatches 比较 live 与期望的 etcd.service 内容。
 // initialized=true 时忽略 --initial-cluster 与 --initial-cluster-state：
 // etcd 在 WAL 存在后不再使用它们，而它们的值会随成员变化（join 写入当时的真实
-// 成员表，离线渲染写配置里的全量成员）。按 token 而不是按整行剔除：render 把每个
-// flag 渲染成带引号的独立 token（"--initial-cluster=…"），多个 flag 也可能同行。
+// 成员表，离线渲染写配置里的全量成员）。按 token 而不是按整行剔除，多个 flag
+// 也可能同行。
 func ArtifactMatches(live, expected []byte, initialized bool) bool {
 	normalize := func(data []byte) []string {
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")

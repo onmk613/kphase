@@ -15,8 +15,8 @@ func TestCatalogueInvariants(t *testing.T) {
 	if len(c.Authorities) != 3 {
 		t.Fatalf("authorities = %d，期望 3", len(c.Authorities))
 	}
-	if len(c.Leaves) != 12 {
-		t.Fatalf("leaves = %d，期望 12", len(c.Leaves))
+	if len(c.Leaves) != 13 {
+		t.Fatalf("leaves = %d，期望 13", len(c.Leaves))
 	}
 	ids := map[CertID]bool{}
 	certFiles := map[string]bool{}
@@ -49,8 +49,11 @@ func TestCatalogueInvariants(t *testing.T) {
 			t.Errorf("CA %s 缺少文件名", a.ID)
 		}
 	}
-	if got := len(c.KubeconfigLeaves()); got != 5 {
-		t.Fatalf("kubeconfig leaves = %d，期望 5", got)
+	if got := len(c.KubeconfigLeaves(Target{IsMaster: true, IsWorker: true, KubeVIP: true})); got != 6 {
+		t.Fatalf("kubeconfig leaves = %d，期望 6", got)
+	}
+	if got := len(c.KubeconfigLeaves(Target{IsMaster: true, IsWorker: true})); got != 5 {
+		t.Fatalf("未启用 kube-vip 时 kubeconfig leaves = %d，期望 5", got)
 	}
 }
 
@@ -87,6 +90,30 @@ func TestLeafSubjects(t *testing.T) {
 	if cn != "system:node:m1" || !reflect.DeepEqual(orgs, []string{constants.GroupSystemNodes}) {
 		t.Fatalf("kubelet subject = %q/%v", cn, orgs)
 	}
+}
+
+func TestKubeVIPLeafPlacementAndRestart(t *testing.T) {
+	leaf := mustLeaf(t, CertKubeVIP)
+	if leaf.KubeconfigFile != constants.KubeVIPKubeconfigName || !slices.Contains(leaf.Restart, constants.ComponentKubeVIP) {
+		t.Fatalf("kube-vip 叶子证书定义不正确: %+v", leaf)
+	}
+	cn, orgs := leaf.SubjectFor("m1")
+	if cn != constants.UserKubeVIP || !reflect.DeepEqual(orgs, []string{constants.GroupKubeVIP}) {
+		t.Fatalf("kube-vip subject = %q/%v", cn, orgs)
+	}
+	with := leafIDs(DefaultCatalogue.KubeconfigLeaves(Target{IsMaster: true, KubeVIP: true}))
+	without := leafIDs(DefaultCatalogue.KubeconfigLeaves(Target{IsMaster: true}))
+	if !slices.Contains(with, CertKubeVIP) || slices.Contains(without, CertKubeVIP) {
+		t.Fatalf("kube-vip kubeconfig 只应在启用的 master 上出现: with=%v without=%v", with, without)
+	}
+}
+
+func leafIDs(leaves []Leaf) []CertID {
+	out := make([]CertID, 0, len(leaves))
+	for _, l := range leaves {
+		out = append(out, l.ID)
+	}
+	return out
 }
 
 // TestShippedFiles 固定 join 证书包的证书文件集合。

@@ -17,8 +17,8 @@
 | 资源 | 建议 ≥ 2 vCPU、≥ 2 GiB 内存，数据目录留足磁盘/inode；preflight 不再自动检查资源（安装前请自行确认） |
 | cgroup | 必须 v2（Kubernetes ≥ 1.35 的 kubelet 在 cgroup v1 上不会启动；preflight 直接失败） |
 | 容器 | 不支持在容器内执行 host-init |
-| 宿主命令 | `systemctl`、`modprobe`、`sysctl`；worker 还需要 `iptables`（bridge/portmap/kube-proxy 依赖）；配置了 `hooks` 时还需要 `sh`。`nftables` 模式的 `nft` 在 kube-proxy 镜像内，不要求宿主安装。preflight 会检查必需命令与端口（含 10249/10256/8404）是否空闲 |
-| 端口 | apiserver 端口（默认 6443）、2379、2380、10250、20244、10256 等；HA 外部入口需自备 LB |
+| 宿主命令 | `systemctl`、`modprobe`、`sysctl`；worker 还需要 `iptables`（bridge/portmap/kube-proxy 依赖）；配置了 `hooks` 时还需要 `sh`。`nftables` 模式的 `nft` 在 kube-proxy 镜像内，不要求宿主安装。preflight 会检查必需命令与端口（含 10249/10256）是否空闲 |
+| 端口 | apiserver 端口（默认 6443）、2379、2380、10250、20244、10256 等；HA 入口由 kube-vip 或自备外部 LB 提供 |
 | 权限 | 写命令（`init`/`join`/`node repair`/`reset`/`cert renew`/`cert timer`/`bundle load`/`etcd snapshot create\|restore`）需 root，以非 root 运行会在动手前被拒绝并提示 `sudo`；查询类不需要。集群级命令需 master 上的 `admin.conf` 或 `super-admin.conf` |
 
 ---
@@ -64,15 +64,17 @@ go build -o bin/kphase ./cmd/kphase
 Service 代理统一由 **kube-proxy** 承担，kphase 以 DaemonSet 部署（hostNetwork，
 使用自己的 ServiceAccount token 访问 apiserver）：
 
-- `network.plugin=kube-router`（默认）：kube-router 只做 CNI/路由/网络策略，
+- `network.kubeRouter.enabled=true`（默认）：kube-router 只做 CNI/路由/网络策略，
   固定 `--run-service-proxy=false`，不自动替换 kube-proxy；CNI conflist 由 kube-router
   自己生成并写入 `/etc/cni/net.d`，kphase 只提供基础模板；
-- `network.plugin=none`：第三方 CNI 自己生成 CNI 配置；kphase 不写 CNI 配置，但默认仍部署 kube-proxy；
+- `network.kubeRouter.enabled=false`：关闭 kube-router，由第三方 CNI 自己生成 CNI 配置；kphase 不写 CNI 配置，但默认仍部署 kube-proxy；
   如果第三方 CNI 自带 kube-proxy replacement（Cilium/Calico 等），把
   `network.kubeProxy.enabled` 设为 `false`。
 
 ```yaml
 network:
+  kubeRouter:
+    enabled: true        # 默认 true；false 时由第三方 CNI 接管
   kubeProxy:
     enabled: true        # 默认 true
     mode: ipvs           # ipvs（默认）| iptables | nftables
@@ -84,9 +86,9 @@ network:
 kube-proxy 会自行清理另一种模式的规则。
 
 容器运行时固定为 kphase 托管的 containerd（`runtime` phase 负责二进制、unit、
-`config.toml` 与 CNI 插件）；第三方 CNI（`network.plugin: none`）以及 Service 代理
+`config.toml` 与 CNI 插件）；第三方 CNI（`network.kubeRouter.enabled: false`）以及 Service 代理
 的完整写法见 [`cluster-config.md`](cluster-config.md) 的 `node.runtime` /
-`network.plugin` / `network.kubeProxy`，命令行用法见
+`network.kubeRouter` / `network.kubeProxy`，命令行用法见
 [`cli-reference.md`](cli-reference.md)。
 
 ---
@@ -99,18 +101,33 @@ kphase config validate -f cluster.yaml     # 严格校验（未知字段会报�
 ```
 
 从 [`../cluster.yaml`](../cluster.yaml) 复制并按环境修改：`cluster.hosts`、`address`、`roles`、
-`controlPlane.externalEndpoints`、`network.podCIDR/serviceCIDR` 等。
+`controlPlane.endpoint`、`network.podCIDR/serviceCIDR` 等。
 
-如果集群已经有稳定 VIP/DNS，把它写进 `controlPlane.externalEndpoints` 即可：worker
-直接使用该入口，不部署本地 haproxy；kubelet 使用列表中的第一个 endpoint，因此多
-master 下这里必须填 VIP/DNS，不能填某台 master 的地址。LB 对外端口与 apiserver 监听端口
-不同时写成 `host:port`（例如 `vip.example.com:16443`）；apiserver 监听端口用
-`controlPlane.apiServer.port` 配置（默认 6443），worker 本地代理会跟随同一端口。
+纯 worker，以及多 master 集群里的 worker 角色（含混合节点），都必须通过稳定的
+`controlPlane.endpoint` 访问 apiserver。两种提供方式：
+
+- **kube-vip（kphase 托管）**：`controlPlane.endpoint` 写 kubelet 使用的完整入口 URL（如
+  `https://api.example.com:6443`），并设置 `controlPlane.kubeVip.enabled: true` 与
+  `controlPlane.kubeVip.address: 10.0.0.100`；endpoint 是 kubelet 使用的入口，与 VIP 不必字面相同
+  （例如通过 DNS 关联）。kphase 会在每台 master 上以宿主二进制 +
+  systemd 部署 kube-vip。要求 master 与访问 VIP 的 worker 在同一二层广播域（ARP 模式），
+  VIP 需要提前预留；ARP 默认是 leader 单活 VIP，不是跨 master 轮询负载均衡。
+- **外部 LB/VIP/DNS（用户自备）**：把完整入口 URL 写进 `controlPlane.endpoint`，不要配置 `kubeVip`。
+  支持 DNS 和与 apiserver 不同的对外端口（例如 `https://vip.example.com:16443`），由外部 LB 转到
+  `controlPlane.apiServer.port`。
+
+kubelet 只使用 `controlPlane.endpoint` 这一个地址。多 master 下这里必须是稳定 VIP/DNS，
+不能填某台 master 的地址；入口主机也不能是回环/链路本地/组播/广播地址或 `localhost`。
+单 master 可以填自己的地址，但不会获得故障切换。kube-vip 模式
+要求 endpoint 端口等于 `controlPlane.apiServer.port`；master 本机组件固定访问
+`127.0.0.1:<apiServer.port>`。apiserver 端口用
+`controlPlane.apiServer.port` 配置（默认 6443）。完整规则见
+[`cluster-config.md`](cluster-config.md) §4.5。
 
 配置只有一种来源：**每个节点本地都有一份 `cluster.yaml`**，`init`/`join` 用 `-f` 指定或使用默认路径。每个节点都可以有自己的文件，但必须遵守：
 
 - 所有节点的文件都包含完整的全部 master host 条目；
-- 所有节点一致：master hosts、`controlPlane.externalEndpoints`、`controlPlane.apiServer.port`、`kubernetesVersion`、`network.*`、`images.*`；
+- 所有节点一致：master hosts、`controlPlane.endpoint`、`controlPlane.apiServer.port`、`kubernetesVersion`、`network.*`、`images.*`；
 - 所有 master 一致：完整 `controlPlane.*` 与 `addons.*`；
 - 可以因节点不同：`node.*`、顶层 `hooks`、worker 自己的 host 条目。
 
@@ -191,7 +208,7 @@ kphase join 10.0.0.1 --token abcdef.0123456789abcdef \
 kphase join 10.0.0.1 --token abcdef.0123456789abcdef \
   --discovery-token-ca-cert-hash sha256:... -f /usr/local/kphase/cluster.yaml \
   --control-plane --certificate-key <64 位 hex>
-# runtime phase 会在 containerd 就绪后自动导入离线镜像（pause/haproxy/kube-router/kube-proxy/CoreDNS）
+# runtime phase 会在 containerd 就绪后自动导入离线镜像（pause/kube-router/kube-proxy/CoreDNS）
 ```
 
 - worker 从 `kube-public/cluster-info` 取得并校验 CA，比较本机 `sharedConfigDigest` 后

@@ -22,7 +22,7 @@ const DefaultClientTimeout = 30 * time.Second
 
 // KubernetesClientAt 从 kubeconfig 文件构造 clientset，并可覆盖 server 地址。
 // endpoint 为空时与 KubernetesClient 完全一致；非空时只改 Host，客户端认证
-// （kubelet.conf 的 system:node 证书）保持不变。worker 的 local-proxy 故障时，
+// （kubelet.conf 的 system:node 证书）保持不变。kube-vip VIP 或外部入口故障时，
 // `node repair --api-server-endpoint <master>:<port>` 用它直连 apiserver。
 func KubernetesClientAt(path, endpoint string) (kubernetes.Interface, error) {
 	cfg, err := clientcmd.BuildConfigFromFlags("", path)

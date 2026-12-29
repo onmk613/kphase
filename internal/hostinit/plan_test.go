@@ -146,8 +146,10 @@ func TestPlanContents(t *testing.T) {
 	}
 }
 
-// TestPlanDirsRespectRoles 固定：纯控制面 master 不创建 kubelet、containerd
-// 与 CNI 数据目录；worker 和 master+worker 混合节点仍然需要它们。
+// TestPlanDirsRespectRoles 固定目录创建范围：
+//   - 纯控制面 master 不创建 kubelet、containerd、CNI 与 manifests；
+//   - 纯 worker 不创建 local etcd、audit 与 encryption 目录；
+//   - worker 与 master+worker 混合节点仍需要各自的角色目录。
 func TestPlanDirsRespectRoles(t *testing.T) {
 	cfg := testConfig()
 	cfg.Node.Kubelet.RootDir = "/data/kubelet"
@@ -166,6 +168,13 @@ func TestPlanDirsRespectRoles(t *testing.T) {
 		constants.CNIConfigDir,
 		constants.CNIBinDir,
 		constants.CNIDataDir,
+		constants.ManifestsDir,
+	}
+	masterDirs := []string{
+		"/data/etcd",
+		constants.EtcdPKIDir,
+		constants.AuditDir,
+		constants.EncryptionConfigDir,
 	}
 	for _, host := range cfg.Cluster.Hosts {
 		dirs := section32Dirs(cfg, &host)
@@ -175,12 +184,22 @@ func TestPlanDirsRespectRoles(t *testing.T) {
 				t.Errorf("%s: directory %s present=%v, want %v", host.Name, dir, present, host.IsWorker())
 			}
 		}
-		_, hasEtcdData := dirs["/data/etcd"]
-		if hasEtcdData != host.IsMaster() {
-			t.Errorf("%s: etcd data dir present=%v, want %v", host.Name, hasEtcdData, host.IsMaster())
+		for _, dir := range masterDirs {
+			_, present := dirs[dir]
+			if present != host.IsMaster() {
+				t.Errorf("%s: directory %s present=%v, want %v", host.Name, dir, present, host.IsMaster())
+			}
 		}
-		// 与角色无关的控制面/数据目录仍必须存在。
-		for _, dir := range []string{constants.KubernetesDir, constants.PKIDir, constants.KphaseDir} {
+		// 与角色无关的目录仍必须存在。
+		for _, dir := range []string{
+			constants.KubernetesDir,
+			constants.PKIDir,
+			constants.KphaseDir,
+			constants.DesiredDir,
+			constants.StateDir,
+			constants.ArtifactsDir,
+			constants.BackupDir,
+		} {
 			if _, ok := dirs[dir]; !ok {
 				t.Errorf("%s: missing common directory %s", host.Name, dir)
 			}

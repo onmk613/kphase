@@ -2,6 +2,87 @@ package config
 
 import "github.com/onmk613/kphase/internal/constants"
 
+// KubeVIPInterfaceAuto 让 kube-vip 自动选择默认路由网卡。
+const (
+	KubeVIPInterfaceAuto = "auto"
+)
+
+// kube-vip 健康检查的默认值。
+const (
+	DefaultKubeVIPHealthCheckPeriodSeconds    = 5
+	DefaultKubeVIPHealthCheckTimeoutSeconds   = 3
+	DefaultKubeVIPHealthCheckFailureThreshold = 3
+)
+
+// KubeVIPSpec 配置 controlPlane.kubeVip：由 kphase 托管的 kube-vip
+// （默认 ARP + leader election）。
+// Enabled=true 时在每台 master 上部署 kube-vip 并绑定 Address；未启用时由用户自备
+// 外部 LB/DNS，或回退到第一台 master。
+type KubeVIPSpec struct {
+	// Enabled 是否由 kphase 在 master 上部署 kube-vip。
+	Enabled bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	// Address 是 kube-vip 绑定的 IPv4 VIP；启用时必填。
+	Address string `json:"address,omitempty" yaml:"address,omitempty"`
+	// Interface 是绑定 VIP 的网卡；auto 表示省略该字段，让 kube-vip 自动选择默认路由网卡。
+	Interface string `json:"interface,omitempty" yaml:"interface,omitempty"`
+	// HealthCheck 探测本机 apiserver 的 /readyz；默认开启。
+	HealthCheck *KubeVIPHealthCheckSpec `json:"healthCheck,omitempty" yaml:"healthCheck,omitempty"`
+	// ExtraArgs 是透传给 kube-vip manager 的额外 CLI flag。
+	ExtraArgs map[string]string `json:"extraArgs,omitempty" yaml:"extraArgs,omitempty"`
+}
+
+// KubeVIPHealthCheckSpec 配置 kube-vip 的控制面健康检查。
+type KubeVIPHealthCheckSpec struct {
+	Enabled          *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	PeriodSeconds    int   `json:"periodSeconds,omitempty" yaml:"periodSeconds,omitempty"`
+	TimeoutSeconds   int   `json:"timeoutSeconds,omitempty" yaml:"timeoutSeconds,omitempty"`
+	FailureThreshold int   `json:"failureThreshold,omitempty" yaml:"failureThreshold,omitempty"`
+}
+
+// EffectiveInterface 返回 kube-vip 配置里应写入的网卡名；auto/空返回空串，
+// 让 kube-vip 使用默认路由网卡并监控其变化。
+func (s *KubeVIPSpec) EffectiveInterface() string {
+	if s == nil {
+		return ""
+	}
+	if s.Interface == "" || s.Interface == KubeVIPInterfaceAuto {
+		return ""
+	}
+	return s.Interface
+}
+
+// HealthCheckEnabled 报告健康检查是否启用；未显式关闭时默认开启。
+func (s *KubeVIPSpec) HealthCheckEnabled() bool {
+	if s == nil || s.HealthCheck == nil || s.HealthCheck.Enabled == nil {
+		return true
+	}
+	return *s.HealthCheck.Enabled
+}
+
+// HealthCheckPeriodSeconds 返回健康检查周期。
+func (s *KubeVIPSpec) HealthCheckPeriodSeconds() int {
+	if s == nil || s.HealthCheck == nil || s.HealthCheck.PeriodSeconds <= 0 {
+		return DefaultKubeVIPHealthCheckPeriodSeconds
+	}
+	return s.HealthCheck.PeriodSeconds
+}
+
+// HealthCheckTimeoutSeconds 返回单次健康检查超时。
+func (s *KubeVIPSpec) HealthCheckTimeoutSeconds() int {
+	if s == nil || s.HealthCheck == nil || s.HealthCheck.TimeoutSeconds <= 0 {
+		return DefaultKubeVIPHealthCheckTimeoutSeconds
+	}
+	return s.HealthCheck.TimeoutSeconds
+}
+
+// HealthCheckFailureThreshold 返回连续失败多少次后放弃领导权。
+func (s *KubeVIPSpec) HealthCheckFailureThreshold() int {
+	if s == nil || s.HealthCheck == nil || s.HealthCheck.FailureThreshold <= 0 {
+		return DefaultKubeVIPHealthCheckFailureThreshold
+	}
+	return s.HealthCheck.FailureThreshold
+}
+
 // PKISpec 配置证书颁发机构。
 type PKISpec struct {
 	KeyAlgorithm         string         `json:"keyAlgorithm,omitempty" yaml:"keyAlgorithm,omitempty"`
@@ -63,10 +144,13 @@ type ControlPlaneSpec struct {
 	APIServer         APIServerSpec `json:"apiServer,omitempty" yaml:"apiServer,omitempty"`
 	ControllerManager ExtraArgsSpec `json:"controllerManager,omitempty" yaml:"controllerManager,omitempty"`
 	Scheduler         ExtraArgsSpec `json:"scheduler,omitempty" yaml:"scheduler,omitempty"`
-	// ExternalEndpoints 是集群稳定外部入口（VIP/DNS）；非空时 worker 直接使用，
-	// 不部署本地 haproxy。kubelet 只使用列表中的第一个地址。
-	ExternalEndpoints []string `json:"externalEndpoints,omitempty" yaml:"externalEndpoints,omitempty"`
-	CertSANs          []string `json:"certSANs,omitempty" yaml:"certSANs,omitempty"`
+	// Endpoint 是集群稳定 API 入口的完整 URL（https://host:port），供 worker、
+	// DaemonSet、join、cluster-info 与外部客户端使用。
+	Endpoint string `json:"endpoint,omitempty" yaml:"endpoint,omitempty"`
+	// KubeVIP 由 kphase 托管的控制面 VIP；启用时 master 上部署 kube-vip 并绑定
+	// kubeVip.address。master 本机组件固定访问 127.0.0.1:<apiServer.port>。
+	KubeVIP  *KubeVIPSpec `json:"kubeVip,omitempty" yaml:"kubeVip,omitempty"`
+	CertSANs []string     `json:"certSANs,omitempty" yaml:"certSANs,omitempty"`
 }
 
 // APIServerSpec 配置 kube-apiserver。
@@ -74,8 +158,8 @@ type ControlPlaneSpec struct {
 // apiServer.extraArgs 会被保留 flag 校验拒绝。
 type APIServerSpec struct {
 	// Port 是 kube-apiserver 的 HTTPS 监听端口，默认 6443。
-	// worker 本地代理会监听同一个端口，因此 127.0.0.1:<port> 在所有节点上
-	// 都指向“本机的 apiserver 入口”（master 是本机 apiserver，worker 是 haproxy）。
+	// master 上的本机 kubeconfig 与 kube-vip 健康检查都使用这个端口；kube-vip
+	// 管理的 VIP 端口也必须与它相同。
 	Port      int               `json:"port,omitzero" yaml:"port,omitempty"`
 	ExtraArgs map[string]string `json:"extraArgs,omitempty" yaml:"extraArgs,omitempty"`
 }
@@ -93,11 +177,9 @@ type ExtraArgsSpec struct {
 	ExtraArgs map[string]string `json:"extraArgs,omitempty" yaml:"extraArgs,omitempty"`
 }
 
-// LocalProxyEnabled 报告 kphase 是否应部署 worker 上的 haproxy。
-// externalEndpoints 表示集群已有稳定的外部入口（VIP/DNS），worker 直接使用它；
-// 此时不需要每台 worker 维护 haproxy。
-func (s ControlPlaneSpec) LocalProxyEnabled() bool {
-	return len(s.ExternalEndpoints) == 0
+// KubeVIPEnabled 报告是否由 kphase 在 master 上部署 kube-vip。
+func (s ControlPlaneSpec) KubeVIPEnabled() bool {
+	return s.KubeVIP != nil && s.KubeVIP.Enabled
 }
 
 // AuditSpec 配置 apiserver 审计。

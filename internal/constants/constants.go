@@ -12,19 +12,14 @@ const (
 	PKIDir = KubernetesDir + "/pki"
 	// EtcdPKIDir 存放本地 etcd 的 PKI。
 	EtcdPKIDir = PKIDir + "/etcd"
-	// ManifestsDir 存放生效中的静态 Pod 清单。
+	// ManifestsDir 是 kubelet 的 staticPodPath（kphase 不写入静态 Pod 清单）。
 	ManifestsDir = KubernetesDir + "/manifests"
-	// TmpDir 用于原子替换清单。
-	TmpDir = KubernetesDir + "/tmp"
 	// EncryptionConfigDir 存放 Secret 加密配置。
 	EncryptionConfigDir = KubernetesDir + "/encryption"
-	// AuditDir 存放 apiserver 审计策略（在静态 Pod 内为只读）。
+	// AuditDir 存放 apiserver 审计策略。
 	AuditDir = KubernetesDir + "/audit"
 	// AuditLogDir 是 apiserver 写入审计日志的位置。
-	// 必须是**可写**路径：静态 Pod 只把 /var/log/kubernetes 挂成可写
-	// （kube-apiserver 清单的 audit-logs 卷），/etc/kubernetes 是只读挂载。
-	// 真机实测：日志跟着策略写进 /etc/kubernetes/audit 时 apiserver 直接
-	// "ensureLogFile: open /etc/kubernetes/audit/audit.log: read-only file system" 退出。
+	// 与策略文件分目录存放，日志轮转由 apiserver 自己管理。
 	AuditLogDir = "/var/log/kubernetes"
 	// KubeletDir 是 kubelet 的状态目录。
 	KubeletDir = "/var/lib/kubelet"
@@ -97,9 +92,23 @@ const (
 
 	// KubeconfigAdminPath 是默认的集群级凭据路径。
 	KubeconfigAdminPath = KubernetesDir + "/" + AdminKubeconfigName
+	// KubeVIPKubeconfigName 是 kube-vip 二进制使用的专用 kubeconfig。
+	KubeVIPKubeconfigName = "kube-vip.conf"
+	// KubeVIPConfigPath 是 kube-vip 运行时配置（--config-file）。
+	KubeVIPConfigPath = KubernetesDir + "/kube-vip.yaml"
+	// KubeVIPClientCertName / KubeVIPClientKeyName 是 kube-vip 客户端身份证书。
+	KubeVIPClientCertName = "kube-vip.crt"
+	KubeVIPClientKeyName  = "kube-vip.key"
 
 	// GroupClusterAdmins 是 admin.conf 使用的组。
 	GroupClusterAdmins = "kphase:cluster-admins"
+	// UserKubeVIP / GroupKubeVIP 是 kube-vip 控制面客户端身份；它只被授予
+	// kube-vip 所需的 Lease / Node 等权限，不复用 cluster-admin。
+	UserKubeVIP  = "kphase-kube-vip"
+	GroupKubeVIP = "kphase:kube-vip"
+	// ClusterRoleKubeVIP 是授予 GroupKubeVIP 的最小 RBAC 角色（规则对齐
+	// kube-vip v1.3.3 的控制面与服务模式，保证启用后续能力时不需要放宽权限）。
+	ClusterRoleKubeVIP = "kphase:kube-vip"
 	// UserAPIServerKubeletClient 是 apiserver kubelet 客户端证书的 CN。
 	UserAPIServerKubeletClient = "kphase:apiserver-kubelet-client"
 	// UserEtcdClient 是 kphase etcd 客户端证书的 CN。
@@ -156,7 +165,6 @@ const (
 	BGPPort               = 179
 	KubeProxyMetricsPort  = 10249
 	KubeProxyHealthzPort  = 10256
-	LocalProxyStatsPort   = 8404
 )
 
 // 控制平面组件名称。
@@ -168,7 +176,7 @@ const (
 	ComponentKubelet           = "kubelet"
 	ComponentKubeRouter        = "kube-router"
 	ComponentKubeProxy         = "kube-proxy"
-	ComponentLocalProxy        = "local-proxy"
+	ComponentKubeVIP           = "kube-vip"
 	ComponentCoreDNS           = "coredns"
 	ComponentKubectl           = "kubectl"
 )

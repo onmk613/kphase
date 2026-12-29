@@ -40,8 +40,9 @@ type LeaveOptions struct {
 	Purge bool
 	// ContainerdDataDir 是 --purge 时要删除的 containerd 数据目录。
 	ContainerdDataDir string
-	// CNIPlugin 原样传给本机 reset；只清理该 plugin 下属 kphase 自管的 CNI 文件。
-	CNIPlugin string
+	// KubeRouterEnabled 原样传给本机 reset；只清理 kube-router 启用时 kphase
+	// 自管的 CNI 文件。
+	KubeRouterEnabled *bool
 	// Report 接收进度消息。
 	Report output.Reporter
 	// DryRun 只输出计划，不改集群与主机。
@@ -265,7 +266,7 @@ func (o *LeaveOptions) resetOptions() *Options {
 		KeepHostInit:      o.KeepHostInit,
 		Purge:             o.Purge,
 		ContainerdDataDir: o.ContainerdDataDir,
-		CNIPlugin:         o.CNIPlugin,
+		KubeRouterEnabled: o.KubeRouterEnabled,
 		DryRun:            o.DryRun,
 		Report:            o.Report,
 	}

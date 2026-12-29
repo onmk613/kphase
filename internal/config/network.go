@@ -2,7 +2,6 @@ package config
 
 // NetworkSpec 配置 Pod 与 Service 网络。
 type NetworkSpec struct {
-	Plugin           string         `json:"plugin" yaml:"plugin"`
 	PodCIDR          string         `json:"podCIDR,omitempty" yaml:"podCIDR,omitempty"`
 	ServiceCIDR      string         `json:"serviceCIDR,omitempty" yaml:"serviceCIDR,omitempty"`
 	ClusterDNS       string         `json:"clusterDNS,omitempty" yaml:"clusterDNS,omitempty"`
@@ -14,6 +13,9 @@ type NetworkSpec struct {
 
 // KubeRouterSpec 配置 kube-router。
 type KubeRouterSpec struct {
+	// Enabled 控制是否部署 kphase 托管的 kube-router，默认 true。
+	// 关闭后由用户自行部署第三方 CNI；kphase 不创建 kube-router 集群对象。
+	Enabled       *bool             `json:"enabled,omitzero" yaml:"enabled,omitempty"`
 	RunRouter     *bool             `json:"runRouter,omitzero" yaml:"runRouter,omitempty"`
 	RunFirewall   *bool             `json:"runFirewall,omitzero" yaml:"runFirewall,omitempty"`
 	EnableOverlay *bool             `json:"enableOverlay,omitzero" yaml:"enableOverlay,omitempty"`
@@ -21,6 +23,18 @@ type KubeRouterSpec struct {
 	ClusterASN    *int64            `json:"clusterAsn,omitzero" yaml:"clusterAsn,omitempty"`
 	MTU           int               `json:"mtu,omitzero" yaml:"mtu,omitempty"`
 	ExtraArgs     map[string]string `json:"extraArgs,omitempty" yaml:"extraArgs,omitempty"`
+}
+
+// KubeRouterEnabled 报告是否部署 kphase 管理的 kube-router。
+// 未显式配置时默认为 true；关闭后由用户自行提供 CNI。
+func (c *Cluster) KubeRouterEnabled() bool {
+	if c == nil {
+		return false
+	}
+	if c.Network.KubeRouter.Enabled == nil {
+		return true
+	}
+	return *c.Network.KubeRouter.Enabled
 }
 
 // KubeProxySpec 配置 kube-proxy。

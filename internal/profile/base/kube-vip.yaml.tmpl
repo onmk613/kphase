@@ -1,0 +1,26 @@
+# Managed by kphase. Do not edit manually.
+enableARP: true
+enableBGP: false
+enableControlPlane: true
+enableLeaderElection: true
+enableServices: false
+enableLoadBalancer: false
+enableNodeLabeling: false
+address: {{ .Address | quote }}
+port: {{ .Port }}
+{{- if .Interface }}
+interface: {{ .Interface | quote }}
+{{- end }}
+leaseNodeName: {{ .NodeName | quote }}
+namespace: kube-system
+leaseName: plndr-cp-lock
+k8sConfigFile: {{ .KubeconfigFile | quote }}
+{{- if .HealthCheckEnabled }}
+controlPlaneHealthCheck:
+  address: {{ .HealthCheckURL | quote }}
+  periodSeconds: {{ .HealthCheckPeriodSeconds }}
+  timeoutSeconds: {{ .HealthCheckTimeoutSeconds }}
+  failureThreshold: {{ .HealthCheckFailureThreshold }}
+  caPath: {{ .CAPath | quote }}
+{{- end }}
+prometheusHTTPServer: ""

@@ -41,6 +41,7 @@ func testCluster() *clusterconfig.Cluster {
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster}},
 		{Name: "w1", Address: "10.0.0.11", Roles: []clusterconfig.Role{clusterconfig.RoleWorker}},
 	}
+	c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
 	clusterconfig.SetDefaults(c)
 	return c
 }
@@ -78,6 +79,8 @@ func TestBuildProducesEveryDocumentedResource(t *testing.T) {
 		"clusterrolebinding/kphase:bootstrap:master",
 		"clusterrolebinding/kphase:apiserver-kubelet-admin",
 		"clusterrolebinding/kphase:cluster-admins",
+		"clusterrole/kphase:kube-vip",
+		"clusterrolebinding/kphase:kube-vip",
 		"role/kube-system/kphase:bootstrap:certs",
 		"rolebinding/kube-system/kphase:bootstrap:certs",
 		"role/kube-public/kphase:bootstrap:cluster-info",
@@ -217,19 +220,18 @@ func TestSummaryAndNamesAreDeterministic(t *testing.T) {
 			t.Fatalf("Names() 不确定: %v vs %v", first, second)
 		}
 	}
-	// 9 条 ClusterRoleBinding 里的两条 cluster-info 绑定换成了 kube-public 的
-	// Role/RoleBinding（内置 system:public-info-viewer 读不到 ConfigMap）。
-	if !strings.Contains(rs.Summary(), "clusterrolebinding=7") ||
+	// kube-vip 的 ClusterRole + 绑定是唯一自建 ClusterRole；其余仍绑定内置角色。
+	if !strings.Contains(rs.Summary(), "clusterrole=1") ||
+		!strings.Contains(rs.Summary(), "clusterrolebinding=8") ||
 		!strings.Contains(rs.Summary(), "role=2") ||
 		!strings.Contains(rs.Summary(), "rolebinding=2") ||
-		strings.Contains(rs.Summary(), "clusterrole=") || strings.Contains(rs.Summary(), "namespace=") {
+		strings.Contains(rs.Summary(), "namespace=") {
 		t.Fatalf("Summary 不正确: %s", rs.Summary())
 	}
 }
 
-// TestBindingsTargetBuiltInRoles 固定 RBAC 只绑内置角色、不自建等价规则，
-// 且 admin.conf 的组绑内置 cluster-admin。cluster-info 的读权限不在内置角色里，
-// 由 TestBootstrapGroupsCanReadClusterInfo 单独覆盖。
+// TestBindingsTargetBuiltInRoles 固定内置角色绑定不漂移，且 admin.conf 的组绑
+// 内置 cluster-admin；唯一的自建 ClusterRole 是 kube-vip 专用最小权限角色。
 func TestBindingsTargetBuiltInRoles(t *testing.T) {
 	rs, err := Build(testOptions())
 	if err != nil {
@@ -245,10 +247,69 @@ func TestBindingsTargetBuiltInRoles(t *testing.T) {
 	if roleRef["kphase:cluster-admins"] != "cluster-admin" {
 		t.Errorf("kphase:cluster-admins 应绑内置 cluster-admin，实际 %q", roleRef["kphase:cluster-admins"])
 	}
-	for _, role := range roleRef {
-		if strings.HasPrefix(role, "kphase:") {
-			t.Errorf("不应再引用自建 ClusterRole %q", role)
+	if roleRef["kphase:kube-vip"] != constants.ClusterRoleKubeVIP {
+		t.Errorf("kube-vip 绑定应引用 %s，实际 %q", constants.ClusterRoleKubeVIP, roleRef["kphase:kube-vip"])
+	}
+	for name, role := range roleRef {
+		if name != "kphase:kube-vip" && strings.HasPrefix(role, "kphase:") {
+			t.Errorf("除 kube-vip 外不应引用自建 ClusterRole %q", role)
 		}
+	}
+}
+
+// TestKubeVIPRBAC 固定 kube-vip 专用身份的最小权限：Leader Election 所需的
+// Lease、节点访问与 kube-vip 控制面使用的资源都在角色里，且只绑定到专用组。
+func TestKubeVIPRBAC(t *testing.T) {
+	rs, err := Build(testOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role *rbacv1.ClusterRole
+	for _, r := range rs.ClusterRoles {
+		if r.Name == constants.ClusterRoleKubeVIP {
+			role = r
+		}
+	}
+	if role == nil {
+		t.Fatalf("缺少 kube-vip ClusterRole: %v", rs.Names())
+	}
+	verbs := map[string]map[string]bool{}
+	for _, rule := range role.Rules {
+		for _, res := range rule.Resources {
+			if verbs[res] == nil {
+				verbs[res] = map[string]bool{}
+			}
+			for _, verb := range rule.Verbs {
+				verbs[res][verb] = true
+			}
+		}
+	}
+	for _, want := range []struct{ resource, verb string }{
+		{"leases", "create"},
+		{"leases", "update"},
+		{"nodes", "get"},
+		{"services/status", "update"},
+	} {
+		if !verbs[want.resource][want.verb] {
+			t.Errorf("kube-vip ClusterRole 缺少 %s %s: %+v", want.verb, want.resource, role.Rules)
+		}
+	}
+	var found bool
+	for _, b := range rs.ClusterRoleBindings {
+		if b.Name != constants.ClusterRoleKubeVIP {
+			continue
+		}
+		found = true
+		if b.RoleRef.Name != constants.ClusterRoleKubeVIP {
+			t.Errorf("kube-vip binding 引用了 %q", b.RoleRef.Name)
+		}
+		if len(b.Subjects) != 1 || b.Subjects[0].Kind != rbacv1.GroupKind ||
+			b.Subjects[0].Name != constants.GroupKubeVIP {
+			t.Errorf("kube-vip binding subjects = %+v", b.Subjects)
+		}
+	}
+	if !found {
+		t.Fatal("缺少 kube-vip ClusterRoleBinding")
 	}
 }
 
@@ -256,7 +317,7 @@ func TestBindingsTargetBuiltInRoles(t *testing.T) {
 // system:public-info-viewer 只有非资源 URL 规则（/version、/healthz…），
 // 读不到 kube-public/cluster-info，必须由 kube-public 里的单资源 Role 授予。
 // discovery 首跳不能携带 bootstrap token（TLS 尚未认证），所以必须允许匿名
-// 读取；同时保留引导分组的授权，兼容旧版 join。
+// 读取；已认证节点也需要同一读取权限。
 func TestClusterInfoIsPubliclyReadable(t *testing.T) {
 	rs, err := Build(testOptions())
 	if err != nil {
@@ -301,13 +362,11 @@ func TestClusterInfoIsPubliclyReadable(t *testing.T) {
 		}
 		subjects[sub.Name] = true
 	}
-	for _, g := range []string{constants.GroupBootstrappersWorker, constants.GroupBootstrappersMaster} {
-		if !subjects[g] {
-			t.Errorf("RoleBinding 缺少引导分组 %s: %+v", g, rb.Subjects)
-		}
-	}
 	if !subjects["system:unauthenticated"] {
 		t.Errorf("RoleBinding 必须允许 system:unauthenticated 读取 cluster-info: %+v", rb.Subjects)
+	}
+	if !subjects["system:authenticated"] {
+		t.Errorf("RoleBinding 必须允许 system:authenticated 读取 cluster-info: %+v", rb.Subjects)
 	}
 }
 
@@ -362,10 +421,10 @@ func TestClusterInfoHasNoPerTokenSignatures(t *testing.T) {
 	}
 }
 
-// TestClusterInfoUsesExternalEndpoint 优先公布 externalEndpoints。
+// TestClusterInfoUsesExternalEndpoint 优先公布 controlPlane.endpoint。
 func TestClusterInfoUsesExternalEndpoint(t *testing.T) {
 	opts := testOptionsWithCA(t)
-	opts.Cluster.ControlPlane.ExternalEndpoints = []string{"k8s.example.com"}
+	opts.Cluster.ControlPlane.Endpoint = "https://k8s.example.com:6443"
 	cm, err := clusterInfoConfigMap(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -379,12 +438,12 @@ func TestClusterInfoUsesExternalEndpoint(t *testing.T) {
 	}
 }
 
-// TestClusterInfoUsesConfiguredAPIServerPort 固定 cluster-info 公布的入口端口
-// 跟随 controlPlane.apiServer.port；externalEndpoints 不带端口时按配置端口补齐。
+// TestClusterInfoUsesConfiguredAPIServerPort 固定 cluster-info 原样公布
+// controlPlane.endpoint 中的显式端口。
 func TestClusterInfoUsesConfiguredAPIServerPort(t *testing.T) {
 	opts := testOptionsWithCA(t)
 	opts.Cluster.ControlPlane.APIServer.Port = 16443
-	opts.Cluster.ControlPlane.ExternalEndpoints = []string{"k8s.example.com"}
+	opts.Cluster.ControlPlane.Endpoint = "https://k8s.example.com:16443"
 	cm, err := clusterInfoConfigMap(opts)
 	if err != nil {
 		t.Fatal(err)

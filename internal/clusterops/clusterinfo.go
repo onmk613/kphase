@@ -65,14 +65,14 @@ func clusterInfoConfigMap(opts Options) (*corev1.ConfigMap, error) {
 }
 
 // clusterInfoServer 决定 cluster-info 里公布的 apiserver 地址。
-// 优先 externalEndpoints（外部可达），否则用名字最小的 master 的地址——
+// 优先 controlPlane.endpoint（外部可达），否则用名字最小的 master 的地址——
 // 加入方会用这个地址建立连接，因此绝不能是 127.0.0.1。
 func clusterInfoServer(opts Options) (string, error) {
 	if opts.Cluster == nil {
 		return "", fmt.Errorf("clusterinit: missing cluster configuration")
 	}
 	port := opts.Cluster.APIServerPort()
-	if ep, ok := opts.Cluster.ExternalEndpointsAPIEndpoint(port); ok {
+	if ep, ok := opts.Cluster.ConfiguredAPIEndpoint(port); ok {
 		return ep, nil
 	}
 	masters := opts.Cluster.Cluster.Hosts.Masters()

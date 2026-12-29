@@ -24,5 +24,5 @@ func boolValue(v *bool, def bool) bool {
 
 // kubeRouterDeployed 报告是否必须存在 kube-router DaemonSet。
 func kubeRouterDeployed(c *render.Context) bool {
-	return networkSpec(c).Plugin == clusterconfig.PluginKubeRouter
+	return c != nil && c.Cluster != nil && c.Cluster.KubeRouterEnabled()
 }

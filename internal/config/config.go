@@ -8,14 +8,6 @@ const (
 	EtcdExternal = "external"
 )
 
-// 网络插件（network.plugin）。
-const (
-	// PluginKubeRouter 以 kube-router 作为 CNI 部署。
-	PluginKubeRouter = "kube-router"
-	// PluginNone 表示由用户自行部署 CNI。
-	PluginNone = "none"
-)
-
 // kube-proxy 代理模式（network.kubeProxy.mode）。
 // kphase 不内置 kube-router 的 Service 代理，Service 统一由 kube-proxy 承担。
 const (

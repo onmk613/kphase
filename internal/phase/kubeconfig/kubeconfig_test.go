@@ -233,8 +233,8 @@ func TestWorkerOnlyGetsBootstrapKubeconfig(t *testing.T) {
 			t.Errorf("worker 不应持有本机签发的 %s", cert)
 		}
 	}
-	// 引导地址必须是**可直连**的 master，不能是 127.0.0.1：worker 的本地代理
-	// 本身是 kubelet 管的静态 Pod，用回环地址引导会死锁（真机实测：kubelet 报
+	// 引导地址必须是可直连的集群入口（controlPlane.endpoint 或第一台 master），不能是
+	// 127.0.0.1：worker 在拿到 kubelet.conf 之前本机没有 API 入口。
 	if cfg.server == "" || strings.Contains(cfg.server, "127.0.0.1") {
 		t.Fatalf("worker 的 bootstrap 地址不能是回环：%q", cfg.server)
 	}
@@ -527,15 +527,12 @@ func TestMasterKubeletUsesNodeName(t *testing.T) {
 	assertSubject(t, c.Paths.CertPath(constants.KubeletClientCertName), "system:node:m1.example.com", []string{constants.GroupSystemNodes})
 }
 
-func TestBootstrapUsesExternalEndpointsAndDisablesProxy(t *testing.T) {
+func TestBootstrapUsesConfiguredEndpoint(t *testing.T) {
 	cluster := testCluster()
-	cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:6443"}
+	cluster.ControlPlane.Endpoint = "https://vip.example.com:6443"
 	c := testContext(t, cluster, "w1")
 	if got := serverForBootstrap(c); got != "https://vip.example.com:6443" {
-		t.Fatalf("serverForBootstrap = %q，期望 externalEndpoints", got)
-	}
-	if cluster.ControlPlane.LocalProxyEnabled() {
-		t.Fatal("设置 externalEndpoints 后不应再部署 worker 本地代理")
+		t.Fatalf("serverForBootstrap = %q，期望 controlPlane.endpoint", got)
 	}
 }
 

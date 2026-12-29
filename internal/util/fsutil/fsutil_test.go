@@ -128,6 +128,39 @@ func TestWriteFilesAtomic(t *testing.T) {
 	}
 }
 
+// TestWriteFilesAtomicCleansStagedFilesOnCommitFailure 固定 rename 失败时不泄漏
+// 尚未提交的 .part 临时文件；已提交的文件保留，并如实返回部分提交错误。
+func TestWriteFilesAtomicCleansStagedFilesOnCommitFailure(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "a-first")
+	second := filepath.Join(dir, "z-second")
+	if err := os.MkdirAll(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(second, "child"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := WriteFilesAtomic(map[string]FileContent{
+		first:  {Data: []byte("NEW"), Mode: 0o600},
+		second: {Data: []byte("NOPE"), Mode: 0o600},
+	})
+	if err == nil {
+		t.Fatal("rename 到非空目录应失败")
+	}
+	if got, readErr := os.ReadFile(first); readErr != nil || string(got) != "NEW" {
+		t.Fatalf("第一个文件应已提交，实际 content=%q err=%v", got, readErr)
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") && strings.Contains(e.Name(), ".part") {
+			t.Fatalf("rename 失败后残留临时文件 %s", e.Name())
+		}
+	}
+}
+
 func TestWriteFileIfChanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f")
 

@@ -66,19 +66,18 @@ func certRenewOptions(opts *options.GlobalOptions, certIDs []string, all bool, v
 			out.Host = host
 		}
 	}
-	// 没有 cluster.yaml 的应急路径也要能续期：控制面走 systemctl，代理走静态 Pod 注解。
+	// 没有 cluster.yaml 的应急路径也要能续期：受影响组件统一由 systemctl 重启。
 	apiServerPort := constants.APIServerPort
 	if out.Cluster != nil {
 		apiServerPort = out.Cluster.APIServerPort()
 	}
-	out.Restarter = newComponentRestarter(opts, apiServerPort)
+	out.Restarter = newComponentRestarter(apiServerPort)
 	return out, nil
 }
 
 // newComponentRestarter 构造重启器。
-func newComponentRestarter(opts *options.GlobalOptions, apiServerPort int) certrenew.Restarter {
+func newComponentRestarter(apiServerPort int) certrenew.Restarter {
 	return &componentRestarter{
-		paths:         opts.Paths(),
 		apiServerPort: apiServerPort,
 		systemctl:     kubelet.NewExecRunner(),
 	}
@@ -143,7 +142,7 @@ By default only certificates expiring within 30 days or already expired are reis
 --validity sets the validity of reissued certificates (defaults to the cluster certValidity, otherwise 1 year);
 if it exceeds the CA's remaining validity, it is clamped to the CA expiry and a warning is printed.
 
-The command keeps the original certificate SANs; after changing controlPlane.certSANs / externalEndpoints,
+The command keeps the original certificate SANs; after changing controlPlane.certSANs / controlPlane.endpoint,
 run kphase node repair (the master's certs phase reissues and restarts with the new configuration).`
 
 func newCertRenewCmd(opts *options.GlobalOptions) *cobra.Command {

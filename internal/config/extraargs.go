@@ -28,6 +28,12 @@ func (c *Cluster) ExtraArgsSites() []ExtraArgsSite {
 		{constants.ComponentEtcd, field.NewPath("controlPlane", "etcd", "extraArgs"), func(c *Cluster) map[string]string { return c.ControlPlane.Etcd.Local.ExtraArgs }},
 		{constants.ComponentKubelet, field.NewPath("node", "kubelet", "extraArgs"), func(c *Cluster) map[string]string { return c.Node.Kubelet.ExtraArgs }},
 		{constants.ComponentKubeRouter, field.NewPath("network", "kubeRouter", "extraArgs"), func(c *Cluster) map[string]string { return c.Network.KubeRouter.ExtraArgs }},
+		{constants.ComponentKubeVIP, field.NewPath("controlPlane", "kubeVip", "extraArgs"), func(c *Cluster) map[string]string {
+			if c.ControlPlane.KubeVIP == nil {
+				return nil
+			}
+			return c.ControlPlane.KubeVIP.ExtraArgs
+		}},
 	}
 }
 

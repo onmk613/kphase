@@ -101,7 +101,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		c.Reporter().Debugf("etcd has a pending restart; rerun the phase")
 		return false, nil
 	}
-	if patchUpgrade(c) {
+	if phase.ReleaseChanged(c) {
 		c.Reporter().Debugf("release changed (%s -> %s): etcd binary changed; restart to load the new binary", c.PreviousRelease, c.Release)
 		return false, nil
 	}
@@ -191,8 +191,8 @@ func (p *Phase) unitEnabled(ctx context.Context, unit string) (bool, error) {
 // etcdArtifactMatches 比较 live 与期望的 etcd 文件。
 // initialized=true 时忽略 --initial-cluster 与 --initial-cluster-state：
 // etcd 在 WAL 存在后不再使用它们，而它们的值会随成员变化（join 写入当时的真实
-// 成员表，离线渲染写配置里的全量成员）。按 token 而不是按整行剔除：render 把每个
-// flag 渲染成带引号的独立 token（"--initial-cluster=…"），多个 flag 也可能同行。
+// 成员表，离线渲染写配置里的全量成员）。按 token 而不是按整行剔除，多个 flag
+// 也可能同行。
 // 实现放在 internal/etcd，供 status / node repair --diff 使用同一套判据。
 func etcdArtifactMatches(live, expected []byte, initialized bool) bool {
 	return etcdapi.ArtifactMatches(live, expected, initialized)
@@ -495,11 +495,6 @@ func (p *Phase) applyLocal(c *phase.Context, file render.File, content []byte) e
 	return nil
 }
 
-// patchUpgrade 报告本次是否为 release 变化：二进制随 release 变了，unit 可能一字未变。
-func patchUpgrade(c *phase.Context) bool {
-	return c != nil && c.PreviousRelease != "" && c.PreviousRelease != c.Release
-}
-
 // installBinary 安装 etcd 宿主二进制，报告是否有文件被真的替换。
 func (p *Phase) installBinary(ctx context.Context, c *phase.Context) (bool, error) {
 	if p.InstallBinary != nil {
@@ -546,7 +541,7 @@ func (p *Phase) startLocal(ctx context.Context, c *phase.Context, prov etcdapi.P
 	}
 	// unit 内容变化、二进制变化（release 变化）、或上一次重启未完成，且 etcd 已在
 	// 运行时必须 restart：start 对 active unit 是 no-op，新 flag/新二进制永远不生效。
-	restartNeeded := unitChanged || binaryChanged || pendingBefore || patchUpgrade(c)
+	restartNeeded := unitChanged || binaryChanged || pendingBefore || phase.ReleaseChanged(c)
 	action := "start"
 	if restartNeeded && activeErr == nil && active {
 		if binaryChanged && !unitChanged {

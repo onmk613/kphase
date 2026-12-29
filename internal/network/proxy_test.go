@@ -11,20 +11,20 @@ import (
 )
 
 // TestCombinationsRenderExpectedObjects 覆盖网络层的组合：
-// - plugin=kube-router 时 kphase 只部署 kube-router/kube-proxy，CNI 配置由 kube-router 自管；
-// - plugin=none 时不创建 kube-router，但仍默认部署 kube-proxy。
+// - kubeRouter.enabled=true 时 kphase 部署 kube-router/kube-proxy，CNI 配置由 kube-router 自管；
+// - kubeRouter.enabled=false 时不创建 kube-router，但仍默认部署 kube-proxy。
 func TestCombinationsRenderExpectedObjects(t *testing.T) {
 	cases := []struct {
-		name       string
-		plugin     string
-		wantRouter bool
+		name              string
+		kubeRouterEnabled bool
+		wantRouter        bool
 	}{
-		{"kube-router", clusterconfig.PluginKubeRouter, true},
-		{"none", clusterconfig.PluginNone, false},
+		{"enabled", true, true},
+		{"disabled", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cluster := testCluster(t, clusterYAML(tc.plugin))
+			cluster := testCluster(t, clusterYAML(tc.kubeRouterEnabled))
 			c := testContext(t, cluster, "w1", t.TempDir())
 			plan, err := network.Build(c)
 			if err != nil {
@@ -78,7 +78,7 @@ func TestCombinationsRenderExpectedObjects(t *testing.T) {
 func TestKubeProxyModes(t *testing.T) {
 	for _, mode := range []string{clusterconfig.KubeProxyModeIPVS, clusterconfig.KubeProxyModeIPTables, clusterconfig.KubeProxyModeNFTables} {
 		t.Run(mode, func(t *testing.T) {
-			cluster := testCluster(t, clusterYAML(clusterconfig.PluginKubeRouter))
+			cluster := testCluster(t, clusterYAML(true))
 			cluster.Network.KubeProxy.Mode = mode
 			c := testContext(t, cluster, "w1", t.TempDir())
 			plan, err := network.Build(c)
@@ -96,7 +96,7 @@ func TestKubeProxyModes(t *testing.T) {
 
 // TestKubeProxyCanBeDisabled 断言自带 kube-proxy replacement 的 CNI 可以关掉它。
 func TestKubeProxyCanBeDisabled(t *testing.T) {
-	cluster := testCluster(t, clusterYAML(clusterconfig.PluginNone))
+	cluster := testCluster(t, clusterYAML(false))
 	cluster.Network.KubeProxy.Enabled = new(false)
 	c := testContext(t, cluster, "w1", t.TempDir())
 	plan, err := network.Build(c)
@@ -117,8 +117,8 @@ func TestKubeProxyCanBeDisabled(t *testing.T) {
 
 // TestRenderDeterministic 断言同一输入两次渲染哈希一致（渲染确定性的硬要求）。
 func TestRenderDeterministic(t *testing.T) {
-	for _, plugin := range []string{clusterconfig.PluginKubeRouter, clusterconfig.PluginNone} {
-		cluster := testCluster(t, clusterYAML(plugin))
+	for _, enabled := range []bool{true, false} {
+		cluster := testCluster(t, clusterYAML(enabled))
 		c := testContext(t, cluster, "w1", t.TempDir())
 		first, err := network.Build(c)
 		if err != nil {
@@ -131,7 +131,7 @@ func TestRenderDeterministic(t *testing.T) {
 		firstObjects := objectYAMLs(t, objectSet(first))
 		secondObjects := objectYAMLs(t, objectSet(second))
 		if strings.Join(firstObjects, "\n---\n") != strings.Join(secondObjects, "\n---\n") {
-			t.Errorf("plugin=%s：两次渲染的集群对象不同", plugin)
+			t.Errorf("kubeRouter.enabled=%t：两次渲染的集群对象不同", enabled)
 		}
 	}
 }
@@ -148,7 +148,7 @@ func objectYAMLs(t *testing.T, set *render.ObjectSet) []string {
 
 // TestExtraArgsFlowToKubeRouter 断言 extraArgs 进入 kube-router 的 argv。
 func TestExtraArgsFlowToKubeRouter(t *testing.T) {
-	cluster := testCluster(t, clusterYAML(clusterconfig.PluginKubeRouter))
+	cluster := testCluster(t, clusterYAML(true))
 	cluster.Network.KubeRouter.ExtraArgs = map[string]string{"v": "3"}
 	c := testContext(t, cluster, "w1", t.TempDir())
 	plan, err := network.Build(c)
@@ -162,7 +162,7 @@ func TestExtraArgsFlowToKubeRouter(t *testing.T) {
 // TestKubeRouterSelfManagesCNIWithExplicitMTU 断言显式 MTU 会写入基础模板，
 // 并关闭 kube-router 的自动 MTU；kphase 不再把 MTU 写进最终 CNI 文件。
 func TestKubeRouterSelfManagesCNIWithExplicitMTU(t *testing.T) {
-	cluster := testCluster(t, clusterYAML(clusterconfig.PluginKubeRouter))
+	cluster := testCluster(t, clusterYAML(true))
 	cluster.Network.KubeRouter.MTU = 1400
 	c := testContext(t, cluster, "w1", t.TempDir())
 	plan, err := network.Build(c)

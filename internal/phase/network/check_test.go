@@ -7,14 +7,13 @@ import (
 
 	"k8s.io/client-go/kubernetes/fake"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/phase"
 	networkphase "github.com/onmk613/kphase/internal/phase/network"
 )
 
 // TestCheckUsesInjectedChecker 断言 Check 通过注入的探针判定。
 func TestCheckUsesInjectedChecker(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "w1")
+	c := testPhaseContext(t, clusterDoc(true), "w1")
 	checker := &fakeChecker{healthOK: true}
 	p := &networkphase.Phase{Client: fake.NewSimpleClientset(), Checker: checker}
 	done, err := p.Check(context.Background(), c)
@@ -44,7 +43,7 @@ func TestCheckUsesInjectedChecker(t *testing.T) {
 
 // TestRunWaitsForReadyWhenEnabled 断言 WaitForReady 只在开启时探测健康。
 func TestRunWaitsForReadyWhenEnabled(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	c := testPhaseContext(t, clusterDoc(true), "m1")
 	checker := &fakeChecker{}
 	p := &networkphase.Phase{
 		Client:       fake.NewSimpleClientset(),
@@ -62,7 +61,7 @@ func TestRunWaitsForReadyWhenEnabled(t *testing.T) {
 		t.Fatal("等待超时后应标记已解释未收敛原因")
 	}
 
-	skipCtx := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	skipCtx := testPhaseContext(t, clusterDoc(true), "m1")
 	skipChecker := &fakeChecker{}
 	p2 := &networkphase.Phase{
 		Client:    fake.NewSimpleClientset(),

@@ -8,12 +8,12 @@ import (
 	"github.com/onmk613/kphase/internal/jsonx"
 )
 
-// Topology 是集群拓扑的非敏感视图：节点清单、外部入口与 apiserver 端口。
+// Topology 是集群拓扑的非敏感视图：节点清单、API 入口与 apiserver 端口。
 // 它保存在 kube-system/kphase-cluster，只被 master 读取；worker 不直接读它。
 type Topology struct {
-	Hosts             Hosts    `json:"hosts"`
-	ExternalEndpoints []string `json:"externalEndpoints,omitempty"`
-	APIServerPort     int      `json:"apiServerPort"`
+	Hosts         Hosts  `json:"hosts"`
+	Endpoint      string `json:"endpoint,omitempty"`
+	APIServerPort int    `json:"apiServerPort"`
 }
 
 // Topology 返回当前配置的拓扑视图。
@@ -22,9 +22,9 @@ func (c *Cluster) Topology() Topology {
 		return Topology{}
 	}
 	return Topology{
-		Hosts:             append(Hosts(nil), c.Cluster.Hosts...),
-		ExternalEndpoints: append([]string(nil), c.ControlPlane.ExternalEndpoints...),
-		APIServerPort:     c.APIServerPort(),
+		Hosts:         append(Hosts(nil), c.Cluster.Hosts...),
+		Endpoint:      strings.TrimSpace(c.ControlPlane.Endpoint),
+		APIServerPort: c.APIServerPort(),
 	}
 }
 
@@ -50,7 +50,7 @@ func ParseTopology(data []byte) (*Topology, error) {
 }
 
 // MergeTopology 把集群内 topology 合并进本地配置：只补齐本地缺失的 host，
-// 保留本地已有条目（本地配置可能是更新的 -f 提交），并补齐空的外部入口。
+// 保留本地已有条目（本地配置可能是更新的 -f 提交），并补齐空的 API 入口。
 // apiserver 端口不可变，不一致直接报错。
 func MergeTopology(c *Cluster, t *Topology) error {
 	if c == nil {
@@ -63,8 +63,8 @@ func MergeTopology(c *Cluster, t *Topology) error {
 		return fmt.Errorf("topology apiserver port %d does not match local configuration (%d): the port is immutable; verify the configuration source",
 			t.APIServerPort, c.APIServerPort())
 	}
-	if len(c.ControlPlane.ExternalEndpoints) == 0 && len(t.ExternalEndpoints) > 0 {
-		c.ControlPlane.ExternalEndpoints = append([]string(nil), t.ExternalEndpoints...)
+	if c.ControlPlane.Endpoint == "" && t.Endpoint != "" {
+		c.ControlPlane.Endpoint = t.Endpoint
 	}
 	for _, remote := range t.Hosts {
 		if _, exists := c.Cluster.Hosts.FindHost(remote.Name); exists {

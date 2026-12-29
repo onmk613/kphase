@@ -80,7 +80,7 @@ func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane
 		c.Reporter().Debugf("control plane has a pending certificate/config restart; rerun required")
 		return false, nil
 	}
-	if patchUpgrade(c) {
+	if phase.ReleaseChanged(c) {
 		c.Reporter().Debugf("release changed (%s -> %s): control plane binaries changed; restart is required to load the new binaries", c.PreviousRelease, c.Release)
 		return false, nil
 	}
@@ -159,11 +159,6 @@ func (p *Phase) installedBinariesMatch(ctx context.Context, c *phase.Context) bo
 	return true
 }
 
-// patchUpgrade 报告本次是否为 release 变化：二进制随 release 变了，unit 可能一字未变。
-func patchUpgrade(c *phase.Context) bool {
-	return c != nil && c.PreviousRelease != "" && c.PreviousRelease != c.Release
-}
-
 // DescribeDryRun 实现 phase.DryRunDescriber：只读预览每个组件将写入还是重启。
 func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, error) {
 	spec, err := p.desiredSpec(c)
@@ -174,7 +169,7 @@ func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, e
 	for _, ch := range render.ComputeChanges(render.OverlayLive(nil, p.sideFiles(c, spec)), p.sideFiles(c, spec)) {
 		lines = append(lines, fmt.Sprintf("will write %s (%04o)", ch.File.Path, ch.File.Mode))
 	}
-	upgrade := patchUpgrade(c)
+	upgrade := phase.ReleaseChanged(c)
 	pending := phase.HasPendingRestart(c, restartMarkerName)
 	for _, component := range p.components(c) {
 		unitPath := c.Paths.Resolve("/etc/systemd/system/" + string(component) + ".service")
@@ -230,7 +225,7 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, runner controlplane.R
 	// 上一次“写 unit 后重启失败/被杀”留下的标记要在本次写标记之前读出来，
 	// 它与 release 变化一起构成“unit 没变也要重启”的理由。
 	pendingBefore := phase.HasPendingRestart(c, restartMarkerName)
-	forceRestart := pendingBefore || patchUpgrade(c)
+	forceRestart := pendingBefore || phase.ReleaseChanged(c)
 	// 先落“待重启”标记，再写任何文件：如果进程在写文件与重启之间被杀，
 	// 下一次 Check 必须知道还有组件没加载新配置。
 	if err := phase.WriteRestartMarker(c, restartMarkerName, p.componentNames(c),
@@ -340,9 +335,6 @@ func (p *Phase) managedFiles(c *phase.Context, spec *render.Spec) *render.Spec {
 	}
 	for _, component := range p.components(c) {
 		for _, f := range spec.FilesOf(string(component)) {
-			if f.Kind == render.KindManifest {
-				continue
-			}
 			out.Add(f)
 		}
 	}
@@ -361,7 +353,7 @@ func (p *Phase) sideFiles(c *phase.Context, spec *render.Spec) *render.Spec {
 	}
 	for _, component := range p.components(c) {
 		for _, f := range spec.FilesOf(string(component)) {
-			if f.Kind == render.KindManifest || f.Kind == render.KindUnit {
+			if f.Kind == render.KindUnit {
 				continue
 			}
 			out.Add(f)
@@ -390,7 +382,7 @@ func (p *Phase) applySideFiles(c *phase.Context, spec *render.Spec) (bool, error
 	}
 	actions := render.PendingActions(changes)
 	action := actions[constants.ComponentAPIServer]
-	return action == render.ActionRestart || action == render.ActionRecreate, nil
+	return action == render.ActionRestart, nil
 }
 
 // runner 返回 systemd runner（与 certs phase 共用 controlplane.NewSystemdRunner）。

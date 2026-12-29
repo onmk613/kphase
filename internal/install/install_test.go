@@ -32,6 +32,7 @@ func testCluster() *clusterconfig.Cluster {
 		{Name: "m2", Address: "10.0.0.2", Roles: []clusterconfig.Role{clusterconfig.RoleMaster, clusterconfig.RoleWorker}},
 		{Name: "w1", Address: "10.0.0.11", Roles: []clusterconfig.Role{clusterconfig.RoleWorker}},
 	}
+	c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
 	clusterconfig.SetDefaults(c)
 	return c
 }
@@ -71,7 +72,7 @@ func TestJoinRefusesPlaintextEndpoint(t *testing.T) {
 		Role:  clusterconfig.RoleMaster,
 		Token: "abcdef.0123456789abcdef",
 	}
-	opts.Cluster.ControlPlane.ExternalEndpoints = []string{"http://10.0.0.1:6443"}
+	opts.Cluster.ControlPlane.Endpoint = "http://10.0.0.1:6443"
 	token, err := bootstrap.ParseToken(opts.JoinSecret.Token)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +94,7 @@ func TestDecideInit(t *testing.T) {
 	if !plan.IsMaster {
 		t.Fatal("m1 应该是 master")
 	}
-	want := []string{"preflight", "host-init", "runtime", "certs", "kubeconfig", "etcd", "etcd-health", "control-plane", "cluster-init", "kubelet", "mark-control-plane", "network", "addon"}
+	want := []string{"preflight", "host-init", "runtime", "certs", "kubeconfig", "etcd", "etcd-health", "control-plane", "cluster-init", "control-plane-vip", "kubelet", "mark-control-plane", "network", "addon"}
 	if strings.Join(plan.Phases, ",") != strings.Join(want, ",") {
 		t.Fatalf("phases = %v, want %v", plan.Phases, want)
 	}
@@ -112,7 +113,7 @@ func TestDecideDedicatedMasterHasNoKubelet(t *testing.T) {
 			t.Fatalf("纯控制面 master 不应包含 %s：%v", forbidden, plan.Phases)
 		}
 	}
-	for _, required := range []string{"certs", "kubeconfig", "etcd", "control-plane", "cluster-init", "serving-csr", "network", "addon"} {
+	for _, required := range []string{"certs", "kubeconfig", "etcd", "control-plane", "cluster-init", "control-plane-vip", "serving-csr", "network", "addon"} {
 		if !strings.Contains(joined, required) {
 			t.Fatalf("纯控制面 master 缺少 %s：%v", required, plan.Phases)
 		}
@@ -241,7 +242,7 @@ func TestWorkerPhaseList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"preflight", "host-init", "runtime", "kubeconfig", "local-proxy", "kubelet", "mark-control-plane", "network"}
+	want := []string{"preflight", "host-init", "runtime", "kubeconfig", "kubelet", "mark-control-plane", "network"}
 	if strings.Join(plan.Phases, ",") != strings.Join(want, ",") {
 		t.Fatalf("worker phases = %v, want %v", plan.Phases, want)
 	}
@@ -287,7 +288,7 @@ func TestRunExecutesInOrderAndWritesNodeConfig(t *testing.T) {
 	opts := initOptions(t, "m1")
 	var order []string
 	reg := phase.NewRegistry()
-	for _, name := range []string{"preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "mark-control-plane", "network", "addon"} {
+	for _, name := range []string{"preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "control-plane-vip", "mark-control-plane", "network", "addon"} {
 		n := name
 		_ = reg.Register(&stubPhase{name: n, run: func(*phase.Context) error {
 			order = append(order, n)
@@ -299,7 +300,7 @@ func TestRunExecutesInOrderAndWritesNodeConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(order) != 13 {
+	if len(order) != 14 {
 		t.Fatalf("执行了 %d 个 phase: %v", len(order), order)
 	}
 	if order[0] != "preflight" || order[len(order)-1] != "addon" {
@@ -322,7 +323,7 @@ func TestRunExecutesInOrderAndWritesNodeConfig(t *testing.T) {
 func TestRunDryRunExecutesNothing(t *testing.T) {
 	opts := initOptions(t, "m1")
 	opts.DryRun = true
-	reg := registryWith("preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "mark-control-plane", "network", "addon")
+	reg := registryWith("preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "control-plane-vip", "mark-control-plane", "network", "addon")
 	opts.Registry = reg
 	if _, err := runForTest(context.Background(), opts); err != nil {
 		t.Fatalf("dry-run: %v", err)
@@ -400,7 +401,7 @@ func TestRunProvidesLazyClusterClient(t *testing.T) {
 	}
 	var resolved kubernetes.Interface
 	reg := phase.NewRegistry()
-	for _, name := range []string{"preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "mark-control-plane", "network", "addon"} {
+	for _, name := range []string{"preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "control-plane-vip", "mark-control-plane", "network", "addon"} {
 		n := name
 		_ = reg.Register(&stubPhase{name: n, run: func(c *phase.Context) error {
 			if n != "cluster-init" {
@@ -428,9 +429,9 @@ func TestRunProvidesLazyClusterClient(t *testing.T) {
 
 // TestPhaseListsFollowCanonicalOrder: Runner 按 phase.CanonicalOrder 执行，计划里的
 // 顺序必须与之一致，否则 `install --dry-run` 打印的顺序会与真实执行顺序不同。
-// 同时锁住三条约束：kubelet 在控制面之后；worker 的本地代理必须先于 kubelet
-// （TLS Bootstrap 走 127.0.0.1:<apiServerPort>）；kubelet 必须先于
-// mark-control-plane 与 network。
+// 同时锁住三条约束：kubelet 在控制面之后；control-plane-vip 必须先于 kubelet
+// （worker 通过 VIP/入口做 TLS Bootstrap）；kubelet 必须先于 mark-control-plane
+// 与 network。
 func TestPhaseListsFollowCanonicalOrder(t *testing.T) {
 	rank := map[string]int{}
 	for i, n := range phase.CanonicalOrder {
@@ -465,8 +466,8 @@ func TestPhaseListsFollowCanonicalOrder(t *testing.T) {
 				if cp, ok := idx["control-plane"]; ok && cp > k {
 					t.Errorf("%s/%s: kubelet 先于 control-plane", hname, action)
 				}
-				if lp, ok := idx["local-proxy"]; ok && lp > k {
-					t.Errorf("%s/%s: local-proxy 晚于 kubelet", hname, action)
+				if vip, ok := idx["control-plane-vip"]; ok && vip > k {
+					t.Errorf("%s/%s: control-plane-vip 晚于 kubelet", hname, action)
 				}
 				if mk, ok := idx["mark-control-plane"]; ok && mk < k {
 					t.Errorf("%s/%s: mark-control-plane 先于 kubelet", hname, action)
@@ -596,7 +597,7 @@ func TestRetryJoinWaitsForUnreachableClusterAndRejectsHardErrors(t *testing.T) {
 func TestRunWritesActualNodeNameAndConfigIdentity(t *testing.T) {
 	opts := initOptions(t, "m1")
 	opts.Cluster.Cluster.Hosts[0].NodeName = clusterconfig.NodeNameFromAddress
-	opts.Registry = registryWith("preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "mark-control-plane", "network", "addon")
+	opts.Registry = registryWith("preflight", "host-init", "runtime", "certs", "kubeconfig", "kubelet", "etcd", "etcd-health", "control-plane", "cluster-init", "control-plane-vip", "mark-control-plane", "network", "addon")
 	if _, err := runForTest(context.Background(), opts); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -611,7 +612,7 @@ func TestRunWritesActualNodeNameAndConfigIdentity(t *testing.T) {
 
 func TestJoinEndpointsPrefersExternalAndJoinFile(t *testing.T) {
 	opts := testOptions(t, "m2")
-	opts.Cluster.ControlPlane.ExternalEndpoints = []string{"https://vip.example:6443"}
+	opts.Cluster.ControlPlane.Endpoint = "https://vip.example:6443"
 	opts.JoinSecret = &clusterconfig.JoinSecret{
 		Role:               clusterconfig.RoleMaster,
 		DiscoveryEndpoints: []string{"https://10.0.0.2:6443", "https://vip.example:6443"},
@@ -645,10 +646,10 @@ func TestJoinDiscoveryUsesConfiguredAPIServerPort(t *testing.T) {
 }
 
 // TestJoinEndpointsPreferredFirst 固定 `join <endpoint>` 显式入口：
-// 显式给出的入口必须排在 cluster.yaml 的 externalEndpoints 之前。
+// 显式给出的入口必须排在 cluster.yaml 的 controlPlane.endpoint 之前。
 func TestJoinEndpointsPreferredFirst(t *testing.T) {
 	opts := testOptions(t, "m2")
-	opts.Cluster.ControlPlane.ExternalEndpoints = []string{"https://vip.example:6443"}
+	opts.Cluster.ControlPlane.Endpoint = "https://vip.example:6443"
 	opts.PreferredEndpoint = "10.0.0.9:6443"
 	opts.JoinSecret = &clusterconfig.JoinSecret{
 		Role:               clusterconfig.RoleMaster,

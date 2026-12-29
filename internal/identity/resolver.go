@@ -324,8 +324,8 @@ func (r *Resolver) interfaces() ([]Interface, error) {
 	return ifaces, nil
 }
 
-// excludedAddressSets 收集永远不能参与网卡匹配的地址：VIP、
-// externalEndpoints 的主机地址。
+// excludedAddressSets 收集永远不能参与网卡匹配的地址：VIP 与
+// controlPlane.endpoint 的主机地址。
 func excludedAddressSets(cfg *clusterconfig.Cluster) map[string]struct{} {
 	out := map[string]struct{}{}
 	add := func(s string) {
@@ -336,8 +336,8 @@ func excludedAddressSets(cfg *clusterconfig.Cluster) map[string]struct{} {
 	if cfg == nil {
 		return out
 	}
-	// 单 master 可以用自己的节点地址充当 externalEndpoints（此时 worker 不部署
-	// local-proxy，但也没有 API 故障切换）。这种地址必须继续参与身份匹配，
+	// 单 master 可以用自己的节点地址充当 controlPlane.endpoint（此时没有 API
+	// 故障切换）。这种地址必须继续参与身份匹配，
 	// 否则本机唯一的候选地址会被排除，init 只能靠 --node 才能完成。
 	var singleMasterAddresses map[string]struct{}
 	if masters := cfg.Cluster.Hosts.Masters(); len(masters) == 1 {
@@ -348,15 +348,19 @@ func excludedAddressSets(cfg *clusterconfig.Cluster) map[string]struct{} {
 			}
 		}
 	}
-	for _, ep := range cfg.ControlPlane.ExternalEndpoints {
-		if h := clusterconfig.EndpointHost(ep); h != "" {
-			if a, ok := parseAddress(h); ok {
-				if _, isSingleMasterAddress := singleMasterAddresses[a.String()]; isSingleMasterAddress {
-					continue
-				}
+	if h := clusterconfig.EndpointHost(cfg.ControlPlane.Endpoint); h != "" {
+		skip := false
+		if a, ok := parseAddress(h); ok {
+			if _, isSingleMasterAddress := singleMasterAddresses[a.String()]; isSingleMasterAddress {
+				skip = true
 			}
+		}
+		if !skip {
 			add(h)
 		}
+	}
+	if cfg.ControlPlane.KubeVIPEnabled() {
+		add(cfg.ControlPlane.KubeVIP.Address)
 	}
 	return out
 }

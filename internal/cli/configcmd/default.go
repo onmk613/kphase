@@ -52,6 +52,9 @@ const defaultConfigHeader = `# kphase default cluster configuration (generated b
 # cluster.hosts contains placeholder values; adjust them for your environment
 # before installation. All other fields use kphase's built-in defaults.
 # host.name is only the configuration identity; host.nodeName is the actual NodeName (hostname, address, or an explicit value).
+# Pure workers require a stable API entry: set controlPlane.endpoint to an
+# https://host:port URL for an external LB/DNS, or enable controlPlane.kubeVip and set
+# controlPlane.kubeVip.address plus the matching https://<vip>:<port> endpoint.
 # Run kphase init on any master for the first initialization.
 # Validate with: kphase config validate -f cluster.yaml
 `

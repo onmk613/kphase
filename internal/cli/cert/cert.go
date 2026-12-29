@@ -11,40 +11,23 @@ import (
 
 	"github.com/onmk613/kphase/internal/cli/options"
 	"github.com/onmk613/kphase/internal/cli/utils"
-	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/controlplane"
-	"github.com/onmk613/kphase/internal/kubelet"
 )
 
 // Restart 实现 certrenew.Restarter。
-// 控制面组件用 systemctl 重启；local-proxy 仍由 kubelet 以静态 Pod 拉起，
-// 通过更新 restarted-at 注解让 kubelet 重建。
+// 所有受影响的组件（控制面、kube-vip）都由 systemd 管理，续期后重启并等待
+// 有健康端点的组件重新就绪。
 func (r *componentRestarter) Restart(ctx context.Context, components []string) error {
-	// daemon-reload 只在确有 systemd 组件要重启时执行一次：unit 文件在续期
-	// 流程里不会中途变化，逐组件重复 reload 纯属浪费。全静态 Pod 的组件
-	// 列表（如只有 local-proxy）不触发，保持原有语义。
-	firstSystemd := ""
-	for _, component := range components {
-		if !isStaticPodComponent(component) {
-			firstSystemd = component
-			break
-		}
+	if len(components) == 0 {
+		return nil
 	}
-	if firstSystemd != "" {
-		if r.systemctl == nil {
-			return fmt.Errorf("systemctl is required to restart %s", firstSystemd)
-		}
-		if _, err := r.systemctl.Run(ctx, "systemctl", "daemon-reload"); err != nil {
-			return fmt.Errorf("systemctl daemon-reload failed: %w", err)
-		}
+	if r.systemctl == nil {
+		return fmt.Errorf("systemctl is required to restart %s", strings.Join(components, ", "))
+	}
+	if _, err := r.systemctl.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload failed: %w", err)
 	}
 	for _, component := range components {
-		if isStaticPodComponent(component) {
-			if err := kubelet.BumpStaticPodRestart(r.paths, component, time.Now()); err != nil {
-				return fmt.Errorf("failed to restart %s: %w", component, err)
-			}
-			continue
-		}
 		if _, err := r.systemctl.Run(ctx, "systemctl", "restart", component+".service"); err != nil {
 			return fmt.Errorf("failed to restart %s: %w", component, err)
 		}
@@ -84,14 +67,8 @@ func waitComponentReady(ctx context.Context, component string, checker controlpl
 	}
 }
 
-// isStaticPodComponent 报告组件是否仍由 kubelet 以静态 Pod 运行。
-func isStaticPodComponent(component string) bool {
-	return component == constants.ComponentLocalProxy
-}
-
-// componentRestarter 通过 systemctl 或静态 Pod 注解重启组件。
+// componentRestarter 通过 systemctl 重启组件。
 type componentRestarter struct {
-	paths         constants.Paths
 	apiServerPort int
 	systemctl     controlplane.CommandRunner
 }

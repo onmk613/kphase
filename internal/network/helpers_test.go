@@ -23,19 +23,22 @@ func testCluster(t *testing.T, yamlDoc string) *clusterconfig.Cluster {
 
 // clusterYAML 渲染一份最小但完整的集群配置，按参数覆盖 network。
 // 它刻意把 network 块完整写出，让每个测试明确声明自己覆盖的是哪种组合。
-func clusterYAML(plugin string) string {
+func clusterYAML(kubeRouterEnabled bool) string {
 	return fmt.Sprintf(`cluster:
   hosts:
     - { name: m1, address: 10.0.0.1, roles: [master] }
     - { name: m2, address: 10.0.0.2, roles: [master] }
     - { name: m3, address: 10.0.0.3, roles: [master] }
     - { name: w1, address: 10.0.0.11, roles: [worker] }
+controlPlane:
+  endpoint: "https://10.0.0.100:6443"
 network:
-  plugin: %s
+  kubeRouter:
+    enabled: %t
   podCIDR: 10.244.0.0/16
   serviceCIDR: 10.96.0.0/12
   nodeCIDRMaskSize: 24
-`, plugin)
+`, kubeRouterEnabled)
 }
 
 // testContext 为指定主机构造渲染上下文。

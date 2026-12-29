@@ -48,14 +48,15 @@ func TestExtraArgsAreIsolatedPerComponent(t *testing.T) {
 
 // TestExtraArgsWithSystemdSpecialsSurviveUnitFile 端到端守住 ExecStart 转义：
 // extraArgs 值里的 "$" 与 "%" 不含空白、能通过校验，但直接写进 unit 会被
-// systemd 当作环境变量展开 / 说明符；渲染必须把它们转义成 "$$"、"%%"。
+// systemd 当作环境变量展开 / 说明符；渲染必须把它们转义成 "$$"、"%%"，
+// 且不再给参数加外层双引号。
 func TestExtraArgsWithSystemdSpecialsSurviveUnitFile(t *testing.T) {
 	cluster := clusterFor()
 	cluster.ControlPlane.APIServer.ExtraArgs = map[string]string{"event-ttl": "1h$X%Y"}
 	c := builderContext(t, cluster, "m1")
 	spec := renderAll(t, c)
 	api := string(mustFind(t, spec, c.Paths.Resolve("/etc/systemd/system/kube-apiserver.service")).Content)
-	if !strings.Contains(api, "\"--event-ttl=1h$$X%%Y\"") {
+	if !strings.Contains(api, "    --event-ttl=1h$$X%%Y\n") {
 		t.Errorf("extraArgs 值里的 $ 与 %% 必须按 systemd 规则转义:\n%s", api)
 	}
 }

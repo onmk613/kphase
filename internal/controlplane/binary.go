@@ -13,7 +13,7 @@ import (
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
 
-// ServiceManager 驱动 binary 模式控制面组件的 systemd；
+// ServiceManager 驱动控制面组件的 systemd；
 // 与 runtime/etcd 共用 internal/systemd.Actioner。
 type ServiceManager = systemd.Actioner
 
@@ -45,7 +45,7 @@ func (r *BinaryRunner) Apply(ctx context.Context, spec *RenderedSpec) error {
 		return fmt.Errorf("binary: rendered output is empty")
 	}
 	if len(spec.Unit) == 0 {
-		return fmt.Errorf("binary: %s has no unit content (binary mode must render a unit)", spec.Component)
+		return fmt.Errorf("binary: %s has no unit content (control plane components must render a systemd unit)", spec.Component)
 	}
 	unit := unitName(spec.Component)
 	target := r.unitPath(spec.Component)
@@ -111,7 +111,7 @@ func (r *BinaryRunner) rollbackUnit(ctx context.Context, target string, previous
 // reload 执行 daemon-reload；缺少 systemd 时会给出明确报错。
 func (r *BinaryRunner) reload(ctx context.Context) error {
 	if r.Service == nil {
-		return fmt.Errorf("binary: ServiceManager not provided (binary mode requires systemd)")
+		return fmt.Errorf("binary: ServiceManager not provided (control plane components require systemd)")
 	}
 	if err := r.Service.DaemonReload(ctx); err != nil {
 		return fmt.Errorf("systemctl daemon-reload failed: %w", err)

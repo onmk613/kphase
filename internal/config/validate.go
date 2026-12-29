@@ -16,10 +16,6 @@ import (
 type ValidationResult struct {
 	Errors   field.ErrorList
 	Warnings []string
-	// Advisories 是不改变本次命令结果的静态拓扑提示（例如 local-proxy 的
-	// master 变更耦合）。它们只在显式 `config validate` 时展示；普通
-	// init/join/repair 每次加载配置都重复打印同一句话只会造成噪声。
-	Advisories []string
 }
 
 // OK 报告校验是否通过。
@@ -35,10 +31,6 @@ func (r ValidationResult) Err() error {
 
 func (r *ValidationResult) warnf(format string, args ...any) {
 	r.Warnings = append(r.Warnings, fmt.Sprintf(format, args...))
-}
-
-func (r *ValidationResult) advisoryf(format string, args ...any) {
-	r.Advisories = append(r.Advisories, fmt.Sprintf(format, args...))
 }
 
 // Validate 按文档规则校验集群配置。调用方应先执行 SetDefaults。

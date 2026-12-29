@@ -7,7 +7,7 @@ import (
 
 // TestEmbeddedBOMBundlesAllCNIPlugins 锁定默认打包的 CNI 插件集合。
 // kphase 自己的 kube-router 链路只用 bridge/host-local/loopback/portmap，但
-// plugin=none 与自定义网络需要上游归档里的全部插件，所以默认全量入包。
+// 关闭 kube-router 与自定义网络需要上游归档里的全部插件，所以默认全量入包。
 // 需要裁剪时改 bom.yaml 的 binaries，并同步改这个用例。
 func TestEmbeddedBOMBundlesAllCNIPlugins(t *testing.T) {
 	want := []string{

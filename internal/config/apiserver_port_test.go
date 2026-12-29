@@ -46,7 +46,6 @@ func TestValidateAPIServerPortRange(t *testing.T) {
 		constants.ControllerManagerPort,
 		constants.SchedulerPort,
 		constants.KubeProxyMetricsPort,
-		constants.LocalProxyStatsPort,
 	} {
 		c := DefaultCluster()
 		c.ControlPlane.APIServer.Port = port
@@ -61,17 +60,17 @@ func TestValidateAPIServerPortRange(t *testing.T) {
 	}
 }
 
-// TestExternalEndpointsUsesConfiguredPort 固定“不带端口时按配置端口补齐”的 warning。
-func TestExternalEndpointsUsesConfiguredPort(t *testing.T) {
+// TestEndpointRequiresExplicitPort 固定入口必须写全 https://host:port。
+func TestEndpointRequiresExplicitPort(t *testing.T) {
 	c := DefaultCluster()
 	c.ControlPlane.APIServer.Port = 7443
-	c.ControlPlane.ExternalEndpoints = []string{"vip.example.com"}
+	c.ControlPlane.Endpoint = "https://vip.example.com"
 	res := Validate(c)
-	if err := res.Err(); err != nil {
-		t.Fatalf("合法 endpoint 被拒绝: %v", err)
+	if err := res.Err(); err == nil || !strings.Contains(err.Error(), "explicit port") {
+		t.Fatalf("缺少端口的 endpoint 必须被拒绝，got %v", err)
 	}
-	joined := strings.Join(res.Warnings, "\n")
-	if !strings.Contains(joined, "7443 is assumed") {
-		t.Fatalf("warning 应使用配置端口 7443，实际 %q", joined)
+	c.ControlPlane.Endpoint = "https://vip.example.com:7443"
+	if err := Validate(c).Err(); err != nil {
+		t.Fatalf("合法 endpoint 被拒绝: %v", err)
 	}
 }

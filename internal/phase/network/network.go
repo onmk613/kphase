@@ -287,7 +287,7 @@ func (p *Phase) reconcileObjects(ctx context.Context, c *phase.Context, objects 
 	client, err := p.kubeClient(c)
 	if err != nil {
 		if len(objects) == 0 {
-			// plugin=none 且 kubeProxy 关闭时没有对象要写；没有客户端也无法
+			// kubeRouter 与 kubeProxy 都关闭时没有对象要写；没有客户端也无法
 			// 查询残留，交给有 admin 凭据的 master 处理。
 			report.Debugf("no cluster-level objects to apply; skipping network object cleanup: %v", err)
 			return nil

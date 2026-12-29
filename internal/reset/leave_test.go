@@ -394,11 +394,12 @@ func TestResetOptionsMirrorResetSwitches(t *testing.T) {
 		KeepHostInit:      true,
 		Purge:             true,
 		ContainerdDataDir: "/srv/containerd",
+		KubeRouterEnabled: new(true),
 		DryRun:            true,
 	}
 	ro := o.resetOptions()
 	if ro.Paths.Root != "/tmp/root" || !ro.KeepData || !ro.KeepHostInit || !ro.Purge ||
-		ro.ContainerdDataDir != "/srv/containerd" || !ro.DryRun {
+		ro.ContainerdDataDir != "/srv/containerd" || ro.KubeRouterEnabled == nil || !*ro.KubeRouterEnabled || !ro.DryRun {
 		t.Fatalf("映射不完整：%+v", ro)
 	}
 }

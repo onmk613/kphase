@@ -12,7 +12,7 @@ func TestLoadRejectsUnknownTopLevelFields(t *testing.T) {
 	doc := `unexpected:
   name: test
 other:
-  mode: staticpod
+  mode: unexpected
   hosts:
     list:
       - {name: m1, address: 10.0.0.1, roles: [master]}
@@ -57,21 +57,6 @@ cluster:
 	}
 }
 
-func TestLoadRejectsLoadBalancerConfig(t *testing.T) {
-	doc := `cluster:
-  hosts:
-    - {name: m1, address: 10.0.0.1, roles: [master]}
-controlPlane:
-  loadBalancer:
-    localProxy: {enabled: true}
-`
-	if _, err := LoadCluster([]byte(doc)); err == nil {
-		t.Fatal("loadBalancer 不是当前配置字段，必须被拒绝")
-	} else if !strings.Contains(err.Error(), "loadBalancer") {
-		t.Fatalf("错误应指出 loadBalancer 未知字段，实际为: %v", err)
-	}
-}
-
 func TestLoadRejectsUnknownConfigFields(t *testing.T) {
 	cases := map[string]string{
 		"cluster name": `cluster:
@@ -92,6 +77,35 @@ controlPlane:
   hosts: [{name: m1, address: 10.0.0.1, roles: [master]}]
 node:
   runtime: {type: containerd}
+`,
+		"externalEndpoints": `cluster:
+  hosts: [{name: m1, address: 10.0.0.1, roles: [master]}]
+controlPlane:
+  externalEndpoints: ["10.0.0.100:6443"]
+`,
+		"apiServer endpoint": `cluster:
+  hosts: [{name: m1, address: 10.0.0.1, roles: [master]}]
+controlPlane:
+  apiServer:
+    endpoint: https://10.0.0.100:6443
+`,
+		"kubeVip provider": `cluster:
+  hosts: [{name: m1, address: 10.0.0.1, roles: [master]}]
+controlPlane:
+  kubeVip:
+    provider: kube-vip
+`,
+		"kubeVip mode": `cluster:
+  hosts: [{name: m1, address: 10.0.0.1, roles: [master]}]
+controlPlane:
+  kubeVip:
+    enabled: true
+    mode: arp
+`,
+		"network plugin": `cluster:
+  hosts: [{name: m1, address: 10.0.0.1, roles: [master]}]
+network:
+  plugin: kube-router
 `,
 	}
 	for field, doc := range cases {

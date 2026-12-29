@@ -121,11 +121,6 @@ func runCertTimerInstall(ctx context.Context, opts *options.GlobalOptions) error
 	if err := mgr.DaemonReload(ctx); err != nil {
 		return err
 	}
-	// 旧版本安装的 service 可能没有 -y（会一直取消续期）；重置 failed 状态，
-	// 让 status --check 不把历史失败当成当前状态。它只是尽力而为的清理。
-	if err := mgr.Action(ctx, certTimerService, "reset-failed"); err != nil {
-		opts.ReporterOrDiscard().Debugf("reset-failed %s: %v", certTimerService, err)
-	}
 	// enable --now 把"设为开机启用"与"立即启动"合并为一次调用，避免在两次调用
 	// 之间留下"已启用但没运行"的中间状态。
 	if err := runSystemctl(ctx, mgr, "enable", "--now", certTimerUnit); err != nil {
@@ -197,36 +192,15 @@ func runSystemctl(ctx context.Context, mgr systemd.Manager, args ...string) erro
 	return nil
 }
 
-// systemdQuote 按 systemd.exec(5) 的规则给 ExecStart 的一个参数加引号：
-// 双引号包裹，反斜杠与引号转义；% 与 $ 是 specifier/变量前缀，必须写成 %% 与 $$。
-func systemdQuote(arg string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range arg {
-		switch r {
-		case '"', '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case '%':
-			b.WriteString("%%")
-		case '$':
-			b.WriteString("$$")
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
-}
-
-// certTimerUnits 渲染 service/timer 文本。ExecStart 的路径按 systemd 规则加引号：
-// 允许安装目录/配置路径包含空格；% 与 $ 必须转义成 %% 与 $$，否则 systemd 会把
-// 它们当成 specifier/环境变量展开（strconv.Quote 不处理这两者，而且会用 Go 自己的
-// \u 转义写非 ASCII 字符，systemd 不认）。dataDir 非空时透传 --data-dir。
+// certTimerUnits 渲染 service/timer 文本。ExecStart 的路径按 systemd 规则转义：
+// 通常不加外层引号；安装目录/配置路径含空白时才使用双引号。% 与 $ 必须转义成
+// %% 与 $$，否则 systemd 会把它们当成 specifier/环境变量展开（strconv.Quote
+// 不处理这两者，而且会用 Go 自己的 \u 转义写非 ASCII 字符，systemd 不认）。
+// dataDir 非空时透传 --data-dir。
 func certTimerUnits(exe, configPath, dataDir string) (service, timer string) {
-	execStart := fmt.Sprintf("%s cert renew -y -f %s", systemdQuote(exe), systemdQuote(configPath))
+	execStart := fmt.Sprintf("%s cert renew -y -f %s", systemd.ExecArg(exe), systemd.ExecArg(configPath))
 	if dataDir != "" {
-		execStart += " --data-dir " + systemdQuote(dataDir)
+		execStart += " --data-dir " + systemd.ExecArg(dataDir)
 	}
 	service = fmt.Sprintf(`[Unit]
 Description=kphase certificate renewal

@@ -197,7 +197,7 @@ func Restore(ctx context.Context, opts *RestoreOptions) (*RestoreResult, error) 
 func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 	st := &restoreState{}
 	// 兜底：任何返回路径（包括 etcdutl/systemctl 失败）都要把本命令停掉的 apiserver
-	// 拉回来。控制面在 kphase 里是 systemd unit 而不是静态 Pod，所以不存在
+	// 拉回来。控制面在 kphase 里是 systemd unit，所以不存在
 	// “把 manifest 移回”的问题，等价动作就是重新 start unit。
 	defer func() {
 		if o.Local.MemberCount > 1 {

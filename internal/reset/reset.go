@@ -83,9 +83,10 @@ type Options struct {
 	Purge bool
 	// ContainerdDataDir 是 containerd 数据目录（--purge 时删除）；空值用默认值。
 	ContainerdDataDir string
-	// CNIPlugin 是集群配置里的 network.plugin。reset 只删这个 plugin 对应的
-	// kphase 自管 CNI 文件；空值/未知值跳过 CNI 配置清理，绝不整目录删第三方 CNI。
-	CNIPlugin string
+	// KubeRouterEnabled 是集群配置里的 network.kubeRouter.enabled。reset 只删除
+	// kube-router 启用时 kphase 自管的 CNI 文件；nil（配置不可读）或 false 时跳过，
+	// 绝不整目录删第三方 CNI。
+	KubeRouterEnabled *bool
 	// DryRun 只输出将要删除的清单，不执行任何会改主机的动作。
 	DryRun bool
 	// Report 接收进度消息。
@@ -212,11 +213,11 @@ type Result struct {
 func Run(ctx context.Context, opts *Options) (*Result, error) {
 	o, err := opts.withDefaults()
 	if err != nil {
-		return &Result{DryRun: opts.DryRun, Purge: opts.Purge, Network: DefaultNetworkTargets(opts.Paths, opts.CNIPlugin)}, err
+		return &Result{DryRun: opts.DryRun, Purge: opts.Purge, Network: DefaultNetworkTargets(opts.Paths, opts.KubeRouterEnabled != nil && *opts.KubeRouterEnabled)}, err
 	}
-	res := &Result{DryRun: o.DryRun, Purge: o.Purge, Network: DefaultNetworkTargets(o.Paths, o.CNIPlugin)}
-	if o.CNIPlugin == "" {
-		res.Warnings = append(res.Warnings, "cluster configuration was not loaded; cannot determine network.plugin: skipping CNI configuration cleanup (to avoid deleting third-party CNI)")
+	res := &Result{DryRun: o.DryRun, Purge: o.Purge, Network: DefaultNetworkTargets(o.Paths, o.KubeRouterEnabled != nil && *o.KubeRouterEnabled)}
+	if o.KubeRouterEnabled == nil {
+		res.Warnings = append(res.Warnings, "cluster configuration was not loaded; cannot determine network.kubeRouter.enabled: skipping CNI configuration cleanup (to avoid deleting third-party CNI)")
 	}
 
 	steps := []struct {
@@ -623,7 +624,7 @@ func purgeTargets(o *Options) []string {
 		o.Paths.Resolve("/var/log/kubernetes"),
 	}
 	// CNI 配置/状态只删 kphase 自管的文件，不能把整个 CNI 目录加入 purge 清单。
-	out = append(out, managedCNIPaths(o.Paths, o.CNIPlugin)...)
+	out = append(out, managedCNIPaths(o.Paths, o.KubeRouterEnabled != nil && *o.KubeRouterEnabled)...)
 	if o.ContainerdDataDir != "" {
 		out = append(out, o.Paths.Resolve(o.ContainerdDataDir))
 	}

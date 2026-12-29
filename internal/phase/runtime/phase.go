@@ -68,7 +68,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		c.Reporter().Debugf("runtime configuration written and awaiting restart; rerun the phase")
 		return false, nil
 	}
-	if patchUpgrade(c) {
+	if phase.ReleaseChanged(c) {
 		c.Reporter().Debugf("release changed (%s -> %s): runtime binary changed; restart containerd", c.PreviousRelease, c.Release)
 		return false, nil
 	}
@@ -138,6 +138,11 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	}
 	if !p.imagesImported(c) {
 		c.Reporter().Debugf("artifact images have not been imported into the runtime yet")
+		return false, nil
+	}
+	hooks := postRuntimeHooks(c)
+	if len(hooks) > 0 && !postRuntimeHooksDone(c, hooks) {
+		c.Reporter().Debugf("postRuntime hooks have not completed for the current configuration; rerun the phase")
 		return false, nil
 	}
 	return true, nil
@@ -239,7 +244,7 @@ func writeImagesState(c *phase.Context, refs []string) error {
 
 // importBundleImages 在 containerd 就绪后导入物料里的镜像。
 // 这是干净节点能离线 join 的关键：kubelet 在注册前需要 pause，worker 的
-// 本地代理需要 haproxy，Service 代理需要 kube-proxy；这些镜像都在已导入的物料里，不能等 join 完成。
+// Service 代理需要 kube-proxy；这些镜像都在已导入的物料里，不能等 join 完成。
 func (p *Phase) importBundleImages(ctx context.Context, c *phase.Context) error {
 	dir := imagesLayout(c)
 	if dir == "" || !fsutil.FileExists(filepath.Join(dir, ocilayout.LayoutFile)) {
@@ -262,18 +267,13 @@ func (p *Phase) importBundleImages(ctx context.Context, c *phase.Context) error 
 	}
 	c.Reporter().Infof("importing %d images from artifacts (%s)", len(refs), dir)
 	if err := ocilayout.LoadImages(ctx, dir, refs, "containerd", importer); err != nil {
-		return fmt.Errorf("failed to import artifact images (kubelet/kube-proxy/haproxy/CoreDNS will be missing images): %w", err)
+		return fmt.Errorf("failed to import artifact images (kubelet/kube-proxy/CoreDNS will be missing images): %w", err)
 	}
 	if err := writeImagesState(c, refs); err != nil {
 		return fmt.Errorf("failed to record image import state: %w", err)
 	}
 	c.Reporter().Infof("imported %d offline images", len(refs))
 	return nil
-}
-
-// patchUpgrade 报告本次是否为 release 变化：二进制随 release 变了，配置可能一字未变。
-func patchUpgrade(c *phase.Context) bool {
-	return c != nil && c.PreviousRelease != "" && c.PreviousRelease != c.Release
 }
 
 // DescribeDryRun 实现 phase.DryRunDescriber：只读预览将要安装的二进制、配置变更
@@ -307,7 +307,7 @@ func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, e
 	switch {
 	case phase.HasPendingRestart(c, restartMarkerName):
 		why = "previous restart did not complete"
-	case patchUpgrade(c):
+	case phase.ReleaseChanged(c):
 		why = "release changed: binary changed"
 	}
 	if why != "" {
@@ -403,10 +403,21 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 	report.Infof("runtime %s is ready (socket %s)", service, kphaseruntime.DefaultCRISocket)
-	if c.Cluster != nil {
-		if err := hostinit.RunHooks(ctx, c.Cluster.Hooks.PostRuntime, report.Infof); err != nil {
+	hooks := postRuntimeHooks(c)
+	if len(hooks) > 0 {
+		// 先写 pending：钩子失败时旧的成功摘要不能留在盘上，否则下一次
+		// Check 会误以为已完成并跳过重试。
+		if err := writePostRuntimeHookRecord(c, "pending"); err != nil {
+			return fmt.Errorf("failed to record postRuntime hook state: %w", err)
+		}
+		if err := hostinit.RunHooks(ctx, hooks, report.Infof); err != nil {
 			return fmt.Errorf("postRuntime hook failed: %w", err)
 		}
+		if err := writePostRuntimeHookRecord(c, postRuntimeHookDigest(hooks)); err != nil {
+			return fmt.Errorf("failed to record postRuntime hook completion: %w", err)
+		}
+	} else if err := os.Remove(postRuntimeHookPath(c)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove stale postRuntime hook record: %w", err)
 	}
 	return nil
 }

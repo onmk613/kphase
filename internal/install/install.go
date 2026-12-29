@@ -67,7 +67,7 @@ type Options struct {
 	AllowReleaseMismatch bool
 	// PreviousRelease 是本机 node.yaml 记录的安装 release。非空且与 Release 不同
 	// 表示"二进制变了"：RunPlan 把它传给 phase.Context.PreviousRelease，各 phase
-	// 据此在配置未变时仍重启服务/静态 Pod。sync 在 --allow-release-mismatch
+	// 据此在配置未变时仍重启服务。sync 在 --allow-release-mismatch
 	// 放行跨 release 修复时填入。
 	PreviousRelease string
 	// Diff 只打印受管文件与期望状态的差异，不做任何变更
@@ -279,7 +279,7 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 		Paths:         opts.Paths,
 		Release:       opts.Release,
 		// 跨 release 修复（--allow-release-mismatch）填入 node.yaml 记录的旧 release：phase 据此在
-		// "配置没变但二进制变了"时仍然重启服务/静态 Pod。
+		// "配置没变但二进制变了"时仍然重启服务。
 		PreviousRelease: opts.PreviousRelease,
 		DryRun:          opts.DryRun,
 		Report:          opts.Report,
@@ -370,8 +370,9 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 				return result, fmt.Errorf("failed to write local config cache: %w", err)
 			}
 		}
-		// 只跑单个 phase 时不要重跑 postInstall 钩子：调用方要的是“只把
-		// local-proxy 推下去”，钩子里的业务动作不该被一次局部修复触发。
+		// 只跑单个 phase 时不要重跑 postInstall 钩子：调用方要的是“只收敛
+		// control-plane-vip/kubelet 等局部状态”，钩子里的业务动作不该被一次
+		// 局部修复触发。
 		if len(opts.Only) == 0 {
 			if err := hostinit.RunHooks(ctx, pc.Cluster.Hooks.PostInstall, opts.Report.Infof); err != nil {
 				return result, fmt.Errorf("postInstall hook failed: %w", err)
@@ -571,7 +572,7 @@ func guardInstalledIdentity(opts *Options, installed *clusterconfig.NodeConfig, 
 }
 
 // selectPhases 把调用方指定的 phase 收敛为本机计划内的子集，输出保持计划顺序。
-// 顺序取计划而不是命令行：phase 之间有依赖（local-proxy 必须先于 kubelet），
+// 顺序取计划而不是命令行：phase 之间有依赖（control-plane-vip 必须先于 kubelet），
 // 让用户随意排列会得到一个看起来成功、实际错序的运行。
 func selectPhases(planned, requested []string) ([]string, error) {
 	allowed := make(map[string]bool, len(planned))
@@ -614,7 +615,7 @@ func joinedPreparation(plan Plan) string {
 // 顺序即依赖：
 //
 //	主机 → 运行时 → 证书 → 凭据 → etcd → 控制面 → 集群初始化 →
-//	[本地代理] → kubelet → 标记 → 网络 → 附加组件
+//	控制面 VIP → kubelet → 标记 → 网络 → 附加组件
 //
 // 网络层在每个节点都要执行：CNI 配置由插件自己维护；kphase 的 network phase
 // 只维护集群级对象，且这些对象只由 master 写入（worker 会跳过它们）。
@@ -635,14 +636,14 @@ var (
 	controlPlanePhases = []string{
 		"host-init",
 		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane",
-		"cluster-init",
+		"cluster-init", "control-plane-vip",
 		"serving-csr",
 		"network", "addon",
 	}
 	// controlPlaneJoinPhases 是加入已有集群的纯控制面 master：不重放 cluster-init。
 	controlPlaneJoinPhases = []string{
 		"host-init",
-		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane",
+		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane", "control-plane-vip",
 		"serving-csr",
 		"network", "addon",
 	}
@@ -650,21 +651,21 @@ var (
 	controlPlaneWorkerPhases = []string{
 		"host-init", "runtime",
 		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane",
-		"cluster-init", "kubelet", "mark-control-plane",
+		"cluster-init", "control-plane-vip", "kubelet", "mark-control-plane",
 		"network", "addon",
 	}
 	// controlPlaneWorkerJoinPhases 是加入已有集群的混合节点。
 	controlPlaneWorkerJoinPhases = []string{
 		"host-init", "runtime",
-		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane",
+		"certs", "kubeconfig", "etcd", "etcd-health", "control-plane", "control-plane-vip",
 		"kubelet", "mark-control-plane",
 		"network", "addon",
 	}
-	// workerPhases 是纯 worker 的修复/升级集合。TLS Bootstrap 走
-	// 127.0.0.1:<apiServer.port>，因此 local-proxy 必须先于 kubelet。
+	// workerPhases 是纯 worker 的修复/升级集合。worker 通过 controlPlane.endpoint
+	// （kube-vip VIP 或外部 LB/DNS）做 TLS Bootstrap，不需要 VIP phase。
 	workerPhases = []string{
 		"host-init", "runtime",
-		"kubeconfig", "local-proxy", "kubelet", "mark-control-plane",
+		"kubeconfig", "kubelet", "mark-control-plane",
 		"network",
 	}
 )

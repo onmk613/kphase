@@ -25,7 +25,7 @@ func testCluster() (*clusterconfig.Cluster, *clusterconfig.Host) {
 		{Name: "w1", Address: "10.0.0.11", Roles: []clusterconfig.Role{clusterconfig.RoleWorker}},
 	}
 	c.ControlPlane.CertSANs = []string{"api.internal.example.com"}
-	c.ControlPlane.ExternalEndpoints = []string{"k8s.example.com:6443"}
+	c.ControlPlane.Endpoint = "https://k8s.example.com:6443"
 	clusterconfig.SetDefaults(c)
 	host, _ := c.Cluster.Hosts.FindHost("m1")
 	return c, host

@@ -46,7 +46,7 @@ func TestCreateDefaultsToWorkerAndPrintsSingleCommand(t *testing.T) {
 	}
 
 	cluster := clusterconfig.DefaultCluster()
-	cluster.ControlPlane.ExternalEndpoints = []string{"10.0.0.1:6443"}
+	cluster.ControlPlane.Endpoint = "https://10.0.0.1:6443"
 	config, err := clusterconfig.MarshalCluster(cluster)
 	if err != nil {
 		t.Fatal(err)

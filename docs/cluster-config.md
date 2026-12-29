@@ -159,7 +159,7 @@ cluster:
   - 其他值：原样作为节点名。
 - 多 master 集群建议显式写 `nodeName`（`address` 或固定名字），不要依赖远端机器 hostname 才能推导 etcd/证书身份；
 - `nodeName` 为 IPv6 地址时会被拒绝（Kubernetes NodeName 不接受 IPv6 字面量）；
-- IPv6 节点地址、CIDR、clusterDNS 与 externalEndpoints 当前整体不支持：
+- IPv6 节点地址、CIDR、clusterDNS 与 `controlPlane.endpoint` 当前整体不支持：
   etcd URL、CNI 与 dual-stack 尚未实现，validation 会明确报错，而不是留到运行期失败；
 - 显式 `nodeName` 必须是合法 DNS-1123 subdomain，且集群内唯一。
 
@@ -183,7 +183,10 @@ cluster:
 
 - 至少一个节点必须含 `master`；
 - 纯 master 没有 kubelet，因此不会运行 kube-router 等 DaemonSet；混合节点和 worker 才会；
-- 纯 master 的 `host-init` 也不会创建 kubelet、containerd 与 CNI 的数据目录；
+- `host-init` 只创建当前角色需要的目录：纯 master 不创建 kubelet、containerd、CNI
+  的数据目录以及 kubelet 的 `staticPodPath` 目录 `/etc/kubernetes/manifests`；
+  纯 worker 不创建本地 etcd 目录以及 apiserver 使用的
+  `/etc/kubernetes/audit`、`/etc/kubernetes/encryption`。混合节点按两种角色分别创建；
 
 #### `labels` / `taints`
 
@@ -256,7 +259,7 @@ hooks:
 
 | 范围 | 字段 | 约束 |
 |---|---|---|
-| 所有节点必须一致 | 全部 master 的 `cluster.hosts` 条目（整条一致，含 labels/taints/nodeName/matchAddresses）、`controlPlane.externalEndpoints`、`controlPlane.apiServer.port`、`kubernetesVersion`、`network.*`、`images.*` | `join`/`node repair` 比较 `sharedConfigDigest`，不同即拒绝 |
+| 所有节点必须一致 | 全部 master 的 `cluster.hosts` 条目（整条一致，含 labels/taints/nodeName/matchAddresses）、`controlPlane.endpoint`、`controlPlane.apiServer.port`、`kubernetesVersion`、`network.*`、`images.*` | `join`/`node repair` 比较 `sharedConfigDigest`，不同即拒绝 |
 | 所有 master 必须一致 | 完整的 `controlPlane.*`（PKI、etcd、apiServer/kcm/scheduler、审计、certSANs 等）与 `addons.*` | master join 比较 `masterConfigDigest`；master 用 `node repair` 发布新值 |
 | 可按节点不同 | `node.*`、顶层 `hooks`、worker 自己的 `cluster.hosts` 条目并可省略 | 属本节点配置 |
 
@@ -314,14 +317,14 @@ kernelModules:
 - 这是**完整清单**，kphase 只加载这里列出的模块；没有隐藏默认值 + extra 追加；
 - 默认值按当前网络配置展开：基础 `overlay`、`br_netfilter`、`nf_conntrack`；kube-proxy
   启用时，`mode=ipvs`（默认）追加 `ip_vs`、`ip_vs_rr`、`ip_vs_wrr`、`ip_vs_sh`，
-  `mode=nftables` 追加 `nf_tables`；`plugin=kube-router` 且 `enableOverlay=true` 时追加 `ipip`；
+  `mode=nftables` 追加 `nf_tables`；`kubeRouter.enabled=true` 且 `enableOverlay=true` 时追加 `ipip`；
 - 逐个执行 `modprobe`，同步写入 `/etc/modules-load.d/kphase.conf`，重启后再次加载；
 - 空列表表示一项都不加载，并写空文件清掉上一次的受管列表；
 - 只接受模块名，不支持 `modprobe` 参数/options：名字不能含空白、`/`，也不能以 `-` 开头
   （`modprobe` 会把它当成选项，例如 `-r` 变成"卸载"）；
 - 模块加载失败不会中止 host-init：前台输出警告后继续，持久化列表仍会写入。
 
-> 改 `network.kubeProxy.mode`、`network.plugin` 或 `enableOverlay` 后，默认清单不会自动重算：
+> 改 `network.kubeProxy.mode`、`network.kubeRouter.enabled` 或 `enableOverlay` 后，默认清单不会自动重算：
 > `config default` 生成的是当时配置的清单，已有 cluster.yaml 里请同步增删模块。
 
 #### `sysctls`
@@ -482,6 +485,12 @@ kubelet:
 注意：
 
 - `rootDir` 同时影响 `--root-dir`、`--config`、`--cert-dir` 与 kubelet 数据目录；修改需迁移已有数据；
+- `rootDir` 不是 kubelet 所有路径的总根：上游仍有固定路径不随 `--root-dir` 移动，例如设备插件注册
+  socket 固定为 `/var/lib/kubelet/device-plugins/kubelet.sock`（v1.37 既没有对应 flag，也没有
+  `KubeletConfiguration` 字段）；即使 `rootDir` 设为 `/data/kubelet`，该 socket 仍在
+  `/var/lib/kubelet/device-plugins/`。需要整体迁移这类路径时只能在宿主机用 bind mount/符号链接处理，
+  kphase 不会自动迁移；`plugins`、`plugins_registry` 这两个通用节点插件目录则在 `rootDir` 下，
+  使用自定义 `rootDir` 时 CSI/DRA 插件 DaemonSet 的对应 hostPath 也要同步调整；
 - `rootDir`、`containerd.root`、`etcd.local.dataDir` 必须是**可被 kphase 整体删除的规范绝对路径**：
   不含空白、`.`/`..`/重复分隔符/尾部 `/`，不是系统目录（`/etc`、`/var`、`/usr` 等），
   且至少两层深（`/data` 不行，`/data/kubelet` 可以）。`config validate` 与 `reset` 用同一道
@@ -511,6 +520,7 @@ kubelet:
 controlPlane:
   pki: {}
   etcd: {}
+  endpoint: ""
   apiServer:
     port: 6443
     extraArgs: {}
@@ -522,7 +532,7 @@ controlPlane:
     logMaxBackup: 10
     logMaxSize: 100
     policy: ""
-  externalEndpoints: []
+  kubeVip: {}
   certSANs: []
 ```
 
@@ -634,24 +644,25 @@ scheduler:
 | 字段 | 说明 |
 |---|---|
 | `controlPlane.apiServer.port` | apiserver HTTPS 监听端口，默认 `6443` |
+| `controlPlane.endpoint` | 集群稳定 API 入口完整 URL（`https://host:port`），供 kubelet 等客户端连接；与 `kubeVip.address` 解耦 |
 | `controlPlane.apiServer.extraArgs` | apiserver CLI flag |
 | `controlPlane.controllerManager.extraArgs` | controller-manager CLI flag |
 | `controlPlane.scheduler.extraArgs` | scheduler CLI flag |
 
 注意：
 
-- `apiServer.port` 取值 1024–65535（worker 本地代理容器以非 root 运行，不能绑定特权端口），
+- `apiServer.port` 取值 1024–65535，
   且不能与固定组件端口冲突（etcd 2379/2380/2381、
   kubelet 10250/10248、kcm 10257、scheduler 10259、kube-proxy 10249/10256、
   kube-router 20244/179），否则 `config validate` 直接拒绝；
-- worker 本地代理监听**同一个端口**：`127.0.0.1:<port>` 在 master 上是本机 apiserver，
-  在 worker 上是 haproxy，所以两端 kubeconfig 不需要区分角色；
+- master 上的本机组件、本机 kubeconfig 与 kube-vip 健康检查固定使用 `https://127.0.0.1:<port>`；worker 的
+  kubelet 使用 `controlPlane.endpoint`（kube-vip VIP 或外部 LB/DNS）；
 - `secure-port` 仍是保留 flag，只能通过 `apiServer.port` 修改；
 - `bind-address` 是保留 flag，固定监听 `0.0.0.0`：master 上的 kube-controller-manager /
   kube-scheduler / kubelet 本地 kubeconfig 都指向 `127.0.0.1`，把 apiserver 绑到其它地址
   会让它们连不上，`control-plane` phase 的健康检查也会失败。限制暴露面请用防火墙/安全组，
   不要改 bind-address；
-- 修改端口会改变所有节点的本机 kubeconfig 与 worker 代理端口，需要全量 `node repair`，
+- 修改端口会改变本机 kubeconfig、kube-vip 的 VIP 端口/健康检查与 worker 的 kubelet 入口，需要全量 `node repair`，
   期间有短暂控制面中断；建议在新建集群时确定；
 - 只写 flag 名（不带 `--`），value 不能为空、不能含空白（布尔 flag 请写 `true`/`false`，
   空值会被 `config validate` 拒绝而不是静默丢弃）；
@@ -696,87 +707,135 @@ controlPlane:
 - 审计相关 flag 不允许写在 `controlPlane.apiServer.extraArgs`，请使用本段配置，避免两个来源；
 - `config validate` 会检查策略 YAML、`apiVersion`/`kind`、至少一条规则和 `level` 合法性。
 
-### 4.5 `externalEndpoints` 与 `certSANs`
+### 4.5 `controlPlane.endpoint`、`kubeVip` 与 `certSANs`
+
+worker 没有本机代理。纯 worker，以及多 master 下的 worker 角色（含混合节点），都必须能访问
+一个稳定的集群 API 入口，来源二选一：
+
+1. `controlPlane.endpoint` 指向用户自备的外部 LB/VIP/DNS（不启用 `kubeVip`）；
+2. `controlPlane.kubeVip.enabled: true`：kphase 在每台 master 上以宿主机二进制（systemd）运行
+   kube-vip，绑定 `kubeVip.address`；`controlPlane.endpoint` 是 kubelet 使用的独立入口，二者不必字面相同。
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `externalEndpoints` | []string | `[]` | 集群稳定外部入口（VIP/DNS）列表，可带端口；设置后禁用 worker 本地 haproxy |
+| `controlPlane.endpoint` | string | `""` | 集群稳定 API 入口完整 URL，必须为 `https://host:port`；为空时内部回退到第一台 master（存在纯 worker、多 master 且有 worker 角色，或启用 `kubeVip` 时必须配置） |
+| `kubeVip` | object | 无 | 由 kphase 在 master 上部署 kube-vip；不写或 `enabled: false` 表示入口由用户自备 |
+| `kubeVip.enabled` | bool | `false` | 是否部署 kube-vip（默认 ARP + leader election，可用 `kubeVip.extraArgs` 覆盖上游 flag） |
+| `kubeVip.address` | string | 无 | kube-vip 绑定的 IPv4 VIP；`kubeVip.enabled: true` 时必填 |
+| `kubeVip.interface` | string | `auto` | 绑定 VIP 的网卡；`auto` 交给 kube-vip 选择默认路由网卡 |
+| `kubeVip.healthCheck` | object | 开启 | 探测本机 apiserver `/readyz`，失败达到阈值后放弃领导权 |
+| `kubeVip.healthCheck.enabled` | bool | `true` | 是否启用 |
+| `kubeVip.healthCheck.periodSeconds` | int | `5` | 探测周期 |
+| `kubeVip.healthCheck.timeoutSeconds` | int | `3` | 单次超时 |
+| `kubeVip.healthCheck.failureThreshold` | int | `3` | 连续失败阈值 |
+| `kubeVip.extraArgs` | map[string]string | `{}` | 透传/覆盖 `kube-vip manager` 的上游 CLI flag；规则与通用 `extraArgs` 相同 |
 | `certSANs` | []string | `[]` | 追加到 apiserver 证书的 DNS/IP SAN |
 
 ```yaml
-externalEndpoints:
-  - "k8s.example.com:6443"
-  - "10.0.0.100:6443"
-certSANs:
-  - "api.example.com"
-  - "10.0.0.200"
+controlPlane:
+  endpoint: https://k8s.example.com:6443
+  apiServer:
+    port: 6443
+  kubeVip:
+    enabled: true
+    address: 10.0.0.100
+    interface: eth0
+    healthCheck:
+      enabled: true
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+    extraArgs: {}
+  certSANs:
+    - "api.example.com"
 ```
 
-注意：
+**kube-vip 模式的前提与行为**
 
-- 设置 `externalEndpoints` 表示集群已经有稳定的外部入口（VIP/DNS），worker 直接使用它，
-  **不部署 haproxy**；
-- kubelet 只使用列表中的**第一个** endpoint；多 master 下每个 endpoint 都必须是
-  VIP/DNS，不能是某台 master 的地址，否则该 master 故障后 kubelet 不会切换；
-- 单 master 可以把 `externalEndpoints` 写成这台 master 的节点地址：此时 worker 不部署
-  local-proxy，全部直连该地址。配置会给出告警——该地址不是 VIP，以后增加 master 不会自动
-  获得 API 故障切换；需要先改用稳定 VIP/DNS，再对 master 和 worker 执行 repair。
-  单 master 如果希望保留后续扩容/HA 的余地，建议不写 `externalEndpoints`，让 worker 使用
-  local-proxy；
-- externalEndpoints 会进入 apiserver 证书 SAN，并用于 worker/节点连接；
-- 只支持 IPv4；不带端口时按 `controlPlane.apiServer.port`（默认 6443）处理并给出 warning；
-  写成某台 master 的地址会 warning
-  （它必须是 VIP/DNS，否则该 master 故障后 kubelet 不会切换）；
-- endpoint 必须是 `host[:port]` 或 `https://host[:port]`：带路径/查询串、非法端口、
-  `http://`、IPv6 都会在 `config validate` 阶段被拒绝；
-- certSANs 只接受 IPv4 或 DNS 名：带端口/路径、通配符、空白、IPv6 会被拒绝；
-- 修改这两个字段后需要 master 重签证书（`certs` phase 会按新 SAN 重签并重启 apiserver）。
+- 存在**纯 worker**、或**多 master 且存在 worker 角色**，或启用 `kubeVip` 时，`controlPlane.endpoint` 不能为空；
+  未启用 `kubeVip` 时由用户提供外部 LB/VIP/DNS；
+- `kubeVip.enabled: true` 时必须：
+  - `kubeVip.address` 是 IPv4 字面量，且不能被任何节点的地址占用，也不能是回环/组播/链路本地/广播地址，
+    并且不能落在 `network.podCIDR` 或 `network.serviceCIDR` 内；
+  - `controlPlane.endpoint` 是完整 URL；其端口必须等于 `controlPlane.apiServer.port`；
+  - `controlPlane.endpoint` 是 kubelet 等客户端使用的入口，`kubeVip.address` 是 kube-vip 实际绑定的
+    地址；二者不强制相等，例如 endpoint 可以是解析到 VIP 的域名，或由外层解析/转发关联；
+  - VIP 预留、不要交给 DHCP；ARP 模式下 master 与需要访问 VIP 的 worker/客户端必须在同一二层
+    广播域，虚拟化/交换网络要允许 ARP 更新。跨网段或需要跨 master 分发时请使用外部 LB
+    （`controlPlane.endpoint` 指向外部入口且不启用 `kubeVip`）；kube-vip 的 ARP 模式是 leader 单活 VIP，
+    不是跨 master 轮询负载均衡；
+- kube-vip 安装到**每台 master**（纯控制面与混合 master 都包括），不安装到纯 worker。
+  它由 systemd 管理，不依赖 kubelet/containerd；纯控制面 master 也能提供 VIP；
+- kube-vip 使用专用 kubeconfig（`/etc/kubernetes/kube-vip.conf`）与最小 RBAC 证书，
+  不读取 `admin.conf`；本机组件、本机 kubeconfig 与健康检查默认访问 `https://127.0.0.1:<apiServer.port>`，
+  不依赖 `controlPlane.endpoint`，VIP 起来前也能完成 leader election；
+- `interface: auto` 等价于不写 interface，让 kube-vip 使用默认路由网卡；多网卡环境建议显式指定。
+  配置校验只检查名称格式；网卡是否 UP 由 kube-vip 启动时检查，失败会在 `control-plane-vip`
+  phase 的等待中暴露；
+- 健康检查 URL 恒为本机 `/readyz`，CA 使用集群 CA；启用时探测失败会主动放弃领导权，
+  缩短故障切换时间。关闭后仍由 leader election/Lease 决定漂移，只是没有本机健康探测；
+- kube-vip 版本由 BOM 固定（当前是 v1.3.3），`images.componentVersions.kube-vip` 可覆盖但必须
+  自行保证对应 Release 提供二进制且配置字段兼容；
+- `kubeVip.extraArgs` 会按 flag 名排序后追加到 `kube-vip manager --config-file ...` 的命令行，
+  形式为 `--flag=value`；kube-vip 的命令行 flag 优先于配置文件，可用于日志、租约时序、
+  Service 模式或其他上游参数。key 不带前导 `--`，value 不能为空或包含空白；
+  决定接线、VIP 模式或身份的 flag 是保留项（`config-file`、`address`、`kubeVip`、`port`、`interface`、
+  `arp`/`bgp`/`wireguard`/`table`、`leaderElection`/`leaderElectionType`、`leaseName`、`namespace`、
+  `k8sConfigPath`、`nodeName`、`controlplane` 与全部 `controlPlaneHealthCheck*`），
+  请使用对应的专门字段，`config validate` 会拒绝这些 flag；
+- 关闭 `kubeVip`（删除整个 `kubeVip` 块或设置 `kubeVip.enabled: false`）会让每台 master 的 `control-plane-vip` repair 停止并禁用
+  kube-vip、删除其配置与专用证书。如果此时仍有纯 worker，或多 master 下存在 worker 角色，`controlPlane.endpoint` 必须继续指向可用的
+  外部 LB/VIP/DNS，否则 `config validate` 会拒绝。
 
-**local-proxy 与多 master**：没有 `externalEndpoints` 时，纯 worker 会部署 local-proxy，
-haproxy 的后端列表来自 `cluster.hosts` 的全部 master。多 master + 纯 worker 且未配置
-`externalEndpoints` 时，`config validate` 会给出 warning（不会在每次 init/join 重复输出）：**新增/删除 master 后，已有 worker
-的 haproxy 不会自动更新**，需要对每台 worker 执行 `kphase node repair -f cluster.yaml`
-（或后续的显式 topology 更新）；生产 HA 建议配置 VIP/DNS 的 `externalEndpoints`，让 worker
-不再依赖 master 列表。local-proxy 故障时，worker 的 `kubelet.conf` 仍指向 `127.0.0.1`，
-可用 `kphase node repair --api-server-endpoint <master>:<port>` 直连 apiserver 恢复，
-再修 local-proxy。
+**外部入口模式（不启用 `kubeVip`）**
 
-**端口**：apiserver 监听端口由 `controlPlane.apiServer.port` 决定（默认 6443），
-`secure-port` 只能通过这个字段修改。负载均衡对外用别的端口时，把端口写进 endpoint，例如
-`externalEndpoints: ["vip.example.com:16443"]`；不写端口按 `apiServer.port` 补齐并在
-`config validate` 时给出 warning。externalEndpoints 只决定**访问入口**，不改变 apiserver
-的监听端口。
+- `controlPlane.endpoint` 必须是完整 URL（`https://host:port`），例如 `https://api.example.com:6443`；
+  kubelet、DaemonSet、join 与 cluster-info 都使用它；
+- 入口主机必须是 IPv4 或合法 DNS 名；回环、未指定、链路本地、组播、广播地址、
+  `localhost` 及其子域会被拒绝；
+- 多 master 且存在 worker 角色时，入口必须是稳定 VIP/DNS，不能是某台 master 的地址，否则该 master
+  故障后 worker 不会切换；配置会给出 warning；
+- 单 master 可以把自己的地址写进 `controlPlane.endpoint`（会有“该地址不是 VIP”的告警）；
+- `controlPlane.endpoint` 支持 DNS 和与 apiserver 不同的对外端口（如 `https://vip.example.com:16443`），
+  由外部 LB 负责转到 `apiServer.port`；kube-vip 模式不支持这种端口映射；
+- 主机只支持 IPv4 或 DNS 名；必须显式写 `https://` 与端口；
+  带路径/查询串、userinfo、非法端口、`http://`、IPv6 都会被拒绝。
 
-**修改访问入口（IP 或端口）**：
+**证书与 SAN**
 
-1. 在准备机改配置并 `config validate`，把新 `cluster.yaml` 同步到所有节点；
-2. 每台 master 执行 `kphase node repair -f cluster.yaml`：`certs` 按需重签 SAN 并重启
-   apiserver，`cluster-init` 刷新 cluster-info 里公布的入口，`network` 更新 kube-router/
-   kube-proxy 的 kubeconfig；
-3. 每台 worker 也执行 `node repair`：`local-proxy` 更新 haproxy 后端；externalEndpoints
-   模式下 `kubelet` phase 会把 `kubelet.conf` 改指新入口并重启 kubelet；
+- `controlPlane.endpoint` 的主机名/IP、`kubeVip.address` 与 `certSANs` 都会进入每台 master 的 apiserver 证书 SAN；
+- `certSANs` 只接受 IPv4 或 DNS 名：带端口/路径、通配符、空白、IPv6 会被拒绝；
+- `kubeVip.address` 自动进入 SAN，不需要在 `certSANs` 重复添加；
+- 修改这些字段后由 master 的 `certs` phase 重签并重启 apiserver，再重启/更新 kube-vip 配置。
+
+**修改入口（IP、端口、`kubeVip.enabled` 或 `kubeVip.address`）**：
+
+1. 在准备机改配置并 `config validate`，把新 `cluster.yaml` 同步到所有节点（master 必须一致）；
+2. 每台 master 执行 `kphase node repair -f cluster.yaml`：`certs` 重签 SAN，`control-plane-vip`
+   安装/更新或禁用 kube-vip，`cluster-init` 刷新 cluster-info 与 RBAC，`network` 更新 DaemonSet
+   kubeconfig；
+3. 每台 worker 也执行 `node repair`：`kubelet` phase 把 `kubelet.conf` 改指新的 `controlPlane.endpoint`
+   并重启 kubelet；
 4. 验证新入口后重新 `token create`；已打印的旧 join 命令不会自动更新 endpoint。
 
-只改 LB 端口、IP 不变时 apiserver 证书 SAN 不变，但 cluster-info、worker 的 `kubelet.conf`
-与 DaemonSet kubeconfig 里存的是完整 URL，所以第 2–3 步仍要做。
-
-改 `controlPlane.apiServer.port` 时流程相同，但影响面更大：所有节点的本机 kubeconfig、
-worker 本地代理监听端口、cluster-info 与 DaemonSet kubeconfig 都会变，`node repair`
-期间控制面会短暂中断。存量集群建议按维护窗口执行；新集群直接在建集群时定好。
+仅改端口、IP 不变时 apiserver 证书 SAN 不变，但 cluster-info、worker 的 `kubelet.conf`、
+DaemonSet kubeconfig 与 kube-vip 配置中的端口都会变，仍需执行第 2–3 步。修改 VIP 会影响所有
+worker 和外部客户端，建议在维护窗口执行。新增 master 而不换 VIP 时，只需保证新 master 的配置
+包含同一份 `kubeVip` 与 `controlPlane.endpoint` 并完成 join；worker 不需要因 master 数量变化而 repair。
 
 **apiserver 证书 SAN 的范围**：每台 master 的 apiserver 证书只包含
 
 - 本节点身份：该节点的 `cluster.hosts[].name`、`nodeName` 与全部地址；
 - 公共名字：`kubernetes` / `kubernetes.default` / `kubernetes.default.svc` /
   `kubernetes.default.svc.<dnsDomain>`、Service IP、`127.0.0.1`、`localhost`；
-- 本配置里的 `externalEndpoints` 与 `certSANs`。
+- 本配置里的 `controlPlane.endpoint` 主机部分、`kubeVip.address` 与 `certSANs`。
 
 **不会**包含其它 master 的名字或地址——证书只应断言持有者实际能服务的端点。
 由此带来两点：
 
 - 如果需要用**另一台 master 的 hostname** 访问（DNS 轮询、SNI 透传的代理、
   NAT/端口映射），必须把这些名字/IP 显式写进 `certSANs`，否则 TLS 校验失败；
-  VIP/DNS/LB 这类共享入口写 `externalEndpoints` 或 `certSANs` 即可，它们会进入
+  VIP/DNS/LB 这类共享入口写 `controlPlane.endpoint` 或 `certSANs` 即可，它们会进入
   每台 master 的证书。
 - 新增或删除 master 不改变存量 master 的 SAN，`node repair` 不会把它们的
   apiserver 证书判成漂移，因此扩容不需要全量重签、重启所有 apiserver。
@@ -785,19 +844,18 @@ worker 本地代理监听端口、cluster-info 与 DaemonSet kubeconfig 都会�
 
 ```yaml
 network:
-  plugin: kube-router
   podCIDR: 10.244.0.0/16
   serviceCIDR: 10.96.0.0/12
   clusterDNS: 10.96.0.10
   dnsDomain: cluster.local
   nodeCIDRMaskSize: 24
-  kubeRouter: {}
+  kubeRouter:
+    enabled: true
   kubeProxy: {}
 ```
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `plugin` | string | `kube-router` | `kube-router` 或 `none` |
 | `podCIDR` | string | `10.244.0.0/16` | Pod CIDR，不可变 |
 | `serviceCIDR` | string | `10.96.0.0/12` | Service CIDR，不可变 |
 | `clusterDNS` | string | 由 serviceCIDR 第 10 个地址推导，默认 `10.96.0.10` | DNS Service IP，必须在 serviceCIDR 内 |
@@ -816,11 +874,12 @@ network:
 - `kubeRouter.mtu` 为 0（自动）或 576–65536；`kubeRouter.clusterAsn` 为 1–4294967295；
 - `mtu: 0` 表示由 kube-router 的 `--auto-mtu` 自动探测（含 overlay 开销）；显式值会写入
   kube-router 的 CNI 模板并关闭 `--auto-mtu`；
-- **network phase 不生成、不检查、不删除 CNI conflist**：`plugin: kube-router` 时由 kube-router
-  自己读取 ConfigMap 模板并写入 `/etc/cni/net.d/10-kuberouter.conflist`；`plugin: none`
-  时由第三方 CNI 自己写。`network` phase 只维护 kube-router/kube-proxy 集群对象；
-- 这些网络字段只能在新建集群时设置；
-- `plugin=none` 表示用户自行部署 CNI：kphase 不创建 kube-router，也不写
+- **network phase 不生成、不检查、不删除 CNI conflist**：`kubeRouter.enabled: true` 时由 kube-router
+  自己读取 ConfigMap 模板并写入 `/etc/cni/net.d/10-kuberouter.conflist`；关闭时由第三方 CNI
+  自己写。`network` phase 只维护 kube-router/kube-proxy 集群对象；
+- `podCIDR` / `serviceCIDR` / `clusterDNS` 等网段字段只能在新建集群时设置；
+  `kubeRouter.enabled` 可通过 `node repair` 切换，但第三方 CNI 的安装/卸载与节点 CNI 配置需自行完成；
+- `network.kubeRouter.enabled: false` 表示用户自行部署 CNI：kphase 不创建 kube-router，也不写
   `/etc/cni/net.d`；Service 代理默认仍由 kube-proxy 承担（见 5.2），使用自带
   kube-proxy replacement 的 CNI 时再关闭它。写法与接入步骤见 5.3。
 
@@ -828,6 +887,7 @@ network:
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
+| `enabled` | bool | `true` | 是否部署 kphase 托管的 kube-router；关闭后交由第三方 CNI |
 | `runRouter` | bool | `true` | 运行 kube-router 路由 |
 | `runFirewall` | bool | `true` | 运行 kube-router 网络策略/防火墙 |
 | `enableOverlay` | bool | `true` | 启用 overlay |
@@ -838,6 +898,7 @@ network:
 
 ```yaml
 kubeRouter:
+  enabled: true
   runRouter: true
   runFirewall: true
   enableOverlay: true
@@ -849,6 +910,7 @@ kubeRouter:
 
 注意：
 
+- `enabled: false` 时不创建任何 kube-router 集群对象，其余 `kubeRouter.*` 字段不生效；
 - kube-router 只做 CNI/路由/网络策略：`--run-service-proxy` 固定为 `false`，
   Service 代理由 kube-proxy 承担；不能通过 `extraArgs` 把它改成 `true`（校验会拒绝）；
 - `enableOverlay=false` 时要求底层网络能路由 Pod CIDR；
@@ -888,14 +950,15 @@ kubeProxy:
 - kube-proxy 在模式切换时会自行清理另一种模式的规则；
 - 修改后重跑 master 上的 `node repair`；DaemonSet 会滚动更新，节点逐个切换。
 
-### 5.3 `plugin: none`（第三方 CNI）
+### 5.3 `kubeRouter.enabled: false`（第三方 CNI）
 
-`plugin` 只有 `kube-router` 和 `none` 两个值；kphase 不是 CNI 插件框架，第三方 CNI
-通过 `none` 接入，不需要也不能写 `plugin: calico` 之类的值。
+kphase 不是 CNI 插件框架；第三方 CNI 通过关闭 kube-router 接入，不需要也不能写
+`kubeRouter.type: calico` 之类的值。
 
 ```yaml
 network:
-  plugin: none
+  kubeRouter:
+    enabled: false
   podCIDR: 10.244.0.0/16        # 必须与第三方 CNI 的实际 Pod 网段一致
   serviceCIDR: 10.96.0.0/12     # 必须与外部 Service 代理一致
   clusterDNS: 10.96.0.10
@@ -903,9 +966,9 @@ network:
   nodeCIDRMaskSize: 24
 ```
 
-`plugin=none` 时：
+关闭 kube-router 时：
 
-- `network.kubeRouter` 整段不生效；
+- `network.kubeRouter` 中除 `enabled` 外的字段不生效；
 - kphase 不写 CNI 配置、不创建 kube-router DaemonSet/RBAC/ConfigMap；
 - kphase 仍会安装 CNI 插件二进制、由 KCM 分配 Node PodCIDR、
   渲染 kubelet 配置；kube-proxy 仍默认部署，使用 Cilium/Calico 等 replacement
@@ -916,7 +979,7 @@ network:
 
 接入步骤：
 
-1. 用 `plugin: none` 新建集群：`init/join` 会成功，但节点先 `NotReady`，CoreDNS 等 Pod
+1. 用 `kubeRouter.enabled: false` 新建集群：`init/join` 会成功，但节点先 `NotReady`，CoreDNS 等 Pod
    可能一直 `ContainerCreating`，直到 CNI 就绪；
 2. 按 CNI 官方文档部署，并把 Pod CIDR、Service CIDR 分别对齐 `network.podCIDR`、
    `network.serviceCIDR`（Service 代理的 `clusterCIDR` 也应取 `podCIDR`）；
@@ -926,8 +989,8 @@ network:
 
 接入要点：
 
-- `plugin: none` 时 kphase 仍把 CNI 插件装到 `/opt/cni/bin`，但不写 `/etc/cni/net.d`；
-  第三方 CNI 的配置目录与插件目录由它自己决定；`plugin: kube-router` 时同样由
+- 关闭 kube-router 时 kphase 仍把 CNI 插件装到 `/opt/cni/bin`，但不写 `/etc/cni/net.d`；
+  第三方 CNI 的配置目录与插件目录由它自己决定；启用 kube-router 时同样由
   kube-router 自己写 CNI 配置，kphase 不维护最终 conflist；
 - kphase 不创建/升级/删除第三方 CNI 的 DaemonSet、CRD、RBAC、ConfigMap，也不替它开防火墙；
 - `kphase reset` 只清理 kphase 自己的网络文件，不会删除第三方 CNI。
@@ -980,8 +1043,8 @@ kube-proxy 是 `network` 的一部分，不放在 `addons` 下：
 
 - 配置入口是 `network.kubeProxy`（见 5.2），由 kphase 渲染
   DaemonSet/ConfigMap/ServiceAccount/ClusterRoleBinding 并随 `node repair` 收敛；
-- `network.plugin=kube-router` 时 kube-router 只做 CNI，不自动接管 Service；
-- `network.plugin=none` 时默认仍部署 kube-proxy；使用 Cilium/Calico 的
+- `network.kubeRouter.enabled=true` 时 kube-router 只做 CNI，不自动接管 Service；
+- `network.kubeRouter.enabled=false` 时默认仍部署 kube-proxy；使用 Cilium/Calico 的
   kube-proxy replacement 时把 `network.kubeProxy.enabled` 设为 `false`；
 - 不接受 `addons.kubeProxy` 字段（严格字段校验会拒绝）。
 
@@ -1013,7 +1076,6 @@ images:
     kube-proxy: registry.example.com/kphase/kube-proxy:<k8s 版本>
     kube-router: registry.example.com/kphase/kube-router:<tag>
     coredns: registry.example.com/kphase/coredns/coredns:<tag>
-    haproxy: registry.example.com/kphase/haproxy:<tag>
 ```
 
 规则：
@@ -1022,7 +1084,7 @@ images:
   runc、etcd、kubelet）不允许写；
 - value 必须写全（含 registry host 与 tag/digest），不依赖隐式 Docker Hub；
 - 当前 BOM 中可写 `images.components` 的组件：`pause`、`kube-proxy`、`kube-router`、
-  `coredns`、`haproxy`（以 `bom.yaml` 为准）；
+  `coredns`（以 `bom.yaml` 为准）；
 - 未写的组件继续使用 BOM 的完整引用；
 - 覆盖后，出包与节点侧都使用同一个引用；改镜像后必须重新出包/同步镜像，
   否则节点会拉不到镜像。
@@ -1080,7 +1142,8 @@ images:
 - 非默认版本需要先准备对应离线物料；
 - 非 k8s 组件版本变更需要先准备物料并重建节点；
 - 当前 BOM 中可用 `componentVersions` 覆盖的组件：`containerd`、`runc`、`cni-plugins`、
-  `pause`、`etcd`、`kube-router`、`coredns`、`haproxy`；k8s 组件与 `kphase` 自身会被拒绝；
+  `pause`、`etcd`、`kube-router`、`coredns`、`kube-vip`；k8s 组件与 `kphase` 自身会被拒绝；
+  `kube-vip` 默认 v1.3.3，覆盖版本必须保证 Release 提供静态二进制且配置字段兼容；
 - 版本、下载地址（`source`）、镜像与架构的完整规则，以及 `bundle pack --bom` 的边界，
   见 [`offline-artifact.md`](offline-artifact.md) §5。
 
@@ -1118,17 +1181,16 @@ images:
 | `controlPlane.etcd.local` | `dataDir` / `extraArgs` | 本地 etcd | `repair`；`dataDir` 需迁移数据 |
 | `controlPlane.etcd.external` | `endpoints` / `caFile` / `certFile` / `keyFile` | 外部 etcd | `repair`；local ↔ external 需重建 |
 | `controlPlane.apiServer` / `controllerManager` / `scheduler` | `extraArgs` | 控制面组件 flag | `repair`（master） |
-| `controlPlane.apiServer` | `port` | apiserver 监听端口（worker 本地代理同端口） | `repair`（master + worker；有短暂中断） |
-| `controlPlane` | `externalEndpoints` / `certSANs` | 稳定入口与额外证书 SAN | `repair`（master 重签 + 重启；worker 也要 repair 以更新 kubelet 入口 / 代理后端） |
+| `controlPlane.apiServer` | `port` | apiserver 监听端口（kube-vip VIP 与健康检查同端口） | `repair`（master + worker；有短暂中断） |
+| `controlPlane` | `controlPlane.endpoint` / `kubeVip` / `certSANs` | 稳定入口、kube-vip 提供者与额外证书 SAN | `repair`（master 重签/重启、更新或清理 kube-vip；worker 也要 repair 以更新 kubelet 入口；换 VIP 有中断） |
 
 ### 8.3 网络
 
 | 段 | 可自定义项 | 作用 | 生效方式 |
 |---|---|---|---|
-| `network` | `plugin` | CNI 实现（kube-router/none） | 仅新建集群 |
 | `network` | `podCIDR` / `serviceCIDR` | Pod/Service 网段 | 仅新建集群 |
 | `network` | `clusterDNS` / `dnsDomain` / `nodeCIDRMaskSize` | DNS 与节点子网 | 仅新建集群 |
-| `network.kubeRouter` | `runRouter` / `runFirewall` / `enableOverlay` / `overlayType` / `clusterAsn` / `mtu` / `extraArgs` | 内置 CNI/路由/网络策略 | `repair`；overlay/MTU 改动建议重建节点 |
+| `network.kubeRouter` | `enabled` / `runRouter` / `runFirewall` / `enableOverlay` / `overlayType` / `clusterAsn` / `mtu` / `extraArgs` | 内置 CNI/路由/网络策略（`enabled=false` 由第三方 CNI 接管） | `repair`；overlay/MTU 改动建议重建节点 |
 | `network.kubeProxy` | `enabled` / `mode` / `scheduler` | Service 代理 | `repair`（master，DaemonSet 滚动） |
 
 ### 8.4 附加组件与镜像
@@ -1177,6 +1239,7 @@ images:
 - `controlPlane.etcd.local.extraArgs`
 - `node.kubelet.extraArgs`
 - `network.kubeRouter.extraArgs`
+- `controlPlane.kubeVip.extraArgs`
 
 规则：
 
@@ -1188,6 +1251,9 @@ images:
   阶段被拒绝（例如 apiserver 的 `authorization-mode`、`bind-address`、
   `disable-admission-plugins`、`requestheader-*`、`kubelet-certificate-authority`、
   etcd 的 `data-dir`、kubelet 的 `kubeconfig`、kube-router 的 `enable-cni`/`auto-mtu`/`hostname-override`）；
+- kube-vip 的保留项包括 `config-file`、`address`、`vip`、`port`、`interface`、
+  `k8sConfigPath`、`nodeName`、`controlplane` 以及 `controlPlaneHealthCheck*` 的主要参数，
+  对应配置请使用 `controlPlane.kubeVip` 下的专门字段；
 - 未知 flag 由组件启动时拒绝；
 - 不是所有配置字段都有对应 CLI flag；先查组件文档再写 `extraArgs`。
 
@@ -1232,13 +1298,14 @@ images:
 2. **把没有镜像的组件写进 `images.components`**：containerd/runc/etcd/kubelet 没有镜像，写该组件会被拒绝。
 3. **把 `clusterDNS` 写到 serviceCIDR 外**：校验失败或 DNS 不通。
 4. **`nodeName: hostname` 且多 master**：etcd/证书身份依赖各机器 hostname，跨节点推导困难；显式写 `nodeName`。
-5. **`plugin: none` 后以为 kphase 会装 CNI**：kphase 不写 `/etc/cni/net.d`；节点会一直
+5. **关闭 kube-router 后以为 kphase 会装 CNI**：kphase 不写 `/etc/cni/net.d`；节点会一直
    `NotReady`，直到第三方 CNI 就绪。CNI 的 Pod/Service 网段必须与 `network` 一致。
 6. **改了 `node.runtime.containerd.root` 却没迁移数据**：containerd 会在新目录重新拉镜像、
    建 snapshotter；先停服务迁移数据，再 `node repair`。
 7. **切换到 `nftables` 但内核太旧**：`network.kubeProxy.mode=nftables` 要求节点内核
     >= 5.13；`config validate` 只提示，`preflight` 会阻止安装。
-8. **想原地切换 `network.plugin` 或 etcd local/external**：只能新建集群并迁移工作负载。
+8. **想原地切换 etcd local/external**：只能新建集群并迁移工作负载。`network.kubeRouter.enabled` 可由
+   `node repair` 收敛集群对象，但第三方 CNI 的安装、卸载与节点 CNI 配置需自行完成。
 9. **改了镜像引用但没重新生成物料**：节点仍按旧引用拉取，导致 ImagePullBackOff。
 10. **`configPatch` 覆盖 kubeconfig/clusterCIDR/healthz 端口**：kphase 的其他组件仍按默认假设工作，可能直接启动失败。
 11. **用 `node.kubelet.extraArgs.root-dir` 改数据目录**：只会改 flag，`--config`/`--cert-dir`/kubeconfig 仍在原路径；请用 `node.kubelet.rootDir`。
@@ -1308,9 +1375,6 @@ controlPlane:
       dataDir: /var/lib/etcd
       extraArgs: {}
     external: {}
-  apiServer:
-    port: 6443
-    extraArgs: {}
   controllerManager: {}
   scheduler: {}
   audit:
@@ -1319,17 +1383,30 @@ controlPlane:
     logMaxBackup: 10
     logMaxSize: 100
     policy: ""
-  externalEndpoints: []
+  apiServer:
+    port: 6443
+    extraArgs: {}
+  endpoint: https://10.0.0.100:6443
+  kubeVip:
+    enabled: true
+    address: 10.0.0.100
+    interface: auto
+    healthCheck:
+      enabled: true
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+    extraArgs: {}
   certSANs: []
 
 network:
-  plugin: kube-router
   podCIDR: 10.244.0.0/16
   serviceCIDR: 10.96.0.0/12
   clusterDNS: 10.96.0.10
   dnsDomain: cluster.local
   nodeCIDRMaskSize: 24
   kubeRouter:
+    enabled: true
     runRouter: true
     runFirewall: true
     enableOverlay: true

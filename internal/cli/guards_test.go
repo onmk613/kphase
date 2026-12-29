@@ -21,7 +21,7 @@ func TestModeSpecificFlagsRejected(t *testing.T) {
 		{"reset kubeconfig without leave", []string{"reset", "--kubeconfig", "/tmp/x", "-y"}, "--kubeconfig is only used with --leave"},
 		{"reset force-leave without leave", []string{"reset", "--force-leave", "-y"}, "--force-leave is only used with --leave"},
 		{"token invalid role", []string{"token", "create", "--role", "etcd"}, "supports only worker or master"},
-		{"repair diff + only", []string{"node", "repair", "--diff", "--only", "local-proxy"}, "--diff and --only"},
+		{"repair diff + only", []string{"node", "repair", "--diff", "--only", "kubelet"}, "--diff and --only"},
 		{"pack fetch-images without images", []string{"bundle", "pack", "--fetch-images", "--offline"}, "--fetch-images can only be used with --images"},
 		{"pack offline e fetch", []string{"bundle", "pack", "--images", "--offline", "--fetch-images"}, "conflicts with --fetch-images=true"},
 	}

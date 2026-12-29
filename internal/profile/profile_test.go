@@ -13,7 +13,7 @@ func TestLoadBase(t *testing.T) {
 	for _, name := range []string{
 		constants.ComponentAPIServer, constants.ComponentControllerManager,
 		constants.ComponentScheduler, constants.ComponentEtcd, constants.ComponentKubelet,
-		constants.ComponentKubeRouter, constants.ComponentLocalProxy,
+		constants.ComponentKubeRouter, constants.ComponentKubeVIP,
 	} {
 		if _, err := p.Component(name); err != nil {
 			t.Errorf("缺少组件 %s: %v", name, err)
@@ -24,7 +24,7 @@ func TestLoadBase(t *testing.T) {
 	}
 	for _, name := range []string{
 		"apiserver.flags", "kubelet.config",
-		profile.TmplKubeRouterPodspec, profile.TmplLocalProxyConfig,
+		profile.TmplKubeRouterPodspec, profile.TmplKubeVIPConfig,
 	} {
 		if _, err := p.Template(name); err != nil {
 			t.Errorf("缺少模板 %s: %v", name, err)

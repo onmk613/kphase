@@ -20,8 +20,8 @@ import (
 	"github.com/onmk613/kphase/internal/render"
 )
 
-func labels(name string) map[string]string {
-	return map[string]string{"k8s-app": name}
+func corednsLabels() map[string]string {
+	return map[string]string{"k8s-app": "kube-dns"}
 }
 
 // CoreDNSBlockBegin/End 界定 Corefile 中由 kphase 管理的部分。
@@ -144,13 +144,13 @@ func mergeLabels(dst, src map[string]string) map[string]string {
 
 func (c CoreDNS) serviceAccount() *corev1.ServiceAccount {
 	return &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: constants.KubeSystemNamespace, Labels: labels("kube-dns")},
+		ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: constants.KubeSystemNamespace, Labels: corednsLabels()},
 	}
 }
 
 func (c CoreDNS) clusterRole() *rbacv1.ClusterRole {
 	return &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: "system:coredns", Labels: labels("kube-dns")},
+		ObjectMeta: metav1.ObjectMeta{Name: "system:coredns", Labels: corednsLabels()},
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{""}, Resources: []string{"endpoints", "services", "pods", "namespaces"}, Verbs: []string{"list", "watch"}},
 			{APIGroups: []string{"discovery.k8s.io"}, Resources: []string{"endpointslices"}, Verbs: []string{"list", "watch"}},
@@ -160,7 +160,7 @@ func (c CoreDNS) clusterRole() *rbacv1.ClusterRole {
 
 func (c CoreDNS) clusterRoleBinding() *rbacv1.ClusterRoleBinding {
 	return &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "system:coredns", Labels: labels("kube-dns")},
+		ObjectMeta: metav1.ObjectMeta{Name: "system:coredns", Labels: corednsLabels()},
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "system:coredns"},
 		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "coredns", Namespace: constants.KubeSystemNamespace}},
 	}
@@ -168,7 +168,7 @@ func (c CoreDNS) clusterRoleBinding() *rbacv1.ClusterRoleBinding {
 
 func (c CoreDNS) configMap() *corev1.ConfigMap {
 	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: constants.KubeSystemNamespace, Labels: labels("kube-dns")},
+		ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: constants.KubeSystemNamespace, Labels: corednsLabels()},
 		Data:       map[string]string{"Corefile": c.corefile()},
 	}
 }
@@ -176,16 +176,16 @@ func (c CoreDNS) configMap() *corev1.ConfigMap {
 func (c CoreDNS) deployment() *appsv1.Deployment {
 	replicas := c.DesiredReplicas()
 	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: constants.KubeSystemNamespace, Labels: labels("kube-dns")},
+		ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: constants.KubeSystemNamespace, Labels: corednsLabels()},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
-			Selector: &metav1.LabelSelector{MatchLabels: labels("kube-dns")},
+			Selector: &metav1.LabelSelector{MatchLabels: corednsLabels()},
 			Strategy: appsv1.DeploymentStrategy{
 				Type:          appsv1.RollingUpdateDeploymentStrategyType,
 				RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: intstrPtr(1)},
 			},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels("kube-dns")},
+				ObjectMeta: metav1.ObjectMeta{Labels: corednsLabels()},
 				Spec:       c.podSpec(),
 			},
 		},
@@ -201,7 +201,7 @@ func (c CoreDNS) podSpec() corev1.PodSpec {
 		Effect:   corev1.TaintEffectNoSchedule,
 	}}
 	term := corev1.PodAffinityTerm{
-		LabelSelector: &metav1.LabelSelector{MatchLabels: labels("kube-dns")},
+		LabelSelector: &metav1.LabelSelector{MatchLabels: corednsLabels()},
 		TopologyKey:   "kubernetes.io/hostname",
 	}
 	// 只用 preferred，不用 required：集群首次 init 时配置里可能已经有多台 worker，
@@ -270,9 +270,9 @@ func (c CoreDNS) configVolume() corev1.Volume {
 
 func (c CoreDNS) service() *corev1.Service {
 	return &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: "kube-dns", Namespace: constants.KubeSystemNamespace, Labels: labels("kube-dns")},
+		ObjectMeta: metav1.ObjectMeta{Name: "kube-dns", Namespace: constants.KubeSystemNamespace, Labels: corednsLabels()},
 		Spec: corev1.ServiceSpec{
-			Selector:  labels("kube-dns"),
+			Selector:  corednsLabels(),
 			ClusterIP: c.ClusterDNS,
 			Ports: []corev1.ServicePort{
 				{Name: "dns", Port: 53, Protocol: corev1.ProtocolUDP, TargetPort: intstr.FromInt32(53)},

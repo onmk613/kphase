@@ -31,9 +31,26 @@
 | kubelet 服务端口、健康检查端口、认证/授权、serving TLS bootstrap、静态 Pod 目录 | kphase 固定管理，不能通过 `configPatch` 覆盖 |
 
 `node.kubelet.*` 对所有安装 kubelet 的节点生效（纯 master 没有 kubelet），
-不是 per-host 配置；`cluster.hosts[]` 只描述节点身份、角色、标签和污点，没有
+不是 per-host 配置；纯 master 也不会创建 kubelet 使用的
+`/etc/kubernetes/manifests` 目录。`cluster.hosts[]` 只描述节点身份、角色、标签和污点，没有
 kubelet 调优字段。改 `rootDir` 或 containerd 数据目录前必须先迁移已有数据，
 见 [`cluster-config.md`](cluster-config.md) §3.3。
+
+注意 `rootDir` 不是 kubelet 所有路径的总根：上游设备插件注册 socket 固定为
+`/var/lib/kubelet/device-plugins/kubelet.sock`，不随 `rootDir`、`configPatch` 或 `extraArgs` 改变。
+
+kubelet 相关的三个插件目录容易混淆（下表按 `rootDir: /data/kubelet` 举例）：
+
+| 路径 | 谁创建/使用 | 是否跟随 `rootDir` | 作用 |
+|---|---|---|---|
+| `/data/kubelet/plugins_registry` | kubelet 创建；CSI 的 node-driver-registrar、DRA 节点插件等在其中创建 `<plugin>-reg.sock` | 是 | 通用节点插件**注册**目录；kubelet 的 plugin watcher 监视它并完成注册 |
+| `/data/kubelet/plugins` | kubelet 创建；插件在此放持久化数据和服务 socket（例如 CSI 驱动的 `plugins/<driver>/csi.sock`） | 是 | 插件数据/服务 socket 目录，不是注册发现入口 |
+| `/var/lib/kubelet/device-plugins` | kubelet 创建监听用的 `kubelet.sock`；GPU/NPU 等 Device Manager 设备插件在同一目录创建自己的 socket 并向 `kubelet.sock` 注册 | 否，固定路径 | 传统 device plugin v1beta1 API 的专用目录 |
+
+因此把 `rootDir` 改为 `/data/kubelet` 后，CSI/DRA 插件 DaemonSet 中通常挂载的
+`/var/lib/kubelet/plugins_registry`、`/var/lib/kubelet/plugins` hostPath 也要改成
+`/data/kubelet/plugins_registry`、`/data/kubelet/plugins`，否则插件看不到 kubelet 的目录；
+传统设备插件继续使用固定的 `/var/lib/kubelet/device-plugins`。
 
 ## 2. 两个入口的区别
 

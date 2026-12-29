@@ -9,7 +9,7 @@ func TestCertTimerUnits(t *testing.T) {
 	service, timer := certTimerUnits("/usr/local/bin/kphase", "/usr/local/kphase/cluster.yaml", "")
 	for _, want := range []string{
 		"Type=oneshot",
-		`cert renew -y -f "/usr/local/kphase/cluster.yaml"`,
+		`ExecStart=/usr/local/bin/kphase cert renew -y -f /usr/local/kphase/cluster.yaml`,
 		"PrivateTmp=true",
 	} {
 		if strings.Contains(service, "--data-dir") {
@@ -36,7 +36,7 @@ func TestCertTimerUnits(t *testing.T) {
 func TestCertTimerUnitsPassDataDirAndEscape(t *testing.T) {
 	service, _ := certTimerUnits("/opt/kube mono/bin/kphase", "/etc/k8s 100%/cluster.yaml", "/srv/$data/kphase")
 	for _, want := range []string{
-		`"/opt/kube mono/bin/kphase" cert renew -y -f "/etc/k8s 100%%/cluster.yaml" --data-dir "/srv/$$data/kphase"`,
+		`"/opt/kube mono/bin/kphase" cert renew -y -f "/etc/k8s 100%%/cluster.yaml" --data-dir /srv/$$data/kphase`,
 	} {
 		if !strings.Contains(service, want) {
 			t.Errorf("ExecStart 缺少 %q:\n%s", want, service)

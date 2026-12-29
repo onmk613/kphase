@@ -115,7 +115,7 @@ unit/证书/物料库/desired 快照；进程退出/崩溃时内核自动释放�
 - `backup/<timestamp>/` 只保留最近 10 份（`render`/`reset` 共用裁剪逻辑）；旧备份自动删除。
 - `desired/files/` 只镜像非 Secret 文件；`containerd` 的 `hosts.toml` 等含 registry
   凭据的文件不会写入 desired 快照，`status`/`--diff` 只报路径与状态。
-- 切换 plugin/registry 后，`desired/files/` 中不再声明的旧文件会被清理。
+- 切换 registry 后，`desired/files/` 中不再声明的旧文件会被清理。
 - 普通 `reset` 会把 PKI 备份到 `backup/<timestamp>/pki` 后保留；**退役/转用节点请用
   `reset --purge`**，否则旧 CA 私钥仍在该目录。
 
@@ -311,9 +311,10 @@ kphase token create --role master
 - `--role master` 中途失败（例如上传新证书包失败）会回滚：删除刚注册的 token、把 `kphase-certs`
   恢复成之前的证书包，不会留下「token 已生效但证书包解不开」的半成品；回滚本身失败会随错误一起报出。
 
-join 命令里的 endpoint 取 `controlPlane.externalEndpoints[0]`（未设置时取第一台 master），
-统一规范成 `host:port`：缺端口按 `controlPlane.apiServer.port`（默认 6443）补齐，带
-`https://` 会被去掉。endpoint 来自执行 `token create` 的 master 的本地配置；配置变更后
+join 命令里的 endpoint 取 `controlPlane.endpoint`（kube-vip 启用时通常是解析到 VIP 的入口，不要求和 `kubeVip.address` 字面相同；
+未设置时取第一台 master），
+统一规范成 `host:port`（`controlPlane.endpoint` 必须写全 `https://host:port`，带
+`https://` 会被去掉；回退到 master 时按 `controlPlane.apiServer.port` 补齐）。endpoint 来自执行 `token create` 的 master 的本地配置；配置变更后
 重新签发即可，已打印的旧命令不会自动更新。
 
 ### 3.5.1 `kphase token revoke`：撤销一个 bootstrap token
@@ -427,7 +428,7 @@ kphase join ... --control-plane --certificate-key <64 位 hex>
 | 配置 | 必须有 `cluster.yaml`（`-f` 或本机默认路径）；token 不提供配置或身份绑定 |
 | CA pin | 默认必须提供 `--discovery-token-ca-cert-hash`；无法提前获取时显式加 `--discovery-token-unsafe-skip-ca-verification` |
 | 有效期 | bootstrap token 默认 2h 内有效（硬上限 24h）；过期用 `kphase token create`（worker）或 `kphase token create --role master` 重新签发；遗留条目用 `kphase token prune` 清理 |
-| 集群可达 | join 需要访问 master 的 apiserver 端口（默认 6443，见 `controlPlane.apiServer.port`）或 `externalEndpoints`；不可达时按 `--wait` 重试 |
+| 集群可达 | join 需要访问 master 的 apiserver 端口（默认 6443，见 `controlPlane.apiServer.port`）或 `controlPlane.endpoint`；不可达时按 `--wait` 重试 |
 | 权限 | root |
 | 物料 | 本机需有对应 release 的物料（`bundle load`），否则 runtime phase 无法导入镜像 |
 
@@ -453,7 +454,7 @@ kphase join ... --control-plane --certificate-key <64 位 hex>
 | `--data-dir` | 否 | `/usr/local/kphase` | 数据目录 | |
 
 `[api-server-endpoint]` 是可选位置参数（如 `10.0.0.1` 或 `10.0.0.1:6443`）；
-不传时从 `cluster.yaml` 的 master / `externalEndpoints` 推导。
+不传时从 `cluster.yaml` 的 master / `controlPlane.endpoint` 推导。
 
 `join` **没有** `--kubeconfig`：加入过程中会先拿到 CA（worker）或证书包（master），
 再用集群内身份完成后续 phase。
@@ -467,7 +468,7 @@ kphase join ... --control-plane --certificate-key <64 位 hex>
    master 用 `--certificate-key` 解密 `kube-system/kphase-certs` 证书包；
 3. 按角色执行 phase：以 §5.4 的 repair 表为基线，最前面加 `preflight`。
    **join 不执行 `cluster-init`**（加入者不重放集群初始化），其余与 repair 相同；
-   worker 的 `local-proxy` 必须先于 `kubelet`：TLS Bootstrap 走 `127.0.0.1:<apiServer.port>`；
+   纯 worker 通过 `controlPlane.endpoint`（kube-vip VIP 或外部 LB/DNS）做 TLS Bootstrap；
 4. 成功后同样写 `node.yaml`、配置缓存与 `desired/` 快照，并执行 `postInstall` 钩子。
 
 master 加入时的 etcd 成员加入（learner → 追平 → promote）是**失败即回滚**的：`AddLearner` 之后任何
@@ -517,7 +518,7 @@ kphase join 10.0.0.1:6443 --token abcdef.0123456789abcdef \
 | `纯 worker 不能携带 certificateKey` | 在 worker 上用了 `--certificate-key`；去掉它 |
 | `master/etcd 加入需要 --control-plane 与 --certificate-key` | master 漏了 `--control-plane` 或 `--certificate-key` |
 | `必须提供 --discovery-token-ca-cert-hash` | 没给 CA pin；从 `kphase token create` 输出复制，或显式 `--discovery-token-unsafe-skip-ca-verification` |
-| `等待集群加入应答超时` | master/apiserver 不可达或未就绪；检查 `--wait`、端口、`externalEndpoints` |
+| `等待集群加入应答超时` | master/apiserver 不可达或未就绪；检查 `--wait`、端口、`controlPlane.endpoint` |
 | `引导令牌无效` | token 抄错/损坏；重新签发 |
 | `cluster.yaml 的共享字段与集群发布值不一致` | 本机共享字段与集群 `sharedConfigDigest` 不一致；先在 master 上统一并 repair 发布，再同步本机 cluster.yaml |
 | `CA 私钥冲突: ... 已存在且与集群 CA 不同` | 本机残留旧 PKI；确认要重建本机 PKI 时加 `--replace-pki`，否则先 `reset`。替换后本机叶子证书与 kubeconfig 会在后续 phase 按新 CA 重签 |
@@ -550,7 +551,7 @@ kphase node repair -f cluster.yaml [flags]
 | 已安装 | 必须有 `/usr/local/kphase/node.yaml`（`init`/`join` 写入） |
 | 配置 | `cluster.yaml` 必须存在且可加载 |
 | 权限 | root；master 上的集群级 phase 需要 admin 凭据 |
-| 角色 | 按本机角色执行对应 phase 表；worker 上没有 `etcd`，master 上没有 `local-proxy` |
+| 角色 | 按本机角色执行对应 phase 表；worker 上没有 `etcd`，只有 master 运行 `control-plane-vip` |
 
 ### 5.3 参数
 
@@ -559,14 +560,14 @@ kphase node repair -f cluster.yaml [flags]
 | `-f, --config` | 否 | `/usr/local/kphase/cluster.yaml` | 集群配置 | 日常修复通常显式给 `-f` |
 | `--node` | 否 | 空 | 指定本机配置身份 | 与已安装身份不一致会拒绝，除非 `--rebind-identity` |
 | `--only` | 否 | 空 | 只执行指定 phase | 逗号分隔/可重复；只能选**本机计划内且 `Applies` 为真**的 phase；顺序按计划而不是命令行；至少一个；不执行 `postInstall` 钩子，也不更新 node.yaml、desired 快照与 cluster.yaml 缓存 |
-| `--masters` | 否 | 空 | 显式更新 master 列表 | `name=address`，可重复；只增/改 master，不删除；worker 无 topology 读权限时用它更新 local-proxy 后端 |
+| `--masters` | 否 | 空 | 显式更新 master 列表 | `name=address`，可重复；只增/改 master，不删除；用于更新本机配置中的 master 条目 |
 | `--diff` | 否 | false | 只读比较期望状态与磁盘 | 打印缺失/内容/权限差异，Secret 只报状态不打印内容；不做任何写入；**不能与 `--only` 同用**，也**不能与 `--dry-run` 同用**（`--diff` 本身只读，同用直接报错 `--diff is already read-only and writes nothing; do not combine it with --dry-run`） |
 | `--rebind-identity` | 否 | false | 允许 `--node`/NodeName 改写本机已有身份 | 仅用于节点改名迁移（§5.7）；改名会留下旧 Node 对象与旧证书，需要人工 `kubectl delete node <旧名>` |
 | `--allow-release-mismatch` | 否 | false | 允许用不同 release 的 kphase 修复已安装节点 | 默认拒绝，避免半改节点；kphase 不提供原地升级，这个 flag 只用于排障或一次性替换（§5.10） |
 | `--exit-code` | 否 | false | `--diff` 发现差异时返回非 0 | 只能与 `--diff` 同用 |
 | `--timeout` | 否 | `0`（不限制） | 整轮修复的最长时长 | 超时后当前 phase 中断并返回错误；phase 内部超时仍生效 |
 | `--kubeconfig` | 否 | `/etc/kubernetes/admin.conf` | 集群级 phase 的凭据 | master 上默认即可；worker 上集群级对象由 master 维护 |
-| `--api-server-endpoint` | 否 | 空 | 覆盖 kubeconfig 里的 apiserver 地址 | worker 的 `kubelet.conf` 默认指向 `127.0.0.1` 的 local-proxy；proxy 故障时用它直连一台 master（`host:port`），先恢复 API 再修 proxy |
+| `--api-server-endpoint` | 否 | 空 | 覆盖 kubeconfig 里的 apiserver 地址 | worker 的 `kubelet.conf` 默认指向 `controlPlane.endpoint`（kube-vip VIP/外部 LB）； VIP 或入口故障时用它直连一台 master（`host:port`），先恢复 API 再修入口 |
 | `--dry-run` | 否 | false | 只打印计划与逐 phase 只读预览 | 不写文件、不重启 |
 | `--data-dir` | 否 | `/usr/local/kphase` | 数据目录 | |
 
@@ -576,9 +577,9 @@ kphase node repair -f cluster.yaml [flags]
 
 | 角色 | phase 顺序 |
 |---|---|
-| `[master]`（纯控制面） | `host-init` → `certs` → `kubeconfig` → `etcd` → `etcd-health` → `control-plane` → `cluster-init` → `serving-csr` → `network` → `addon` |
-| `[master, worker]` | `host-init` → `runtime` → `certs` → `kubeconfig` → `etcd` → `etcd-health` → `control-plane` → `cluster-init` → `kubelet` → `mark-control-plane` → `network` → `addon` |
-| `[worker]` | `host-init` → `runtime` → `kubeconfig` → `local-proxy` → `kubelet` → `mark-control-plane` → `network` |
+| `[master]`（纯控制面） | `host-init` → `certs` → `kubeconfig` → `etcd` → `etcd-health` → `control-plane` → `cluster-init` → `control-plane-vip` → `serving-csr` → `network` → `addon` |
+| `[master, worker]` | `host-init` → `runtime` → `certs` → `kubeconfig` → `etcd` → `etcd-health` → `control-plane` → `cluster-init` → `control-plane-vip` → `kubelet` → `mark-control-plane` → `network` → `addon` |
+| `[worker]` | `host-init` → `runtime` → `kubeconfig` → `kubelet` → `mark-control-plane` → `network` |
 
 与 `init`/`join` 的关系：init 与 join 都在本表前加 `preflight`；join 不执行
 `cluster-init`，其余相同。三者都不生成 join 材料（由 `kphase token create` 负责），
@@ -595,7 +596,7 @@ phase 含义（也用于 `--only` 取值）：
 | `etcd` / `etcd-health` | 本地 etcd 配置、成员与健康检查（仅本地 etcd） |
 | `control-plane` | apiserver/kcm/scheduler 的 systemd unit 渲染、安装与重启（不是静态 Pod） |
 | `cluster-init` | 引导 RBAC、`cluster-info`、集群状态 ConfigMap（repair 不碰令牌与证书包） |
-| `local-proxy` | worker 本地 haproxy（监听 `127.0.0.1:<apiServer.port>`，转发到 master 同端口） |
+| `control-plane-vip` | kube-vip 控制面 VIP：安装二进制、渲染配置与 unit、启动/重启并等待 VIP 的 `/readyz` 可达；`controlPlane.kubeVip.enabled=false` 时停止、禁用并清理 |
 | `kubelet` | kubelet 配置与 unit（在控制面之后、CNI 之前） |
 | `serving-csr` | 纯控制面 master 审批集群积压的 kubelet serving CSR（校验逻辑与 kubelet phase 相同，不需要本机 kubelet） |
 | `mark-control-plane` | 把 `hosts[].labels` / `taints` 写到 Node（只增改，不删除配置里已移除的项） |
@@ -605,15 +606,17 @@ phase 含义（也用于 `--only` 取值）：
 ### 5.5 `--only` 的规则
 
 ```bash
-# 只推 worker 的本地代理（改完 master 列表后的典型用法）
-kphase node repair -f cluster.yaml --only local-proxy
-
 # 多选：逗号分隔或重复给出，实际顺序仍按计划
 kphase node repair -f cluster.yaml --only runtime --only kubelet
+
+# 只重签证书（SAN 已定稿，其余阶段已收敛时）
+kphase node repair -f cluster.yaml --only certs
 ```
 
 - 只接受**本机计划内**的 phase；非法名称会报错并列出本机可用的 phase；
-- 顺序由计划决定，命令行顺序不生效（存在依赖，例如 `local-proxy` 必须先于 `kubelet`）；
+- 顺序由计划决定，命令行顺序不生效（存在依赖，例如稳定 API 入口必须先于 worker 的 `kubelet` 启动）；
+- 修改 `controlPlane.endpoint` / `kubeVip` 时**不要**只跑 `control-plane-vip`：必须在所有 master 和 worker 上
+  执行完整 `node repair`，覆盖 `certs`、`kubeconfig`、`cluster-init`、`control-plane-vip` 与各节点 `kubelet`；
 - `init`/`join` 不支持 `--only`；`--only` 不能与 `--rebind-identity` 同用；
 - 带 `--only` 时不会执行 `postInstall` 钩子（局部修复不应触发业务动作），也不提交
   node.yaml 的 release/节点身份；下一次完整 repair 仍会看到旧的已安装 release；
@@ -769,7 +772,7 @@ kphase cert renew -f cluster.yaml [flags]
 
 ```text
 apiserver  apiserver-kubelet-client  apiserver-etcd-client  front-proxy-client
-controller-manager  scheduler  admin  super-admin  kubelet-client
+controller-manager  scheduler  admin  super-admin  kube-vip  kubelet-client
 etcd-server  etcd-peer  etcd-kphase-client
 ```
 
@@ -784,8 +787,8 @@ etcd-server  etcd-peer  etcd-kphase-client
 - 有效期取 `--validity`，未给出时取 `controlPlane.pki.certValidity`（缺配置时 365 天）；超过 CA 剩余有效期时
   钳制到 CA 到期时间并告警，避免签出一张比签发者更长寿的证书；CA 已过期则直接报错；
 - 证书与私钥成组原子落盘：不会出现「新证书 + 旧私钥」的半成品被组件读到；
-- 续期后按证书影响滚动重启组件：systemd 组件用 `systemctl restart` 并等待健康
-  （最长 90s）；`local-proxy` 通过改静态 Pod 注解让 kubelet 重建；
+- 续期后按证书影响滚动重启组件：systemd 组件用 `systemctl restart` 并等待有健康端点的
+  组件恢复（最长 90s）；kube-vip 续期后也会被重启以加载新的客户端证书；
 - kubeconfig 引用证书文件而不是内嵌，因此续期不需要重写 kubeconfig；
 - `--dry-run` 可以放进 cron 做预演；非交互环境执行真实续期必须显式加 `-y`。
 
@@ -811,7 +814,7 @@ kphase cert renew -f cluster.yaml --all
 | `warning: 证书 ... 请求有效期至 ...，超过 CA ... 的到期时间 ...：有效期已钳制到 CA 到期时间` | `--validity` 超过 CA 剩余期限，实际有效期被缩短到 CA 到期时间；属告警不是失败，但意味着该 CA 下的所有证书最迟到那时都要重新处理 |
 | 组件重启后 90s 未就绪 | 看该组件日志；证书已写入，可手工重启后继续 |
 
-修改 `controlPlane.certSANs` / `externalEndpoints` 后**不要**用 `cert renew`（它保留原 SAN），
+修改 `controlPlane.certSANs` / `controlPlane.endpoint` 后**不要**用 `cert renew`（它保留原 SAN），
 应执行 `node repair`，由 master 的 `certs` phase 按新配置重签。
 
 ### 6.4 证书查看已移到 `cert pki show`
@@ -833,16 +836,15 @@ kphase cert timer remove     # 停止/禁用并删除 unit
 
 - 只允许已安装的 master（worker 没有 CA 私钥）；`install`/`remove` 都受 root 守卫；
 - service 的 `ExecStart` 使用当前 kphase 可执行文件、`-f` 指定的 cluster.yaml，并**透传 `--data-dir`**：
-  自定义数据目录的节点上 timer 也能找到 `node.yaml` 与 PKI；所有参数以双引号字面量写出（`$`→`$$`、`%`→`%%`），
+  自定义数据目录的节点上 timer 也能找到 `node.yaml` 与 PKI；参数默认写成无外层双引号的 token
+  （`$`→`$$`、`%`→`%%`，引号与反斜杠按 systemd 规则转义），路径含空白时才会用双引号包住，
   不会被 systemd 展开；
 - timer 时间 `03:17`，随机延迟最多 30 分钟，`Persistent=true`；
 - 续期失败会保留待重启标记，下次 timer 或人工 `cert renew` 重试；
 - 安装/移除需要 root 与 systemd；`kphase status` 会显示该 timer 的 active/enabled/result/nextRun，`status --check` 在 `kphase-cert-renew.service` 上次 `Result=failed` 时返回非 0；
 - `remove` 是幂等的：unit 文件本来就不存在时只记一条信息；但 unit **已安装却停不掉/禁不掉**时返回非零——
   此时不要手工删 unit 文件，先看 `systemctl status kphase-cert-renew.timer`；
-- 升级 kphase 后（或从没有 `-y`/`--data-dir` 透传的旧版本升级后）请重跑一次 `cert timer install`：它会用当前
-  二进制/配置路径/数据目录重写 unit，重置 service 的 failed 状态，并给 service 加上非交互所需的 `-y`
-  （旧 unit 没有会一直按“取消”处理）。已安装旧 timer 的节点重跑 `install` 即生效，不需要先 `remove`。
+- 更换 kphase 二进制、配置路径或 `--data-dir` 后，请重跑一次 `cert timer install`，unit 会用当前参数重写。
 
 ### 6.6 `kphase etcd snapshot`
 
@@ -1199,7 +1201,7 @@ Kubernetes 格式校验；address 拒绝 `0.0.0.0`/回环/组播地址；`kernel
 `kubelet-certificate-authority`）与 kubelet/containerd 的保留键；数据目录（etcd/kubelet/containerd）必须是可删除的
 规范路径。完整规则与示例见 `cluster-config.md` 对应字段与 §10。
 
-`table` 输出摘要字段：`masters`、`workers`、`etcd`、`network plugin`、`service proxy`、
+`table` 输出摘要字段：`masters`、`workers`、`etcd`、`kube-router`、`service proxy`、
 `podCIDR`、`serviceCIDR`、`clusterDNS`，最后一行 `[ok] <path> validation passed`。
 
 ```bash
@@ -1248,10 +1250,10 @@ kphase config validate -f cluster.yaml --output json | jq '.cluster.hosts'
 
 - 接口按精确名字删除（`kube-ipvs0`、`kube-bridge`、`kube-dummy-if`，以及旧版本曾用的 `kphase0`），**不按前缀删**：
   `tun-*`、`veth-*` 这类前缀会命中用户自己的接口；
-- CNI 配置只删 `network.plugin: kube-router` 时 kphase 自管的
+- CNI 配置只删 `network.kubeRouter.enabled: true` 时 kphase 自管的
   `/etc/cni/net.d/10-kuberouter.conflist`（及旧 `10-kuberouter.conf`）与
   `/var/lib/cni/networks/kphase`，不会整目录删除 `/etc/cni/net.d`、`/var/lib/cni`；
-  `plugin: none` 或读不到集群配置时跳过 CNI 配置清理（后者会告警）；
+  `network.kubeRouter.enabled: false` 或读不到集群配置时跳过 CNI 配置清理（后者会告警）；
 - **IPVS 是整体清空**：IPVS 没有按名字空间隔离的概念，kube-proxy/ipvs 与 kube-router 创建的服务也没有稳定
   前缀可区分，所以本机上由其他人维护的 IPVS 服务与规则会一并被删除（`--dry-run` 清单里会写明「全部 ipvs 服务与规则（含非 kphase 创建的）」）；
 - `iptables`/`ip6tables`/`nft`/`ipset` 任一未安装时按**跳过**处理并记录，不会让 reset 失败（最小化系统、纯 nftables 主机）；
@@ -1268,7 +1270,7 @@ kphase config validate -f cluster.yaml --output json | jq '.cluster.hosts'
 | 运行时/控制面 unit 文件；`~/.kube/config` 中指向 admin.conf 的软链 | 用户自己的 kubeconfig |
 
 `--purge` 额外删除：`/usr/local/bin` 中 BOM 声明的二进制、`/opt/cni/bin` 中 kphase 安装的插件、
-当前 plugin 下 kphase 自管的 CNI conflist 与 host-local 状态（不是整个 CNI 目录）、`/etc/containerd`、containerd 数据目录、`/var/log/kubernetes`
+当前 kube-router 启用时 kphase 自管的 CNI conflist 与 host-local 状态（不是整个 CNI 目录）、`/etc/containerd`、containerd 数据目录、`/var/log/kubernetes`
 （审计日志）、整个 `/usr/local/kphase`、运行时 unit。
 备份先写到 `<data-dir>/backup/<timestamp>/`；**purge 成功后备份随根目录一起删除**，失败时保留用于恢复。
 确认提示会把将整体删除的两个目录列出来：`将删除 <data-dir> 与 <containerd 数据目录>`。
@@ -1448,10 +1450,13 @@ kphase cert renew -f cluster.yaml               # 续期 + 滚动重启
 kphase cert renew -f cluster.yaml --cert apiserver,etcd-server -y   # 指定证书
 ```
 
-改 `certSANs`/`externalEndpoints` 不走 `cert renew`，走：
+改 `certSANs`/`controlPlane.endpoint`/`kubeVip` 不走 `cert renew`，走：
 
 ```bash
-kphase node repair -f cluster.yaml --only certs   # master
+# 只改 certSANs：master 上重签 SAN
+kphase node repair -f cluster.yaml --only certs
+# 改 controlPlane.endpoint / kubeVip：master 上需要 certs + kubeconfig + control-plane-vip + cluster-init
+kphase node repair -f cluster.yaml
 ```
 
 ### 13.4 扩容 / 替换节点
@@ -1504,9 +1509,8 @@ kphase reset --leave -y            # 在旧节点上（worker 无凭据则按 §
 | `controlPlane.apiServer/controllerManager/scheduler.extraArgs` | `node repair`（master） | 是（控制面组件重启） |
 | `controlPlane.apiServer.port` | `node repair`（master + 所有 worker） | 是，但有短暂控制面中断；建议新建集群时确定 |
 | `controlPlane.pki.certValidity` | `node repair`（master，certs phase） | 是（只影响后续签发） |
-| `controlPlane.certSANs` / `externalEndpoints` | `node repair`（master + 所有 worker） | 是（master 重签/重启；worker 更新 kubelet 入口与代理后端） |
+| `controlPlane.certSANs` / `controlPlane.endpoint` / `kubeVip` | `node repair`（master + 所有 worker） | 是（master 重签/重启并更新或清理 kube-vip；worker 更新 kubelet 入口；换 VIP 有短暂中断） |
 | `network.kubeRouter.*` / `kubeProxy.*` | `node repair`（master） | 是 |
-| `network.plugin` | —— | **否**，只能新建集群 |
 | `network.podCIDR` / `serviceCIDR` | —— | **否**，只能新建集群 |
 | `addons.coredns.*` | `node repair`（master） | 是 |
 | `images.components` / `componentVersions` | 重新准备物料 → `bundle load` → `node repair` | 是 |

@@ -163,7 +163,7 @@ func TestPendingActionsPicksStrongest(t *testing.T) {
 		{File: File{Path: "/a", Component: "kubelet", OnChange: ActionRestart}, Kind: ChangeModified},
 		{File: File{Path: "/b", Component: "kubelet", OnChange: ActionReload}, Kind: ChangeModified},
 		{File: File{Path: "/c", Component: "certs", OnChange: ActionNone}, Kind: ChangeAdded},
-		{File: File{Path: "/d", Component: "gone", OnChange: ActionRecreate}, Kind: ChangeRemoved},
+		{File: File{Path: "/d", Component: "gone", OnChange: ActionRestart}, Kind: ChangeRemoved},
 	}
 	got := PendingActions(changes)
 	if got["kubelet"] != ActionRestart {
@@ -235,7 +235,7 @@ func TestDesiredStoreRoundTrip(t *testing.T) {
 	paths := constants.Paths{Root: root}
 	store := NewStore(paths)
 	spec := newSpec(filepath.Join(root, "real"),
-		File{Path: paths.ManifestPath("kube-apiserver"), Content: []byte("kind: Pod"), Component: "kube-apiserver", Kind: KindManifest, Mode: 0o600, OnChange: ActionRecreate},
+		File{Path: paths.Resolve("/etc/kubernetes/kube-apiserver.service"), Content: []byte("unit"), Component: "kube-apiserver", Kind: KindUnit, Mode: 0o644, OnChange: ActionRestart},
 	)
 	if err := store.Write(spec); err != nil {
 		t.Fatalf("Write: %v", err)

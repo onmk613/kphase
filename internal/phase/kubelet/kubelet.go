@@ -16,7 +16,6 @@ import (
 	"github.com/onmk613/kphase/internal/execx"
 	"github.com/onmk613/kphase/internal/kubeconfig"
 	kubeletpkg "github.com/onmk613/kphase/internal/kubelet"
-	"github.com/onmk613/kphase/internal/loadbalancer"
 	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/systemd"
@@ -29,22 +28,12 @@ const PhaseName = "kubelet"
 // restartMarkerName 是“kubelet 文件已写、尚未成功重启”的标记名。
 const restartMarkerName = "kubelet"
 
-// DefaultLocalProxyReadyTimeout 是切换 kubelet 到本地代理前等待 haproxy 就绪的上限。
-// haproxy 是 kubelet 管理的静态 Pod：kubelet 尚未切到本地代理时仍能直连 master
-// 启动它；但切过去之后若 haproxy 没起来，kubelet 就再也连不上 apiserver。
-const DefaultLocalProxyReadyTimeout = 2 * time.Minute
-
 // DefaultServingCSRTimeout 是等待 kubelet serving CSR 审批/签发的上限。
 // kubelet 启动后异步发起 CSR，apiserver 批准后由 kube-controller-manager 签发、
 // kubelet 落盘；master 上还要等 Node 对象注册后才能核对 SAN，所以需要有界等待。
 const DefaultServingCSRTimeout = 60 * time.Second
 
 func init() { phase.MustRegister(&Phase{}) }
-
-// patchUpgrade 报告本次是否为 release 变化：二进制随 release 变了，配置可能一字未变。
-func patchUpgrade(c *phase.Context) bool {
-	return c != nil && c.PreviousRelease != "" && c.PreviousRelease != c.Release
-}
 
 // Phase 安装并启动本节点的 kubelet。
 type Phase struct {
@@ -93,7 +82,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		c.Reporter().Debugf("kubelet has an unfinished restart; rerun the phase")
 		return false, nil
 	}
-	if patchUpgrade(c) {
+	if phase.ReleaseChanged(c) {
 		c.Reporter().Debugf("release changed (%s -> %s): kubelet binary changed; restart to load the new binary", c.PreviousRelease, c.Release)
 		return false, nil
 	}
@@ -133,10 +122,6 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		return false, err
 	}
 	if done {
-		if p.needLocalProxySwitch(c) {
-			c.Reporter().Debugf("kubelet is still using the bootstrap endpoint and has not switched to the local proxy; the next repair will retry")
-			return false, nil
-		}
 		if p.needControlPlaneSwitch(c) {
 			c.Reporter().Debugf("kubelet still points to the old control plane endpoint; the next repair will retry")
 			return false, nil
@@ -213,13 +198,10 @@ func (p *Phase) DescribeDryRun(_ context.Context, c *phase.Context) ([]string, e
 	switch {
 	case len(changes) > 0 || phase.HasPendingRestart(c, restartMarkerName):
 		lines = append(lines, fmt.Sprintf("will restart %s (file changes or previous restart incomplete)", kubeletpkg.UnitName))
-	case patchUpgrade(c):
+	case phase.ReleaseChanged(c):
 		lines = append(lines, fmt.Sprintf("will restart %s (release changed: binary changed)", kubeletpkg.UnitName))
 	default:
 		lines = append(lines, fmt.Sprintf("%s is already running with unchanged files; not restarting", kubeletpkg.UnitName))
-	}
-	if p.needLocalProxySwitch(c) {
-		lines = append(lines, "will point kubelet.conf at the local proxy "+phase.LocalAPIEndpoint(c)+" and restart kubelet")
 	}
 	if p.needControlPlaneSwitch(c) {
 		lines = append(lines, "will point kubelet.conf at the new control plane endpoint "+controlPlaneEndpoint(c)+" and restart kubelet")
@@ -264,7 +246,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	changes := p.changes(c, kSpec)
 	pendingRestart := phase.HasPendingRestart(c, restartMarkerName)
 	// 重启判据：文件变化、二进制变化（release 变化）、上一次写文件后没完成重启。
-	restartNeeded := len(changes) > 0 || binaryChanged || pendingRestart || patchUpgrade(c)
+	restartNeeded := len(changes) > 0 || binaryChanged || pendingRestart || phase.ReleaseChanged(c)
 	if restartNeeded {
 		// 先落标记再写文件：kubelet 只在启动时读 kubeconfig/unit，
 		// 写完未重启的窗口必须让下一次 Check 看见。
@@ -296,18 +278,11 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	// 可能失败；一旦构造成功就缓存，等待循环不再每 2 秒新建一个 clientset。
 	clientFn := p.clientOnce(c)
 
-	// 3.4 worker 的 kubelet.conf 若仍指向旧入口（本地代理端口变化，或上次切换
-	// 失败），必须在等待 Ready 之前改指并重启：kubelet 连不上 apiserver 时 Node
-	// 永远不 Ready，第 5 步的切换就没有机会执行。新加入节点此时还没有
-	// kubelet.conf，仍由第 5 步在 TLS Bootstrap 完成后处理。
-	if _, err := p.switchToLocalProxyIfReady(ctx, c, sm); err != nil {
-		return err
-	}
-
-	// 3.5 externalEndpoints 模式下 worker 直连外部入口，没有本地代理兜底：
-	// kubelet.conf 由 TLS Bootstrap 写出、不归 kubeconfig phase 管理，改 LB 的
-	// IP/端口后不会自己更新。必须先改指新入口再重启，否则后面的 Ready 等待
-	// 会一直连旧地址（旧 IP 失效时 repair 永远等不到）。
+	// 3.4 worker 的 kubelet.conf 若仍指向旧入口，必须在等待 Ready 之前改指并
+	// 重启：kubelet.conf 由 TLS Bootstrap 写出、不归 kubeconfig phase 管理，
+	// 改 VIP/LB 的地址或端口后不会自己更新；不先改，后面的 Ready 等待会一直
+	// 连旧地址（旧地址失效时 repair 永远等不到）。新加入节点此时还没有
+	// kubelet.conf，由 TLS Bootstrap 直接按当前入口生成。
 	if p.needControlPlaneSwitch(c) {
 		if p.switchKubeletToControlPlaneEndpoint(c) {
 			if err := sm.Restart(ctx, kubeletpkg.UnitName); err != nil {
@@ -322,21 +297,7 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 		return err
 	}
 
-	// 5. worker 的 kubelet 在引导阶段必须直连 master（本地代理还没起来），
-	// 就绪后应改走 127.0.0.1:<apiServerPort>（本地代理），否则 master 故障时
-	// worker 失去 HA 能力。新加入节点在这一步才拿到 kubelet.conf，所以切换
-	// 仍保留在这里；已安装节点的漂移已由 3.4 提前收敛。
-	// kubelet 只在启动时读 kubeconfig 的 server，改文件后必须重启才生效
-	// （真机实测：只改文件时 kubelet 仍连 10.8.2.101，m1 故障后 w1 NotReady）。
-	if switched, err := p.switchToLocalProxyIfReady(ctx, c, sm); err != nil {
-		return err
-	} else if switched {
-		if err := p.wait(ctx, c, c.NodeName(), host.IsMaster(), clientFn); err != nil {
-			return fmt.Errorf("failed to wait for kubelet readiness after switching to the local proxy: %w", err)
-		}
-	}
-
-	// 6. worker 完成 TLS Bootstrap 后 bootstrap-kubelet.conf 不再需要；
+	// 4. worker 完成 TLS Bootstrap 后 bootstrap-kubelet.conf 不再需要；
 	// 它含明文 join token，2h 有效期内落到备份/镜像里就是可用凭证。
 	if err := p.cleanupBootstrapKubeconfig(c); err != nil {
 		report.Warnf("failed to clean up bootstrap-kubelet.conf: %v", err)
@@ -435,22 +396,15 @@ func (p *Phase) failKubelet(c *phase.Context, sm systemd.ServiceManager, err err
 	return fmt.Errorf("%w (rolled back)", err)
 }
 
-// serverSwitchTarget 返回 worker 在当前入口模式下应使用的 apiserver URL。
-// localProxy=true 表示本地代理模式，false 表示 externalEndpoints 直连模式。
-// ok=false 表示当前节点或模式不适用（master、模式不匹配、没有可切换目标）。
-func serverSwitchTarget(c *phase.Context, localProxy bool) (want, desc string, ok bool) {
+// serverSwitchTarget 返回 worker 应使用的稳定 apiserver URL（controlPlane.endpoint，
+// 缺失时回退第一台 master）。ok=false 表示节点是 master 或没有可用入口。
+func serverSwitchTarget(c *phase.Context) (want, desc string, ok bool) {
 	if c == nil || c.Cluster == nil {
 		return "", "", false
 	}
 	host, ok := c.Self()
 	if !ok || host.IsMaster() {
 		return "", "", false
-	}
-	if c.Cluster.ControlPlane.LocalProxyEnabled() != localProxy {
-		return "", "", false
-	}
-	if localProxy {
-		return phase.LocalAPIEndpoint(c), "local proxy", true
 	}
 	want = controlPlaneEndpoint(c)
 	if want == "" {
@@ -459,28 +413,10 @@ func serverSwitchTarget(c *phase.Context, localProxy bool) (want, desc string, o
 	return want, "control plane endpoint", true
 }
 
-// waitLocalProxyReady 等 haproxy 的统计端点可达。haproxy 是 kubelet 管理的
-// 静态 Pod，必须先由直连 master 的 kubelet 拉起；它监听 127.0.0.1 上配置的
-// apiserver 端口后，才能切换 kubelet.conf，否则重启后的 kubelet 会失去
-// apiserver 连接。
-func (p *Phase) waitLocalProxyReady(ctx context.Context, c *phase.Context) error {
-	address := fmt.Sprintf("127.0.0.1:%d", loadbalancer.LocalProxyStatsPort)
-	err := phase.Poll(ctx, p.PollOptions(c, DefaultLocalProxyReadyTimeout, 2*time.Second), func() (bool, error) {
-		checkErr := p.health().Check(ctx, controlplane.HealthCheck{
-			Scheme: "http", Address: address, Path: "/stats",
-		})
-		return checkErr == nil, checkErr
-	})
-	if err != nil {
-		return fmt.Errorf("local proxy %s/stats is not ready: %w", address, err)
-	}
-	return nil
-}
-
 // needServerSwitch 报告 worker 的 kubelet.conf 是否还没指向当前入口。
 // 读不到 kubelet.conf（TLS Bootstrap 尚未完成）时返回 false，由正常等待流程处理。
-func (p *Phase) needServerSwitch(c *phase.Context, localProxy bool) bool {
-	want, _, ok := serverSwitchTarget(c, localProxy)
+func (p *Phase) needServerSwitch(c *phase.Context) bool {
+	want, _, ok := serverSwitchTarget(c)
 	if !ok {
 		return false
 	}
@@ -498,8 +434,8 @@ func (p *Phase) needServerSwitch(c *phase.Context, localProxy bool) bool {
 
 // switchServer 把 worker 的 kubelet.conf 改指当前入口；文件发生变化时返回
 // true，调用方必须重启 kubelet（server URL 只在启动时读取）。
-func (p *Phase) switchServer(c *phase.Context, localProxy bool) bool {
-	want, desc, ok := serverSwitchTarget(c, localProxy)
+func (p *Phase) switchServer(c *phase.Context) bool {
+	want, desc, ok := serverSwitchTarget(c)
 	if !ok {
 		return false
 	}
@@ -527,63 +463,25 @@ func (p *Phase) switchServer(c *phase.Context, localProxy bool) bool {
 	return true
 }
 
-// needLocalProxySwitch 报告 worker 的 kubelet.conf 是否还没指向本地代理。
-func (p *Phase) needLocalProxySwitch(c *phase.Context) bool {
-	return p.needServerSwitch(c, true)
-}
-
 // needControlPlaneSwitch 报告 worker 的 kubelet.conf 是否仍指向旧入口。
-// externalEndpoints 模式下 kubelet 直连外部入口，没有本地代理兜底：改 LB 的
-// IP 或端口后必须改写 kubelet.conf 并重启 kubelet。
+// 改 VIP/LB 的 IP 或端口后必须改写 kubelet.conf 并重启 kubelet。
 func (p *Phase) needControlPlaneSwitch(c *phase.Context) bool {
-	return p.needServerSwitch(c, false)
-}
-
-// switchKubeletToLocalProxy 在引导完成后把 worker 的 kubelet kubeconfig 改指
-// 本地代理。文件发生变化时返回 true；调用方必须重启 kubelet。
-func (p *Phase) switchKubeletToLocalProxy(c *phase.Context) bool {
-	return p.switchServer(c, true)
-}
-
-// switchToLocalProxyIfReady 把“需要切换 → 等本地代理就绪 → 改指 → 重启 kubelet”
-// 收敛成一处（等待 Ready 之前与之后各调用一次）。
-//
-// 关键顺序：先确认 haproxy 已经在目标端口监听，再改 kubelet.conf。反过来的话，
-// kubelet 重启后会通过尚未就绪的本地代理连 apiserver，既无法上报 Ready，也无法
-// 再拉起 haproxy 静态 Pod（死锁）。本地代理未就绪不算失败：kubelet 保持旧入口，
-// Check 会继续报告未切换，下一次 repair 重试。
-func (p *Phase) switchToLocalProxyIfReady(ctx context.Context, c *phase.Context, sm systemd.ServiceManager) (bool, error) {
-	if !p.needLocalProxySwitch(c) {
-		return false, nil
-	}
-	if err := p.waitLocalProxyReady(ctx, c); err != nil {
-		c.Reporter().Warnf("local proxy is not ready; kubelet is still using the old endpoint and was not switched; rerun node repair after fixing the issue: %v; "+
-			"if kubelet.conf already points at 127.0.0.1 and the local proxy cannot recover, use --api-server-endpoint <master>:<port> to repair via a direct apiserver connection", err)
-		return false, nil
-	}
-	if !p.switchKubeletToLocalProxy(c) {
-		return false, nil
-	}
-	if err := sm.Restart(ctx, kubeletpkg.UnitName); err != nil {
-		return false, fmt.Errorf("failed to restart kubelet after switching to the local proxy: %w", err)
-	}
-	c.Reporter().Infof("kubelet restarted to use the local proxy endpoint %s", phase.LocalAPIEndpoint(c))
-	return true, nil
+	return p.needServerSwitch(c)
 }
 
 // switchKubeletToControlPlaneEndpoint 把 worker 的 kubelet.conf 改指当前
-// externalEndpoints[0]。文件发生变化时返回 true；调用方必须重启 kubelet。
+// 集群入口。文件发生变化时返回 true；调用方必须重启 kubelet。
 func (p *Phase) switchKubeletToControlPlaneEndpoint(c *phase.Context) bool {
-	return p.switchServer(c, false)
+	return p.switchServer(c)
 }
 
-// controlPlaneEndpoint 返回 externalEndpoints[0] 的规范 URL。
-// 只在关闭本地代理（externalEndpoints 非空）时使用。
+// controlPlaneEndpoint 返回 worker / DaemonSet 使用的集群入口：
+// controlPlane.endpoint（或 kube-vip VIP），缺失时回退第一台 master 的地址。
 func controlPlaneEndpoint(c *phase.Context) string {
 	if c == nil || c.Cluster == nil {
 		return ""
 	}
-	ep, ok := c.Cluster.ExternalEndpointsAPIEndpoint(c.Cluster.APIServerPort())
+	ep, ok := c.Cluster.APIEndpoint(c.Cluster.APIServerPort())
 	if !ok {
 		return ""
 	}

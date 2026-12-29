@@ -17,8 +17,8 @@ const ctrBinary = "ctr"
 const k8sNamespace = "k8s.io"
 
 // podStopper 通过 ctr 停止并删除 k8s.io namespace 下的全部容器。
-// kubelet 已经先停了，因此这里处理的是仍在运行的节点级静态 Pod（local-proxy）
-// 以及 kubelet 停止前调度上来的 Pod。
+// kubelet 已经先停了，因此这里处理的是 kubelet 停止前调度上来的 Pod
+// 以及可能残留的节点级容器。
 type podStopper struct {
 	// Runner 执行 ctr；为 nil 时返回错误。
 	Runner execx.Runner

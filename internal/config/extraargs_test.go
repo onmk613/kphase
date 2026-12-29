@@ -16,6 +16,12 @@ func TestExtraArgsMayOverrideDefaults(t *testing.T) {
 		{"etcd", func(c *Cluster) { c.ControlPlane.Etcd.Local.ExtraArgs = map[string]string{"snapshot-count": "5000"} }},
 		{"kubelet", func(c *Cluster) { c.Node.Kubelet.ExtraArgs = map[string]string{"max-pods": "5"} }},
 		{"kube-router", func(c *Cluster) { c.Network.KubeRouter.ExtraArgs = map[string]string{"run-router": "true"} }},
+		{"kube-vip", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{
+				"log": "5", "leaseDuration": "30", "prometheusHTTPServer": "127.0.0.1:2112",
+			}}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -49,6 +55,38 @@ func TestExtraArgsRejectsReservedFlags(t *testing.T) {
 		}},
 		{"kube-router auto-mtu", func(c *Cluster) {
 			c.Network.KubeRouter.ExtraArgs = map[string]string{"auto-mtu": "false"}
+		}},
+		{"kube-vip address", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"address": "10.0.0.101"}}
+		}},
+		{"kube-vip port", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"port": "16443"}}
+		}},
+		{"kube-vip config-file", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"config-file": "/tmp/kube-vip.yaml"}}
+		}},
+		{"kube-vip health check", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"controlPlaneHealthCheckAddress": "https://example.com/readyz"}}
+		}},
+		{"kube-vip leader election", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"leaderElection": "false"}}
+		}},
+		{"kube-vip arp mode", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"arp": "false"}}
+		}},
+		{"kube-vip lease name", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"leaseName": "other-lock"}}
+		}},
+		{"kube-vip health check client cert", func(c *Cluster) {
+			c.ControlPlane.Endpoint = "https://10.0.0.100:6443"
+			c.ControlPlane.KubeVIP = &KubeVIPSpec{Enabled: true, Address: "10.0.0.100", ExtraArgs: map[string]string{"controlPlaneHealthCheckClientCertPath": "/tmp/client.crt"}}
 		}},
 	}
 	for _, tc := range cases {

@@ -51,7 +51,6 @@ func (p Paths) Resolve(path string) string {
 func (p Paths) Kubernetes() string       { return p.Resolve(KubernetesDir) }
 func (p Paths) PKI() string              { return p.Resolve(PKIDir) }
 func (p Paths) EtcdPKI() string          { return p.Resolve(EtcdPKIDir) }
-func (p Paths) Manifests() string        { return p.Resolve(ManifestsDir) }
 func (p Paths) EncryptionConfig() string { return p.Resolve(EncryptionConfigDir) }
 func (p Paths) Audit() string            { return p.Resolve(AuditDir) }
 func (p Paths) Kubelet() string {
@@ -115,11 +114,6 @@ func (p Paths) ServiceAccountKey() string { return p.CertPath(ServiceAccountKeyN
 // EtcdCertPath 返回 etcd PKI 目录下某个证书或私钥的路径。
 func (p Paths) EtcdCertPath(name string) string {
 	return filepath.Join(p.EtcdPKI(), name)
-}
-
-// ManifestPath 返回某个组件的静态 Pod 清单路径。
-func (p Paths) ManifestPath(name string) string {
-	return filepath.Join(p.Manifests(), name+".yaml")
 }
 
 // ArtifactDir 返回某个 release 的导入目录。

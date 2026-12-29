@@ -21,21 +21,31 @@ func TestArtifactMatchesIgnoresBootstrapFlagsWhenInitialized(t *testing.T) {
 	}
 }
 
-func TestArtifactMatchesHandlesQuotedFlagTokens(t *testing.T) {
-	live := []byte(`ExecStart="/usr/local/bin/etcd" \
-    "--name=m1" \
-    "--initial-cluster=m1=https://10.0.0.1:2380,m2=https://10.0.0.2:2380" \
-    "--initial-cluster-state=existing" \
-    "--data-dir=/var/lib/etcd"
+func TestArtifactMatchesHandlesRenderedFlagTokens(t *testing.T) {
+	live := []byte(`ExecStart=/usr/local/bin/etcd \
+    --name=m1 \
+    --initial-cluster=m1=https://10.0.0.1:2380,m2=https://10.0.0.2:2380 \
+    --initial-cluster-state=existing \
+    --data-dir=/var/lib/etcd
 `)
-	base := []byte(`ExecStart="/usr/local/bin/etcd" \
-    "--name=m1" \
-    "--initial-cluster=m1=https://10.0.0.1:2380" \
-    "--initial-cluster-state=new" \
-    "--data-dir=/var/lib/etcd"
+	base := []byte(`ExecStart=/usr/local/bin/etcd \
+    --name=m1 \
+    --initial-cluster=m1=https://10.0.0.1:2380 \
+    --initial-cluster-state=new \
+    --data-dir=/var/lib/etcd
 `)
 	if !ArtifactMatches(live, base, true) {
-		t.Fatal("带引号的 token 形态下，初始化后 initial-cluster* 变化不应判成漂移")
+		t.Fatal("初始化后 initial-cluster* 变化不应判成漂移")
+	}
+	changed := []byte(`ExecStart=/usr/local/bin/etcd \
+    --name=m1 \
+    --initial-cluster=m1=https://10.0.0.1:2380 \
+    --initial-cluster-state=new \
+    --quota-backend-bytes=2147483648 \
+    --data-dir=/var/lib/etcd
+`)
+	if ArtifactMatches(live, changed, true) {
+		t.Fatal("新增 quota flag 必须判成漂移")
 	}
 }
 

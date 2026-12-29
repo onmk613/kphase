@@ -10,8 +10,7 @@ import (
 )
 
 // Restarter 重启受证书续期影响的组件。
-// 生产实现：控制面用 systemctl restart，local-proxy 用改写 restarted-at 注解。
-// 显式注入内存实现。
+// 生产实现用 systemctl restart 重启控制面与 kube-vip；显式注入内存实现。
 type Restarter interface {
 	// Restart 重启给定组件，并在它们健康后返回。
 	Restart(ctx context.Context, components []string) error

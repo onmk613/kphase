@@ -39,3 +39,16 @@ func TestReportProblems(t *testing.T) {
 		}
 	}
 }
+
+func TestReportProblemsIncludesUnhealthyVIP(t *testing.T) {
+	ready := false
+	rep := &Report{Installed: true, VIPReady: &ready, VIPMessage: "connection refused"}
+	problems := strings.Join(rep.problems(), "\n")
+	if !strings.Contains(problems, "kube-vip VIP is not serving /readyz") || !strings.Contains(problems, "connection refused") {
+		t.Fatalf("VIP 不健康必须进入 problems: %v", problems)
+	}
+	ready = true
+	if problems := strings.Join(rep.problems(), "\n"); strings.Contains(problems, "kube-vip VIP") {
+		t.Fatalf("VIP 健康时不应报问题: %v", problems)
+	}
+}

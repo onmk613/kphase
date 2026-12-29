@@ -22,13 +22,13 @@ const repairLong = `Idempotently re-run the full phase list for an installed nod
 Does not determine init/join, read the join secret, or probe the cluster; an uninstalled node (no node.yaml)
 is rejected, use kphase init or kphase join instead.
 
---only runs only the listed phases (comma-separated; order follows the plan, not the command line). A typical
-use is pushing only the local proxy to workers after changing the master list in cluster.yaml:
-  kphase node repair -f cluster.yaml --only local-proxy
+--only runs only the listed phases (comma-separated; order follows the plan, not the command line).
+Use it for a local follow-up after the dependent state is already converged. Changing controlPlane.endpoint/kubeVip
+requires a full repair (certs, kubeconfig, cluster-init, control-plane-vip, and every worker's kubelet).
 --only accepts only phases in this host's plan; it is not supported by init/join.
 
 --masters name=address explicitly updates the master list (repeatable; only adds or changes entries, never removes).
-Use it when there is no cluster.yaml and a worker must not read the cluster topology, to update the local-proxy backends.
+Use it when there is no cluster.yaml and the local configuration must include the updated master list.
 
 --diff is read-only: render this host's desired state and compare it with disk, printing missing/content/orphan/mode
 differences (Secrets report state only, never content); nothing is written. Cannot be combined with --only.
@@ -109,7 +109,7 @@ func newNodeRepairCmd(opts *options.GlobalOptions) *cobra.Command {
 	}
 	cmd = options.RequireRoot(options.Add(cmd, opts,
 		options.ConfigFlag|options.NodeFlag|options.DryRunFlag|options.KubeconfigFlag|options.APIEndpointFlag|options.DataDirFlag))
-	cmd.Flags().StringSliceVar(&only, "only", nil, "run only these phases (comma-separated), for example --only local-proxy")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "run only these phases (comma-separated)")
 	cmd.Flags().StringSliceVar(&masters, "masters", nil, "explicitly update master addresses as name=address; repeatable; only adds or updates, never removes")
 	cmd.Flags().BoolVar(&rebind, "rebind-identity", false, "allow --node to change this host's existing node identity (rename migration)")
 	cmd.Flags().BoolVar(&diff, "diff", false, "print differences between managed files and desired state without making changes")

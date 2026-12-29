@@ -6,20 +6,11 @@ import (
 
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
-	"github.com/onmk613/kphase/internal/loadbalancer"
 )
 
-// TestHaproxyStatsPortMatchesLoadbalancer 锁定 hostinit 与 loadbalancer 对
-// haproxy stats 端口的定义一致（hostinit 不为这个常量引入 loadbalancer 依赖）。
-func TestHaproxyStatsPortMatchesLoadbalancer(t *testing.T) {
-	if haproxyStatsPort != loadbalancer.LocalProxyStatsPort {
-		t.Fatalf("haproxy stats 端口不一致：hostinit=%d loadbalancer=%d", haproxyStatsPort, loadbalancer.LocalProxyStatsPort)
-	}
-}
-
-// TestPortsForCoversKubeProxyMetricsAndHaproxyStats 固定端口目录补上的两项：
-// kube-proxy metrics（kube-proxy 启用时，所有角色）与 haproxy stats（worker 本地代理）。
-func TestPortsForCoversKubeProxyMetricsAndHaproxyStats(t *testing.T) {
+// TestPortsForCoversKubeProxyMetricsAndHealthz 固定端口目录：
+// kube-proxy metrics/healthz 只在安装 kubelet 的节点上检查。
+func TestPortsForCoversKubeProxyMetricsAndHealthz(t *testing.T) {
 	c := &clusterconfig.Cluster{}
 	c.Cluster.Hosts = []clusterconfig.Host{
 		{Name: "m1", Address: "10.0.0.1", Roles: []clusterconfig.Role{clusterconfig.RoleMaster}},
@@ -41,12 +32,6 @@ func TestPortsForCoversKubeProxyMetricsAndHaproxyStats(t *testing.T) {
 	if !has("w1", constants.ComponentKubeProxy+" metrics", 10249) ||
 		!has("w1", constants.ComponentKubeProxy+" healthz", constants.KubeProxyHealthzPort) {
 		t.Fatal("worker 应检查 kube-proxy 的 10249 metrics 与 10256 healthz")
-	}
-	if !has("w1", constants.ComponentLocalProxy+" stats", haproxyStatsPort) {
-		t.Fatal("worker 应检查 haproxy stats 8404")
-	}
-	if has("m1", constants.ComponentLocalProxy+" stats", haproxyStatsPort) {
-		t.Fatal("master 不运行本地代理，不应检查 8404")
 	}
 	// kube-proxy 关闭时不检查 metrics 端口。
 	off := false

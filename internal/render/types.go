@@ -1,7 +1,6 @@
 package render
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -21,11 +20,10 @@ type Kind string
 
 // 文件类型取值。
 const (
-	KindManifest Kind = "manifest" // 静态 Pod 清单 / static pod manifest
-	KindUnit     Kind = "unit"     // systemd 单元 / systemd unit
-	KindConfig   Kind = "config"   // 组件配置文件 / component configuration file
-	KindConf     Kind = "conf"     // 其他配置（haproxy、containerd 等）/ other configuration (haproxy, containerd, ...)
-	KindOther    Kind = "other"
+	KindUnit   Kind = "unit"   // systemd 单元 / systemd unit
+	KindConfig Kind = "config" // 组件配置文件 / component configuration file
+	KindConf   Kind = "conf"   // 其他配置（containerd 等）/ other configuration (containerd, ...)
+	KindOther  Kind = "other"
 )
 
 // Action 告诉应用器文件内容变化后该做什么。
@@ -39,8 +37,6 @@ const (
 	ActionReload Action = "reload"
 	// ActionRestart 表示组件必须重启。
 	ActionRestart Action = "restart"
-	// ActionRecreate 表示必须重建 pod/unit（static pod manifest）。
-	ActionRecreate Action = "recreate"
 )
 
 // File 是一个渲染出来的文件。
@@ -63,25 +59,6 @@ type File struct {
 
 // SHA256 返回文件内容的摘要。
 func (f File) SHA256() string { return fsutil.SHA256Bytes(f.Content) }
-
-// contentDigestForDrift 在哈希内容时忽略 kphase.io/restarted-at。
-// 这个 annotation 是 controlplane 重启 static pod 的机制（每次重启写一个新时间），
-// 不属于“配置漂移”。如果 Drift/ComputeChanges 把它算进哈希，fileDrift guard 会
-// 每 30 秒把 desired 里的旧时间写回去，导致 apiserver 反复重启——真机实测会把
-// 控制面打进“刚起来又被改写”的循环。
-func contentDigestForDrift(content []byte) string {
-	if !bytes.Contains(content, []byte("kphase.io/restarted-at:")) {
-		return fsutil.SHA256Bytes(content)
-	}
-	var b bytes.Buffer
-	for _, line := range bytes.SplitAfter(content, []byte("\n")) {
-		if bytes.Contains(line, []byte("kphase.io/restarted-at:")) {
-			continue
-		}
-		b.Write(line)
-	}
-	return fsutil.SHA256Bytes(b.Bytes())
-}
 
 // RelPath 返回相对 root 前缀的路径，用于 desired/ 镜像。
 func (f File) RelPath(root string) string {

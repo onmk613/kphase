@@ -25,6 +25,7 @@ const (
 	CertScheduler              CertID = "scheduler"
 	CertAdmin                  CertID = "admin"
 	CertSuperAdmin             CertID = "super-admin"
+	CertKubeVIP                CertID = "kube-vip"
 	CertKubeletClient          CertID = "kubelet-client"
 	CertEtcdServer             CertID = "etcd-server"
 	CertEtcdPeer               CertID = "etcd-peer"
@@ -56,6 +57,7 @@ type Placement uint8
 const (
 	onNode              Placement = iota // master 或 worker / master or worker
 	onMaster                             // 仅 master / masters only
+	onKubeVIPMaster                      // 启用了 kube-vip 的 master
 	onMixedMaster                        // 同时是 master 和 worker / master that is also a worker
 	onStackedEtcdMaster                  // 本机运行 stacked etcd / host runs stacked etcd
 )
@@ -65,6 +67,8 @@ type Target struct {
 	IsMaster bool
 	IsWorker bool
 	RunsEtcd bool
+	// KubeVIP 表示本机启用了 kube-vip，需要 kube-vip 专用客户端身份。
+	KubeVIP bool
 }
 
 // Subject 描述证书的 CN/O。
@@ -120,6 +124,8 @@ func (l Leaf) Applies(t Target) bool {
 		return t.IsMaster || t.IsWorker
 	case onMaster:
 		return t.IsMaster
+	case onKubeVIPMaster:
+		return t.IsMaster && t.KubeVIP
 	case onMixedMaster:
 		return t.IsMaster && t.IsWorker
 	case onStackedEtcdMaster:
@@ -206,6 +212,7 @@ var DefaultCatalogue = Catalogue{
 		{ID: CertScheduler, CertFile: constants.SchedulerClientCertName, KeyFile: constants.SchedulerClientKeyName, Store: storePKI, CA: CAKubernetes, Usages: UsageClient, Subject: Subject{CommonName: constants.UserScheduler}, Placement: onMaster, Restart: []string{constants.ComponentScheduler}, KubeconfigFile: constants.SchedulerKubeconfigName},
 		{ID: CertAdmin, CertFile: constants.AdminClientCertName, KeyFile: constants.AdminClientKeyName, Store: storePKI, CA: CAKubernetes, Usages: UsageClient, Subject: Subject{CommonName: constants.UserAdmin, Organizations: []string{constants.GroupClusterAdmins}}, Placement: onMaster, KubeconfigFile: constants.AdminKubeconfigName},
 		{ID: CertSuperAdmin, CertFile: constants.SuperAdminClientCertName, KeyFile: constants.SuperAdminClientKeyName, Store: storePKI, CA: CAKubernetes, Usages: UsageClient, Subject: Subject{CommonName: constants.UserSuperAdmin, Organizations: []string{constants.GroupSystemMasters}}, Placement: onMaster, KubeconfigFile: constants.SuperAdminKubeconfigName},
+		{ID: CertKubeVIP, CertFile: constants.KubeVIPClientCertName, KeyFile: constants.KubeVIPClientKeyName, Store: storePKI, CA: CAKubernetes, Usages: UsageClient, Subject: Subject{CommonName: constants.UserKubeVIP, Organizations: []string{constants.GroupKubeVIP}}, Placement: onKubeVIPMaster, Restart: []string{constants.ComponentKubeVIP}, KubeconfigFile: constants.KubeVIPKubeconfigName},
 		{ID: CertKubeletClient, CertFile: constants.KubeletClientCertName, KeyFile: constants.KubeletClientKeyName, Store: storePKI, CA: CAKubernetes, Usages: UsageClient, Subject: Subject{CommonName: "system:node:", FromNodeName: true, Organizations: []string{constants.GroupSystemNodes}}, Placement: onMixedMaster, Restart: []string{constants.ComponentKubelet}, KubeconfigFile: constants.KubeletKubeconfigName},
 		{ID: CertEtcdServer, CertFile: constants.EtcdServerCertName, KeyFile: constants.EtcdServerKeyName, Store: storeEtcdPKI, CA: CAEtcd, Usages: UsageServerClient, Subject: Subject{FromNodeName: true}, Placement: onStackedEtcdMaster, Restart: []string{constants.ComponentEtcd}},
 		{ID: CertEtcdPeer, CertFile: constants.EtcdPeerCertName, KeyFile: constants.EtcdPeerKeyName, Store: storeEtcdPKI, CA: CAEtcd, Usages: UsageServerClient, Subject: Subject{FromNodeName: true}, Placement: onStackedEtcdMaster, Restart: []string{constants.ComponentEtcd}},
@@ -257,11 +264,11 @@ func (c Catalogue) CertsLeaves(t Target) []Leaf {
 	return out
 }
 
-// KubeconfigLeaves 返回 kubeconfig phase 负责的叶子证书。
-func (c Catalogue) KubeconfigLeaves() []Leaf {
+// KubeconfigLeaves 返回 kubeconfig phase 在目标节点上负责的叶子证书。
+func (c Catalogue) KubeconfigLeaves(t Target) []Leaf {
 	var out []Leaf
 	for _, l := range c.Leaves {
-		if l.Kubeconfig() {
+		if l.Kubeconfig() && l.Applies(t) {
 			out = append(out, l)
 		}
 	}

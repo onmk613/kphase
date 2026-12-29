@@ -11,19 +11,19 @@ import (
 )
 
 // TestRunWritesAuditPolicyBeforeComponents 覆盖真实环境踩到的坑：apiserver 的
-// --audit-policy-file 指向 /etc/kubernetes/audit/policy.yaml，这个文件不是静态
-// Pod 清单，必须由本 phase 自己写；漏写时 apiserver 会在启动时直接 crash-loop
+// --audit-policy-file 指向 /etc/kubernetes/audit/policy.yaml，这个文件不在
+// control-plane runner 管理的 unit 集合里，必须由本 phase 自己写；漏写时 apiserver 会在启动时直接 crash-loop
 func TestRunWritesAuditPolicyBeforeComponents(t *testing.T) {
 	_, pc, spec, runner := testSetup(t, "m1")
 
-	// 渲染结果里必须有审计策略，且它归 apiserver 组件、不是清单类型。
+	// 渲染结果里必须有审计策略，且它归 apiserver 组件、是配置文件类型。
 	policyPath := pc.Paths.Resolve("/etc/kubernetes/audit/policy.yaml")
 	policy, ok := spec.Find(policyPath)
 	if !ok {
 		t.Fatalf("渲染结果缺少审计策略 %s（controlPlane.security.audit 默认开启）", policyPath)
 	}
-	if policy.Kind == render.KindManifest {
-		t.Fatalf("审计策略不应被当成静态 Pod 清单: %v", policy.Kind)
+	if policy.Kind != render.KindConfig {
+		t.Fatalf("审计策略应为配置文件类型，实际 %v", policy.Kind)
 	}
 
 	p := newTestPhase(runner, noInstall)

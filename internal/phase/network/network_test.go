@@ -8,14 +8,13 @@ import (
 
 	"k8s.io/client-go/kubernetes/fake"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/network"
 	networkphase "github.com/onmk613/kphase/internal/phase/network"
 )
 
 // TestRunCreatesClusterObjectsAndIsIdempotent 断言 Run 创建集群对象且重复执行幂等。
 func TestRunCreatesClusterObjectsAndIsIdempotent(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "w1")
+	c := testPhaseContext(t, clusterDoc(true), "w1")
 	client := fake.NewSimpleClientset()
 	p := &networkphase.Phase{Client: client}
 
@@ -47,7 +46,7 @@ func TestRunCreatesClusterObjectsAndIsIdempotent(t *testing.T) {
 		t.Error("kube-router ConfigMap 缺少 CNI 基础模板")
 	}
 	kc := cm.Data[network.DaemonSetKubeconfigKey]
-	for _, want := range []string{"tokenFile: " + network.ServiceAccountTokenPath, network.ServiceAccountCAPath, "https://127.0.0.1:6443"} {
+	for _, want := range []string{"tokenFile: " + network.ServiceAccountTokenPath, network.ServiceAccountCAPath, "https://10.0.0.100:6443"} {
 		if !strings.Contains(kc, want) {
 			t.Errorf("kube-router 的 SA kubeconfig 缺少 %q：\n%s", want, kc)
 		}
@@ -76,7 +75,7 @@ func TestRunCreatesClusterObjectsAndIsIdempotent(t *testing.T) {
 
 // TestRunWithoutClientFailsClearly 断言没有 apiserver 凭据时给出明确错误。
 func TestRunWithoutClientFailsClearly(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "m1")
+	c := testPhaseContext(t, clusterDoc(true), "m1")
 	p := &networkphase.Phase{}
 	err := p.Run(context.Background(), c)
 	if err == nil {
@@ -90,10 +89,10 @@ func TestRunWithoutClientFailsClearly(t *testing.T) {
 	}
 }
 
-// TestPluginNoneDeploysNoKubeRouter 断言 plugin=none 时不创建 kube-router、
+// TestKubeRouterDisabledDeploysNoKubeRouter 断言 kubeRouter.enabled=false 时不创建 kube-router、
 // 不写 CNI 配置，但 kube-proxy 仍默认部署。
-func TestPluginNoneDeploysNoKubeRouter(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginNone), "w1")
+func TestKubeRouterDisabledDeploysNoKubeRouter(t *testing.T) {
+	c := testPhaseContext(t, clusterDoc(false), "w1")
 	client := fake.NewSimpleClientset()
 	p := &networkphase.Phase{Client: client}
 	if err := p.Run(context.Background(), c); err != nil {
@@ -102,10 +101,10 @@ func TestPluginNoneDeploysNoKubeRouter(t *testing.T) {
 	assertNoCNIFile(t, c)
 	for _, a := range client.Actions() {
 		if (a.GetVerb() == "create" || a.GetVerb() == "update") && strings.Contains(a.GetResource().Resource, "kube-router") {
-			t.Errorf("plugin=none 不应创建 kube-router 对象：%s %s", a.GetVerb(), a.GetResource().Resource)
+			t.Errorf("kubeRouter.enabled=false 不应创建 kube-router 对象：%s %s", a.GetVerb(), a.GetResource().Resource)
 		}
 	}
 	if _, err := client.AppsV1().DaemonSets("kube-system").Get(context.Background(), "kube-proxy", metaGet); err != nil {
-		t.Errorf("plugin=none 也应默认创建 kube-proxy：%v", err)
+		t.Errorf("kubeRouter.enabled=false 也应默认创建 kube-proxy：%v", err)
 	}
 }

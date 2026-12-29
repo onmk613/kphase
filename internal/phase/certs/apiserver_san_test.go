@@ -64,18 +64,22 @@ func TestAddingMasterKeepsExistingAPIServerCert(t *testing.T) {
 	}
 }
 
-// TestAPIServerSANIncludesExternalEndpoint 断言 externalEndpoints 自动进入
-// apiserver SAN，worker kubelet 可直接指向它。
+// TestAPIServerSANIncludesExternalEndpoint 断言 controlPlane.endpoint 与
+// kubeVip.address 自动进入 apiserver SAN。
 func TestAPIServerSANIncludesExternalEndpoint(t *testing.T) {
 	cluster, host := testCluster()
-	cluster.ControlPlane.ExternalEndpoints = []string{"10.0.0.200:6443"}
+	cluster.ControlPlane.Endpoint = "https://api.example.com:6443"
+	cluster.ControlPlane.KubeVIP = &clusterconfig.KubeVIPSpec{Enabled: true, Address: "10.0.0.200"}
 	c := testContext(t, cluster, host)
 	if err := (&Phase{}).Run(context.Background(), c); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	cert := parseCert(t, c.Paths.CertPath(constants.APIServerCertName))
+	if !contains(cert.DNSNames, "api.example.com") {
+		t.Fatalf("apiserver SAN 缺少 controlPlane.endpoint 的 DNS 名（现有 %v）", cert.DNSNames)
+	}
 	if !containsIP(cert.IPAddresses, "10.0.0.200") {
-		t.Fatalf("apiserver SAN 缺少 externalEndpoints 的 IP（现有 %v）", cert.IPAddresses)
+		t.Fatalf("apiserver SAN 缺少 kubeVip.address 的 IP（现有 %v）", cert.IPAddresses)
 	}
 }
 

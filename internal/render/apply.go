@@ -50,7 +50,7 @@ func ComputeChanges(old, new *Spec) []FileChange {
 		switch {
 		case !existed:
 			out = append(out, FileChange{File: f, Kind: ChangeAdded})
-		case contentDigestForDrift(prev.Content) != contentDigestForDrift(f.Content):
+		case fsutil.SHA256Bytes(prev.Content) != fsutil.SHA256Bytes(f.Content):
 			p := prev
 			out = append(out, FileChange{File: f, Kind: ChangeModified, Previous: &p})
 		case prev.Mode != f.Mode:
@@ -72,7 +72,7 @@ func ComputeChanges(old, new *Spec) []FileChange {
 // 内容变了但动作是 none 的文件（例如 certs.d 镜像仓库配置）不产生动作，
 // 因此也不会触发任何重启。
 func PendingActions(changes []FileChange) map[string]Action {
-	rank := map[Action]int{ActionNone: 0, ActionReload: 1, ActionRestart: 2, ActionRecreate: 3}
+	rank := map[Action]int{ActionNone: 0, ActionReload: 1, ActionRestart: 2}
 	out := map[string]Action{}
 	for _, ch := range changes {
 		if ch.Kind == ChangeRemoved {

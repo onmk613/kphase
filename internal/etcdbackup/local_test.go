@@ -66,6 +66,8 @@ func TestResolveLocalRejectsWorker(t *testing.T) {
   hosts:
     - {name: m1, address: 10.0.0.1, roles: [worker]}
     - {name: m2, address: 10.0.0.2, roles: [master]}
+controlPlane:
+  endpoint: "https://10.0.0.100:6443"
 `
 	cluster, err := clusterconfig.LoadCluster([]byte(yaml))
 	if err != nil {

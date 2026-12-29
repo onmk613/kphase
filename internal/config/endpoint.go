@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -52,14 +53,58 @@ func NormalizeEndpoint(endpoint string, defaultPort int) (string, bool) {
 	return "https://" + net.JoinHostPort(host, port), true
 }
 
-// ExternalEndpointsAPIEndpoint 返回 externalEndpoints[0]。
-// TLS Bootstrap、worker 直连与 cluster-info 都用它：这里要求一个节点可直连的
-// 稳定入口（VIP/DNS）。
-func (c *Cluster) ExternalEndpointsAPIEndpoint(defaultPort int) (string, bool) {
-	if c == nil || len(c.ControlPlane.ExternalEndpoints) == 0 {
+// ConfiguredAPIEndpoint 返回配置的集群稳定 API 入口（controlPlane.endpoint）。
+// 没有显式入口时返回 ok=false，由调用方决定是否回退到第一台 master。
+func (c *Cluster) ConfiguredAPIEndpoint(defaultPort int) (string, bool) {
+	if c == nil {
 		return "", false
 	}
-	return NormalizeEndpoint(c.ControlPlane.ExternalEndpoints[0], defaultPort)
+	endpoint := strings.TrimSpace(c.ControlPlane.Endpoint)
+	if endpoint == "" {
+		return "", false
+	}
+	return NormalizeEndpoint(endpoint, defaultPort)
+}
+
+// APIEndpoint 返回集群 API 入口：优先 controlPlane.endpoint，否则回退到
+// 第一台 master 的地址。worker 的 kubelet / DaemonSet kubeconfig
+// 使用这个入口；master 本机组件仍直连 127.0.0.1。
+func (c *Cluster) APIEndpoint(defaultPort int) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	if ep, ok := c.ConfiguredAPIEndpoint(defaultPort); ok {
+		return ep, true
+	}
+	return c.FirstMasterAPIEndpoint(defaultPort)
+}
+
+// KubeVIPAddress 返回 kube-vip 应绑定的 IPv4 VIP（kubeVip.address）。只在启用
+// kube-vip 且配置通过校验后用于渲染；调用方不要依赖它做输入校验。
+func (c *Cluster) KubeVIPAddress() (string, bool) {
+	if c == nil || !c.ControlPlane.KubeVIPEnabled() {
+		return "", false
+	}
+	ip := net.ParseIP(strings.TrimSpace(c.ControlPlane.KubeVIP.Address))
+	if ip == nil || ip.To4() == nil {
+		return "", false
+	}
+	return ip.To4().String(), true
+}
+
+// HasPureWorkers 报告是否存在只承担 worker 角色的节点。只有这类节点需要通过
+// 集群 API 入口（kube-vip VIP 或外部 LB）访问 apiserver；带 master 角色的
+// 节点本机组件直连 127.0.0.1。
+func (c *Cluster) HasPureWorkers() bool {
+	if c == nil {
+		return false
+	}
+	for _, h := range c.Cluster.Hosts {
+		if h.IsWorker() && !h.IsMaster() {
+			return true
+		}
+	}
+	return false
 }
 
 // FirstMasterAPIEndpoint 返回 cluster.hosts 中第一个有地址的 master。
@@ -76,18 +121,18 @@ func (c *Cluster) FirstMasterAPIEndpoint(defaultPort int) (string, bool) {
 	return "", false
 }
 
-// ParseAPIEndpoint 严格解析一个 apiserver 入口（host[:port] 或 https://host[:port]）。
+// ParseAPIEndpoint 严格解析一个 apiserver 入口：必须是带显式端口的 https URL，
+// 例如 https://10.0.0.100:6443。
 // 与 NormalizeEndpoint 的区别：后者为渲染路径做“尽量能解析”的兜底，
 // 这里用于配置校验，必须拒绝路径、查询串、非法端口和 IPv6。
-func ParseAPIEndpoint(endpoint string, defaultPort int) (string, error) {
-	raw := strings.TrimSpace(endpoint)
-	if raw == "" {
+func ParseAPIEndpoint(endpoint string) (string, error) {
+	if endpoint == "" {
 		return "", fmt.Errorf("endpoint must not be empty")
 	}
-	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
+	if strings.TrimSpace(endpoint) != endpoint {
+		return "", fmt.Errorf("endpoint must not contain surrounding whitespace")
 	}
-	u, err := url.Parse(raw)
+	u, err := url.Parse(endpoint)
 	if err != nil {
 		return "", fmt.Errorf("invalid endpoint: %w", err)
 	}
@@ -107,9 +152,25 @@ func ParseAPIEndpoint(endpoint string, defaultPort int) (string, error) {
 	if strings.Contains(host, ":") {
 		return "", fmt.Errorf("IPv6 endpoints are not supported yet")
 	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !ip.IsGlobalUnicast() {
+			return "", fmt.Errorf("endpoint host %q must be a routable unicast IPv4 address or a DNS name", host)
+		}
+	} else {
+		name := strings.ToLower(strings.TrimSuffix(host, "."))
+		if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+			return "", fmt.Errorf("endpoint host %q must not be localhost or a loopback name", host)
+		}
+		if strings.Trim(name, "0123456789.") == "" {
+			return "", fmt.Errorf("invalid endpoint host %q", host)
+		}
+		if err := validateCertSAN(host); err != nil {
+			return "", fmt.Errorf("invalid endpoint host %q: %w", host, err)
+		}
+	}
 	port := u.Port()
 	if port == "" {
-		port = strconv.Itoa(defaultPort)
+		return "", fmt.Errorf("endpoint must include an explicit port, for example https://10.0.0.100:6443")
 	}
 	n, err := strconv.Atoi(port)
 	if err != nil || n <= 0 || n > 65535 {

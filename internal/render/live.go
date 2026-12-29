@@ -2,8 +2,6 @@ package render
 
 import (
 	"os"
-	"slices"
-	"strings"
 )
 
 // OverlayLive 返回 base，并把每个仍然需要存在的文件的内容与权限替换为磁盘上的实际
@@ -66,26 +64,6 @@ func SelectComponent(spec *Spec, component string) *Spec {
 		}
 	}
 	out.Sort()
-	return out
-}
-
-// SelectComponents 返回快照中属于 desired 所含组件的文件。
-// 用途：本机 desired 快照是**整机共享**的（install / node repair 共同维护），
-// 单个 phase 想算"这一代不需要、必须删除的文件"时，必须先把快照过滤到自己负责的
-// 组件上。直接拿整份快照和自己那份期望状态比较，会把别的组件的文件判成"应删除"并
-// 真的删掉（真机实测：network phase 因此删掉了 /etc/kubernetes/manifests/* 与
-// kubelet.service，刚装好的集群当场挂掉）。
-// 组件清单直接取自 desired，避免每个 phase 手写成分漏项。
-func SelectComponents(snapshot, desired *Spec) *Spec {
-	if snapshot == nil || desired == nil {
-		return nil
-	}
-	out := &Spec{Node: snapshot.Node}
-	for _, component := range desired.Components() {
-		part := SelectComponent(snapshot, component)
-		out.Files = append(out.Files, part.Files...)
-	}
-	slices.SortFunc(out.Files, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
 	return out
 }
 

@@ -16,6 +16,7 @@ const (
 // ControlPlaneUnits 是第 2 步需要停止并禁用的控制面 unit。
 // kubelet 不在这里：第 3 步单独处理它（先停 kubelet，再停 Pod）。
 var ControlPlaneUnits = []string{
+	constants.ComponentKubeVIP + ".service",
 	constants.ComponentEtcd + ".service",
 	constants.ComponentAPIServer + ".service",
 	constants.ComponentControllerManager + ".service",

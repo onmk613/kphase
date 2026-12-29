@@ -3,7 +3,6 @@ package network
 import (
 	"fmt"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
@@ -101,17 +100,14 @@ func Build(c *render.Context) (*Plan, error) {
 	if c == nil || c.Cluster == nil {
 		return nil, fmt.Errorf("network: missing cluster configuration")
 	}
-	cfg := c.Cluster.Network
-
 	var objects []render.Object
 	var healths []Health
 	// 纯控制面 master 不跑 CNI；只把集群级对象（kube-router/kube-proxy 的
 	// DS/RBAC/ConfigMap）交给 apiserver。
 	worker := c.Host != nil && c.Host.IsWorker()
 
-	// ---- CNI 插件 ----
-	switch cfg.Plugin {
-	case clusterconfig.PluginKubeRouter:
+	// ---- CNI ----
+	if kubeRouterDeployed(c) {
 		kr := &kubeRouter{}
 		objSet, err := kr.Objects(c)
 		if err != nil {
@@ -122,14 +118,10 @@ func Build(c *render.Context) (*Plan, error) {
 			// kube-router 负责 CNI，必须探活（附录 A：20244）。
 			healths = append(healths, kr.Health(c)...)
 		}
-	case clusterconfig.PluginNone:
-		// CNI 完全由用户部署的插件管理，kphase 不创建 kube-router。
-	default:
-		return nil, fmt.Errorf("unknown network.plugin %q: expected %s or %s", cfg.Plugin, clusterconfig.PluginKubeRouter, clusterconfig.PluginNone)
 	}
 
 	// ---- Service 代理 ----
-	// 与 CNI 插件解耦：plugin=none 时仍默认部署 kube-proxy；使用自带
+	// 与 CNI 解耦：关闭 kube-router 时仍默认部署 kube-proxy；使用自带
 	// kube-proxy replacement 的 CNI 时用 network.kubeProxy.enabled=false 关闭。
 	proxyPlan, err := kubeProxyPlan(c)
 	if err != nil {

@@ -11,12 +11,12 @@ import (
 // 顺序即依赖，三条硬约束：
 //  1. etcd/control-plane 是宿主 systemd unit，必须先于需要 apiserver 的
 //     cluster-init、kubelet 注册、mark-control-plane、network 与 addon；
-//  2. worker 的 kubelet 通过 127.0.0.1:<apiServerPort> 做 TLS Bootstrap，
-//     local-proxy 必须先写好 haproxy 配置与静态 Pod 清单（haproxy 由 kubelet 拉起）；
+//  2. worker 的 kubelet 通过集群入口做 TLS Bootstrap；入口由 control-plane-vip
+//     提供的 kube-vip VIP（或用户自备外部 LB/DNS）承担，必须先于 worker join；
 //  3. kubelet 必须先于 mark-control-plane（Node 对象）与 network
 //     （CNI DaemonSet 需要节点上的 kubelet；CNI 落盘后 containerd 才能启动 Pod）。
 //
-// 纯控制面 master 不运行 runtime/kubelet/local-proxy/mark-control-plane，
+// 纯控制面 master 不运行 runtime/kubelet/mark-control-plane，
 // 但会运行 serving-csr 审批 worker 的 kubelet serving CSR；worker 不运行
 // etcd/control-plane/cluster-init；phasePlans 只表达适用集合，真实顺序只看这里。
 var CanonicalOrder = []string{
@@ -29,7 +29,7 @@ var CanonicalOrder = []string{
 	"etcd-health",
 	"control-plane",
 	"cluster-init",
-	"local-proxy",
+	"control-plane-vip",
 	"kubelet",
 	"serving-csr",
 	"mark-control-plane",

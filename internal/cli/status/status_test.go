@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/onmk613/kphase/internal/cli/options"
+	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 )
 
@@ -23,6 +24,23 @@ func TestCollectWithoutConfig(t *testing.T) {
 	}
 	if !strings.Contains(rep.DataDir, opts.BasePaths.Root) {
 		t.Fatalf("DataDir %q 未重定位到测试根", rep.DataDir)
+	}
+}
+
+// TestRequiredUnitsIncludesKubeVIPOnlyWhenEnabled 固定 status --check 对
+// kube-vip 的覆盖：启用时 master 必须 active/enabled，关闭时不要求。
+func TestRequiredUnitsIncludesKubeVIPOnlyWhenEnabled(t *testing.T) {
+	cluster := &clusterconfig.Cluster{}
+	cluster.ControlPlane.KubeVIP = &clusterconfig.KubeVIPSpec{Enabled: true, Address: "10.0.0.100"}
+	if !requiredUnits(cluster, []string{"master"})[kubeVipUnit] {
+		t.Fatal("启用 kube-vip 的 master 必须要求 kube-vip.service")
+	}
+	if requiredUnits(cluster, []string{"worker"})[kubeVipUnit] {
+		t.Fatal("worker 不应要求 kube-vip.service")
+	}
+	cluster.ControlPlane.KubeVIP.Enabled = false
+	if requiredUnits(cluster, []string{"master"})[kubeVipUnit] {
+		t.Fatal("关闭 kube-vip 后不应要求 kube-vip.service")
 	}
 }
 

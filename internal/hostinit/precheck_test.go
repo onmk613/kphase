@@ -139,10 +139,10 @@ func TestCheckPorts(t *testing.T) {
 				}
 				seen[call] = true
 			}
-			// 附录 A 的 10 个 socket 端口 + kube-proxy metrics/healthz + haproxy stats = 13；
-			// 6443（apiserver/local-proxy）只算一次，IPIP 不是 socket 端口。
-			if len(checker.calls) != 13 {
-				t.Fatalf("唯一 socket 端口数 = %d, want 13", len(checker.calls))
+			// 附录 A 的 10 个 socket 端口 + kube-proxy metrics/healthz = 12；
+			// 6443 只算一次，IPIP 不是 socket 端口。
+			if len(checker.calls) != 12 {
+				t.Fatalf("唯一 socket 端口数 = %d, want 12", len(checker.calls))
 			}
 		})
 	}
@@ -265,7 +265,7 @@ func TestDefaultPortsCoverAppendixA(t *testing.T) {
 	want := []string{
 		"tcp/6443", "tcp/2379", "tcp/2380", "tcp/2381", "tcp/10250", "tcp/10248",
 		"tcp/10257", "tcp/10259", "tcp/179", "tcp/20244", "ipip/0",
-		"tcp/10249", "tcp/10256", "tcp/8404",
+		"tcp/10249", "tcp/10256",
 	}
 	for _, key := range want {
 		if !got[key] {
@@ -278,7 +278,7 @@ func TestDefaultPortsCoverAppendixA(t *testing.T) {
 }
 
 // TestPortsForUsesConfiguredAPIServerPort 固定 preflight 端口清单跟随
-// controlPlane.apiServer.port：master 检查 apiserver，worker 检查本地代理。
+// controlPlane.apiServer.port：只有 master 监听 apiserver 端口。
 func TestPortsForUsesConfiguredAPIServerPort(t *testing.T) {
 	c := &clusterconfig.Cluster{}
 	c.Cluster.Hosts = []clusterconfig.Host{
@@ -299,11 +299,8 @@ func TestPortsForUsesConfiguredAPIServerPort(t *testing.T) {
 	if got := byComponent("m1")[constants.ComponentAPIServer]; got != 16443 {
 		t.Fatalf("master apiserver 端口 = %d, want 16443", got)
 	}
-	if got := byComponent("w1")[constants.ComponentLocalProxy]; got != 16443 {
-		t.Fatalf("worker 本地代理端口 = %d, want 16443", got)
-	}
-	if _, ok := byComponent("m1")[constants.ComponentLocalProxy]; ok {
-		t.Fatal("master 不应把本地代理端口列进 preflight")
+	if _, ok := byComponent("w1")[constants.ComponentAPIServer]; ok {
+		t.Fatal("worker 不监听 apiserver 端口，不应把 6443/16443 列进 preflight")
 	}
 }
 

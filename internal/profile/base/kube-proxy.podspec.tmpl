@@ -1,7 +1,7 @@
 # kube-proxy 的 Pod 定义。
 #
 # Service 代理统一由 kube-proxy 承担：hostNetwork + 自己的 ServiceAccount token，
-# kubeconfig 指向本机 apiserver（master）或 worker 本地代理，不依赖 ClusterIP。
+# kubeconfig 指向集群 API 入口（VIP/外部 LB/第一台 master），不依赖 ClusterIP。
 hostNetwork: true
 priorityClassName: system-node-critical
 # 所有节点（含控制面与未就绪节点）都必须运行 Service 代理。

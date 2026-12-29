@@ -15,7 +15,7 @@ import (
 )
 
 // 集群级常量。kube-router 以 hostNetwork DaemonSet 的形态部署（骨架见
-// daemonsetbundle.go）：kubeconfig 指向 127.0.0.1:<apiServer.port>，
+// daemonsetbundle.go）：kubeconfig 指向集群 API 入口（VIP/外部 LB/第一台 master），
 // 因此不依赖 ClusterIP（避免鸡生蛋问题）。
 const (
 	kubeRouterName          = "kube-router"
@@ -38,7 +38,7 @@ var errNoCluster = errors.New("missing cluster configuration (*clusterconfig.Clu
 // kube-router 的 --run-service-proxy 永远为 false。
 type kubeRouter struct{}
 
-// Objects 构建 kube-router 的集群级对象；是否部署由 network.plugin 决定。
+// Objects 构建 kube-router 的集群级对象；是否部署由 network.kubeRouter.enabled 决定。
 func (k *kubeRouter) Objects(c *render.Context) (*render.ObjectSet, error) {
 	if !kubeRouterDeployed(c) {
 		return &render.ObjectSet{}, nil

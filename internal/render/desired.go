@@ -261,7 +261,7 @@ func Drift(spec *Spec) ([]DriftItem, error) {
 		if err != nil {
 			return nil, err
 		}
-		if contentDigestForDrift(live) != contentDigestForDrift(f.Content) {
+		if fsutil.SHA256Bytes(live) != fsutil.SHA256Bytes(f.Content) {
 			out = append(out, DriftItem{File: f, State: DriftModified})
 			continue
 		}

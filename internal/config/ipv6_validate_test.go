@@ -18,7 +18,7 @@ func TestValidateRejectsIPv6(t *testing.T) {
 		{"podCIDR", func(c *Cluster) { c.Network.PodCIDR = "fd10::/48" }},
 		{"serviceCIDR", func(c *Cluster) { c.Network.ServiceCIDR = "fd01::/108" }},
 		{"clusterDNS", func(c *Cluster) { c.Network.ClusterDNS = "fd01::a" }},
-		{"externalEndpoints", func(c *Cluster) { c.ControlPlane.ExternalEndpoints = []string{"[fd00::1]:6443"} }},
+		{"controlPlane.endpoint", func(c *Cluster) { c.ControlPlane.Endpoint = "https://[fd00::1]:6443" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -42,14 +42,21 @@ func testPhaseContext(t *testing.T, doc, nodeName string) *phase.Context {
 }
 
 // clusterDoc 是 phase 测试使用的完整且通过校验的集群配置。
-func clusterDoc(plugin string) string {
+func clusterDoc(kubeRouterEnabled bool) string {
+	enabled := "false"
+	if kubeRouterEnabled {
+		enabled = "true"
+	}
 	return `cluster:
   hosts:
     - { name: m1, address: 10.0.0.1, roles: [master, worker] }
     - { name: m2, address: 10.0.0.2, roles: [master, worker] }
     - { name: w1, address: 10.0.0.11, roles: [worker] }
+controlPlane:
+  endpoint: "https://10.0.0.100:6443"
 network:
-  plugin: ` + plugin + `
+  kubeRouter:
+    enabled: ` + enabled + `
   podCIDR: 10.244.0.0/16
   serviceCIDR: 10.96.0.0/12
 `

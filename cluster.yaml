@@ -74,9 +74,26 @@ controlPlane:
     #   certFile: /usr/local/kphase/external-etcd/client.crt
     #   keyFile: /usr/local/kphase/external-etcd/client.key
 
-  # externalEndpoints: [k8s.example.com:6443]                          # 稳定 VIP/DNS；设置后 worker 不再部署 haproxy
+  # 集群 API 入口完整 URL：worker kubelet、DaemonSet、join、cluster-info 与外部客户端使用它。
+  # 必须是 https://host:port；host 是 kubelet 等客户端实际连接的地址，与 kubeVip.address
+  # 不要求字面相同（可通过 DNS/外层解析关联），但启用 kubeVip 时端口必须等于 apiServer.port。
+  endpoint: https://10.8.2.200:6443
+  apiServer:
+    port: 6443                      # 监听端口；kube-vip VIP 端口与它相同
+    extraArgs: {}
+  # 由 kphase 在每台 master 上部署/管理 kube-vip（宿主机二进制 + systemd，ARP VIP）。
+  # 不写 kubeVip 或 enabled=false 时 kphase 不部署 kube-vip 组件。
+  kubeVip:
+    enabled: true
+    address: 10.8.2.200             # kube-vip 绑定的 IPv4 VIP；启用时必填
+    interface: auto                  # auto 或具体网卡名（如 eth0）
+    healthCheck:
+      enabled: true
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+    extraArgs: {}                    # 透传/覆盖 kube-vip manager flag（--flag=value；保留项见文档）
   # certSANs: [10.0.0.100]                                             #
-  apiServer:         { port: 6443, extraArgs: {} }                     # 监听端口；worker 本地代理同端口
   controllerManager: { extraArgs: {} }                                 #
   scheduler:         { extraArgs: {} }                                 #
   audit:
@@ -87,15 +104,14 @@ controlPlane:
     # policy: ""                                                     # 为空使用内置安全策略；完整 audit.k8s.io/v1 Policy
 
 network:
-  plugin: kube-router                # kube-router | none
-  # plugin=none：不写 CNI 配置，由用户部署第三方 CNI；kube-proxy 默认仍由 kphase 部署。
   podCIDR: 10.244.0.0/16             #
   serviceCIDR: 10.96.0.0/12          #
   clusterDNS: ""                     # 留空则取 Service 网段第 10 个地址
   dnsDomain: cluster.local           #
   nodeCIDRMaskSize: 24               #
-  # plugin=kube-router 时 kube-router 只做 CNI；Service 代理固定由 kube-proxy 承担。
+  # kube-router 只做 CNI/路由/网络策略；Service 代理固定由 kube-proxy 承担。
   kubeRouter:
+    enabled: true                    # false 时不部署 kube-router，由用户部署第三方 CNI
     runRouter: true                  #
     runFirewall: true                #
     enableOverlay: true              #

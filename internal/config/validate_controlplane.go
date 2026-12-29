@@ -103,26 +103,20 @@ func validateEtcd(res *ValidationResult, c *Cluster, spec *field.Path) {
 func validateControlPlane(res *ValidationResult, c *Cluster, spec *field.Path) {
 	p := spec
 	validateAPIServer(res, c, p.Child("apiServer"))
-	port := c.APIServerPort()
-	for i, ep := range c.ControlPlane.ExternalEndpoints {
-		ap := p.Child("externalEndpoints").Index(i)
-		if _, err := ParseAPIEndpoint(ep, port); err != nil {
-			res.Errors = append(res.Errors, field.Invalid(ap, ep, err.Error()))
-			continue
-		}
-		if !strings.Contains(ep, ":") {
-			res.warnf("externalEndpoints[%d]=%q has no port; %d is assumed (controlPlane.apiServer.port)", i, ep, port)
-		}
-		host := EndpointHost(ep)
-		masters := c.Cluster.Hosts.Masters()
-		for _, m := range masters {
-			if m.Address != "" && strings.EqualFold(host, m.Address) {
-				if len(masters) == 1 {
-					res.warnf("externalEndpoints[%d]=%q is the only master's address, not a VIP/DNS; worker local-proxy is disabled, so adding more masters later will not add API failover until the endpoint is switched to a stable VIP/DNS and nodes are repaired", i, ep)
+	endpoint := strings.TrimSpace(c.ControlPlane.Endpoint)
+	endpointPath := p.Child("endpoint")
+	endpointValid := false
+	if endpoint != "" {
+		if _, err := ParseAPIEndpoint(endpoint); err != nil {
+			res.Errors = append(res.Errors, field.Invalid(endpointPath, endpoint, err.Error()))
+		} else {
+			endpointValid = true
+			if h, ok := hostWithAddress(c, EndpointHost(endpoint)); ok && h.IsMaster() {
+				if len(c.Cluster.Hosts.Masters()) == 1 {
+					res.warnf("controlPlane.endpoint=%q is the only master's address, not a VIP/DNS; adding more masters later will not add API failover until the endpoint is switched to a stable VIP/DNS and nodes are repaired", endpoint)
 				} else {
-					res.warnf("externalEndpoints[%d]=%q is a master address, not a VIP/DNS; kubelet uses only the first endpoint and will not fail over", i, ep)
+					res.warnf("controlPlane.endpoint=%q is a master address, not a VIP/DNS; kubelet will not fail over", endpoint)
 				}
-				break
 			}
 		}
 	}
@@ -131,29 +125,146 @@ func validateControlPlane(res *ValidationResult, c *Cluster, spec *field.Path) {
 			res.Errors = append(res.Errors, field.Invalid(p.Child("certSANs").Index(i), san, err.Error()))
 		}
 	}
-	warnLocalProxyTopology(res, c)
+	validateKubeVIP(res, c, p, endpoint, endpointValid)
+	// 纯 worker 必须通过集群 API 入口访问 apiserver；多 master 且存在任何
+	// worker 角色（含混合节点）时，DaemonSet 的 kubeconfig 也需要稳定入口，
+	// 否则会全部退化到第一台 master。启用 kube-vip 时入口必填，由 validateKubeVIP 报错。
+	if endpoint == "" && needsStableAPIEndpoint(c) && !c.ControlPlane.KubeVIPEnabled() {
+		res.Errors = append(res.Errors, field.Required(endpointPath,
+			"workers need a stable API endpoint: set controlPlane.endpoint to the kubelet-facing URL (https://host:port), for example a DNS name pointing to the external LB or VIP"))
+	}
 }
 
-// warnLocalProxyTopology 提示“多 master + 纯 worker + 无 externalEndpoints”的拓扑耦合：
-// worker 的 kubelet 会通过 local-proxy 访问全部 master；新增/删除 master 后，已有
-// worker 的 haproxy 后端列表不会自动更新，必须显式 repair。生产 HA 通常应使用
-// VIP/DNS（externalEndpoints）来消除这个依赖。
-func warnLocalProxyTopology(res *ValidationResult, c *Cluster) {
-	if len(c.Cluster.Hosts.Masters()) <= 1 || len(c.ControlPlane.ExternalEndpoints) > 0 {
-		return
+// needsStableAPIEndpoint 报告该拓扑是否必须显式配置稳定 API 入口：
+// 纯 worker 需要访问远端 apiserver；多 master 且存在 worker 角色时，
+// DaemonSet（kube-proxy/kube-router）也依赖该入口，不能只回退到第一台 master。
+func needsStableAPIEndpoint(c *Cluster) bool {
+	if c == nil {
+		return false
 	}
-	pureWorkers := 0
+	if c.HasPureWorkers() {
+		return true
+	}
+	return len(c.Cluster.Hosts.Masters()) > 1 && len(c.Cluster.Hosts.Workers()) > 0
+}
+
+// hostWithAddress 返回声明了给定地址（address 或 matchAddresses）的节点。
+func hostWithAddress(c *Cluster, address string) (Host, bool) {
+	if c == nil || address == "" {
+		return Host{}, false
+	}
 	for _, h := range c.Cluster.Hosts {
-		if h.IsWorker() && !h.IsMaster() {
-			pureWorkers++
+		for _, addr := range h.AllAddresses() {
+			if strings.EqualFold(address, addr) {
+				return h, true
+			}
 		}
 	}
-	if pureWorkers == 0 {
+	return Host{}, false
+}
+
+// validateKubeVIP 校验收到的 kube-vip 配置。默认使用 ARP + leader election、
+// 单个 IPv4 VIP、与 apiserver 同端口；这些限制在 validate 阶段就拒绝，避免
+// 安装到一半才由 kube-vip 报错。
+func validateKubeVIP(res *ValidationResult, c *Cluster, p *field.Path, endpoint string, endpointValid bool) {
+	v := c.ControlPlane.KubeVIP
+	if v == nil {
 		return
 	}
-	res.advisoryf("cluster has %d masters and %d pure workers but no controlPlane.externalEndpoints: "+
-		"workers use local-proxy, so adding/removing a master requires running node repair on each worker; "+
-		"production HA should configure externalEndpoints (VIP/DNS)", len(c.Cluster.Hosts.Masters()), pureWorkers)
+	vipPath := p.Child("kubeVip")
+	if !v.Enabled {
+		if v.Address != "" || v.Interface != "" || v.HealthCheck != nil || len(v.ExtraArgs) > 0 {
+			res.warnf("controlPlane.kubeVip settings are ignored when controlPlane.kubeVip.enabled is false")
+		}
+		return
+	}
+	validateVIPInterface(res, vipPath.Child("interface"), v.Interface)
+
+	addressPath := vipPath.Child("address")
+	switch {
+	case v.Address == "":
+		res.Errors = append(res.Errors, field.Required(addressPath,
+			"kubeVip.address is required when controlPlane.kubeVip.enabled=true"))
+	default:
+		addr, err := netip.ParseAddr(v.Address)
+		switch {
+		case err != nil || !addr.Is4():
+			res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address, "kubeVip.address must be an IPv4 literal"))
+		case !addr.IsGlobalUnicast():
+			res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address, "VIP must be a usable unicast IPv4 address"))
+		default:
+			if h, ok := hostWithAddress(c, v.Address); ok {
+				res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address,
+					fmt.Sprintf("VIP must not be the address of host %s; reserve a separate VIP", h.Name)))
+			}
+			for _, cidr := range []struct{ field, value string }{
+				{"network.podCIDR", c.Network.PodCIDR},
+				{"network.serviceCIDR", c.Network.ServiceCIDR},
+			} {
+				prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr.value))
+				if err == nil && prefix.Contains(addr) {
+					res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address,
+						fmt.Sprintf("VIP must not overlap %s (%s); reserve an address outside the cluster CIDRs", cidr.field, cidr.value)))
+				}
+			}
+		}
+	}
+
+	endpointPath := p.Child("endpoint")
+	switch {
+	case endpoint == "":
+		res.Errors = append(res.Errors, field.Required(endpointPath,
+			"kube-vip requires controlPlane.endpoint (https://<host>:<port>, for example a DNS name resolving to the VIP)"))
+	case endpointValid:
+		ep := strings.TrimSpace(endpoint)
+		if port, ok := explicitEndpointPort(ep); ok && port != c.APIServerPort() {
+			res.Errors = append(res.Errors, field.Invalid(endpointPath, ep,
+				fmt.Sprintf("kube-vip VIP port %d must equal controlPlane.apiServer.port %d", port, c.APIServerPort())))
+		}
+	}
+
+	if len(c.Cluster.Hosts.Masters()) == 1 {
+		res.warnf("kube-vip is enabled on a single-master cluster: the VIP has no control-plane failover target")
+	}
+	if v.HealthCheck != nil {
+		hc := v.HealthCheck
+		if hc.PeriodSeconds < 0 {
+			res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "periodSeconds"), hc.PeriodSeconds, "must be positive"))
+		}
+		if hc.TimeoutSeconds < 0 {
+			res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "timeoutSeconds"), hc.TimeoutSeconds, "must be positive"))
+		}
+		if hc.FailureThreshold < 0 {
+			res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "failureThreshold"), hc.FailureThreshold, "must be positive"))
+		}
+	}
+}
+
+func validateVIPInterface(res *ValidationResult, p *field.Path, value string) {
+	if value == "" || value == KubeVIPInterfaceAuto {
+		return
+	}
+	if len(value) > 15 || strings.ContainsAny(value, "/ \t\r\n") || value == "." || value == ".." {
+		res.Errors = append(res.Errors, field.Invalid(p, value, "must be 'auto' or a Linux interface name (at most 15 bytes, no whitespace or '/')"))
+	}
+}
+
+// explicitEndpointPort 返回 endpoint 中显式写出的端口；没有端口时 ok=false。
+// 调用前 endpoint 已经过 ParseAPIEndpoint 校验。
+func explicitEndpointPort(endpoint string) (port int, ok bool) {
+	raw := strings.TrimSpace(endpoint)
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Port() == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(u.Port())
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // apiServerReservedPorts 是与 kube-apiserver 同机监听的固定端口。
@@ -171,7 +282,6 @@ var apiServerReservedPorts = map[int]string{
 	constants.KubeProxyHealthzPort:  "kube-proxy healthz",
 	constants.KubeRouterHealthzPort: "kube-router healthz",
 	constants.BGPPort:               "kube-router BGP",
-	constants.LocalProxyStatsPort:   "worker local-proxy stats",
 }
 
 // validateAPIServer 校验 apiserver 端口。
@@ -179,7 +289,7 @@ func validateAPIServer(res *ValidationResult, c *Cluster, p *field.Path) {
 	port := c.ControlPlane.APIServer.Port
 	if port < 1024 || port > 65535 {
 		res.Errors = append(res.Errors, field.Invalid(p.Child("port"), port,
-			fmt.Sprintf("port %d must be between 1024 and 65535: the worker local-proxy container runs as non-root and cannot bind a privileged port", port)))
+			fmt.Sprintf("port %d must be between 1024 and 65535", port)))
 		return
 	}
 	if component, ok := apiServerReservedPorts[port]; ok {

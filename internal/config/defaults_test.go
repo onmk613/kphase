@@ -144,6 +144,27 @@ func TestKubeProxyDefaults(t *testing.T) {
 	}
 }
 
+// TestKubeRouterDefaults 锁定 kube-router 默认启用，并验证关闭后不再默认加载
+// overlay 所需的 ipip 模块。
+func TestKubeRouterDefaults(t *testing.T) {
+	c := DefaultCluster()
+	if !c.KubeRouterEnabled() {
+		t.Fatal("kube-router 默认应启用")
+	}
+	if c.Network.KubeRouter.Enabled == nil || !*c.Network.KubeRouter.Enabled {
+		t.Fatalf("kubeRouter.enabled 默认值未写回配置: %+v", c.Network.KubeRouter)
+	}
+	c.Network.KubeRouter.Enabled = new(false)
+	if c.KubeRouterEnabled() {
+		t.Fatal("kubeRouter.enabled=false 时 KubeRouterEnabled 应为 false")
+	}
+	for _, module := range defaultKernelModules(c) {
+		if module == "ipip" {
+			t.Fatal("关闭 kube-router 后不应默认加载 ipip overlay 模块")
+		}
+	}
+}
+
 // TestValidateKubeProxy 覆盖 mode/scheduler 与受管 extraArgs 的校验。
 func TestValidateRegistryCredentials(t *testing.T) {
 	cases := []struct {

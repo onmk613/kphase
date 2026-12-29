@@ -37,9 +37,6 @@ func newConfigValidateCmd(opts *options.GlobalOptions) *cobra.Command {
 			for _, w := range res.Warnings {
 				report.Warnf("%s", w)
 			}
-			for _, w := range res.Advisories {
-				report.Warnf("%s", w)
-			}
 			if !res.OK() {
 				for _, e := range res.Errors {
 					report.Errorf("%s", e.Error())
@@ -57,14 +54,14 @@ func newConfigValidateCmd(opts *options.GlobalOptions) *cobra.Command {
 				masters := len(cluster.Cluster.Hosts.Masters())
 				workers := len(cluster.Cluster.Hosts.Workers())
 				_, _ = fmt.Fprint(w, term.KeyValues(map[string]string{
-					"masters":        fmt.Sprintf("%d", masters),
-					"workers":        fmt.Sprintf("%d", workers),
-					"etcd":           cluster.ControlPlane.Etcd.Mode(),
-					"network plugin": cluster.Network.Plugin,
-					"service proxy":  clusterconfig.ServiceProxyMode(cluster),
-					"podCIDR":        cluster.Network.PodCIDR,
-					"serviceCIDR":    cluster.Network.ServiceCIDR,
-					"clusterDNS":     cluster.Network.ClusterDNS,
+					"masters":       fmt.Sprintf("%d", masters),
+					"workers":       fmt.Sprintf("%d", workers),
+					"etcd":          cluster.ControlPlane.Etcd.Mode(),
+					"kube-router":   fmt.Sprintf("%t", cluster.KubeRouterEnabled()),
+					"service proxy": clusterconfig.ServiceProxyMode(cluster),
+					"podCIDR":       cluster.Network.PodCIDR,
+					"serviceCIDR":   cluster.Network.ServiceCIDR,
+					"clusterDNS":    cluster.Network.ClusterDNS,
 				}))
 				// “校验通过”提示只属于 human 输出：机器可读分支（json/yaml）
 				// 历来不带这行文案，收敛到 utils.Print 后行为保持不变。

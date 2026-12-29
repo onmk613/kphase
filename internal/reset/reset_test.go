@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/hostinit"
 	"github.com/onmk613/kphase/internal/util/output"
@@ -24,7 +23,6 @@ type fakeHost struct {
 	mounts      []string
 	copies      [][2]string
 	removed     []string
-	moved       [][2]string
 	unmounted   []string
 	copyErr     error
 	removeErrOn map[string]error
@@ -171,18 +169,16 @@ func newHarness(t *testing.T) *harness {
 	h.host.exists[paths.Desired()] = true
 	h.host.exists[paths.Kubelet()] = true
 	h.host.exists[paths.EtcdData()] = true
-	h.host.exists[paths.ManifestPath("kube-apiserver")] = true
-	h.host.dirs[paths.Manifests()] = []string{"kube-apiserver.yaml", "etcd.yaml"}
 	h.host.mounts = []string{
 		filepath.Join(paths.Kubelet(), "pods", "1", "volumes"),
 		filepath.Join(paths.Kubelet(), "pods", "2", "volumes"),
 	}
 
 	h.opts = &Options{
-		Paths:     paths,
-		CNIPlugin: clusterconfig.PluginKubeRouter,
-		Now:       func() time.Time { return time.Date(2024, 5, 1, 12, 0, 0, 0, time.UTC) },
-		Report:    output.Discard(),
+		Paths:             paths,
+		KubeRouterEnabled: new(true),
+		Now:               func() time.Time { return time.Date(2024, 5, 1, 12, 0, 0, 0, time.UTC) },
+		Report:            output.Discard(),
 		Deps: Deps{
 			Runner:   h.runner,
 			Host:     h.host,
@@ -265,8 +261,8 @@ func TestDryRunDeletesNothing(t *testing.T) {
 	if h.network.calls != 0 {
 		t.Fatal("dry-run 不应执行网络清理")
 	}
-	if len(h.host.removed) != 0 || len(h.host.unmounted) != 0 || len(h.host.moved) != 0 {
-		t.Fatalf("dry-run 不应改主机：removed=%v unmounted=%v moved=%v", h.host.removed, h.host.unmounted, h.host.moved)
+	if len(h.host.removed) != 0 || len(h.host.unmounted) != 0 {
+		t.Fatalf("dry-run 不应改主机：removed=%v unmounted=%v", h.host.removed, h.host.unmounted)
 	}
 	if len(res.WouldDelete) == 0 {
 		t.Fatal("dry-run 必须输出将删除的清单")
@@ -400,7 +396,7 @@ func TestNetworkFailureStillDeletesData(t *testing.T) {
 
 func TestNetworkTargetsContent(t *testing.T) {
 	paths := constants.Paths{Root: ""}
-	targets := DefaultNetworkTargets(paths, clusterconfig.PluginKubeRouter)
+	targets := DefaultNetworkTargets(paths, true)
 	var chains []string
 	for _, item := range targets.IPTables {
 		chains = append(chains, string(item.Family)+"/"+item.Table+"/"+item.Prefix)
@@ -450,7 +446,7 @@ func TestNetworkTargetsContent(t *testing.T) {
 	}
 }
 
-func TestBinaryModeStopsAndDisablesControlPlane(t *testing.T) {
+func TestStopsAndDisablesControlPlaneUnits(t *testing.T) {
 	h := newHarness(t)
 	for _, unit := range ControlPlaneUnits {
 		h.runner.active[strings.TrimSuffix(unit, ".service")] = true
@@ -466,9 +462,6 @@ func TestBinaryModeStopsAndDisablesControlPlane(t *testing.T) {
 		if !h.runner.hasPrefix("systemctl disable " + unit) {
 			t.Fatalf("未禁用 %s：%v", unit, h.runner.calls)
 		}
-	}
-	if len(h.host.moved) != 0 {
-		t.Fatal("binary 模式不应移动静态 Pod 清单")
 	}
 }
 
@@ -619,10 +612,10 @@ func TestStepNamesMatchSpec(t *testing.T) {
 //   - kube-bridge（以及旧 kphase0）：kube-router 的 CNI 网桥。不删它，重装到
 //     新集群时 bridge 插件会报 IP 冲突，Pod 永远起不来。
 //   - 只清 kphase 自己的 CNI conflist 与 host-local 网络状态，绝不整目录
-//     删除 /etc/cni/net.d 或 /var/lib/cni（plugin:none 时那是第三方 CNI 的）。
+//     删除 /etc/cni/net.d 或 /var/lib/cni（kube-router 关闭时那是第三方 CNI 的）。
 func TestDefaultNetworkTargetsCoverReinstallTraps(t *testing.T) {
 	paths := constants.Paths{Root: "/"}
-	targets := DefaultNetworkTargets(paths, clusterconfig.PluginKubeRouter)
+	targets := DefaultNetworkTargets(paths, true)
 
 	hasLink := false
 	for _, l := range targets.Links {
@@ -650,8 +643,8 @@ func TestDefaultNetworkTargetsCoverReinstallTraps(t *testing.T) {
 			t.Errorf("不应清理第三方 CNI 文件 %s：%s", thirdParty, desc)
 		}
 	}
-	if none := DefaultNetworkTargets(paths, clusterconfig.PluginNone); len(none.Paths) != 0 {
-		t.Fatalf("plugin=none 不得清任何 CNI 配置/状态：%v", none.Paths)
+	if none := DefaultNetworkTargets(paths, false); len(none.Paths) != 0 {
+		t.Fatalf("kube-router 关闭时不得清任何 CNI 配置/状态：%v", none.Paths)
 	}
 }
 

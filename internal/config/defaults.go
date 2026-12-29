@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/onmk613/kphase/internal/constants"
@@ -74,8 +75,42 @@ func setControlPlaneDefaults(c *Cluster) {
 	if c.ControlPlane.APIServer.Port == 0 {
 		c.ControlPlane.APIServer.Port = constants.APIServerPort
 	}
+	if endpoint := strings.TrimSpace(c.ControlPlane.Endpoint); endpoint != "" {
+		if normalized, err := ParseAPIEndpoint(endpoint); err == nil {
+			c.ControlPlane.Endpoint = normalized
+		}
+	}
+	setVIPDefaults(c)
 	if !c.ControlPlane.Etcd.IsExternal() && c.ControlPlane.Etcd.Local.DataDir == "" {
 		c.ControlPlane.Etcd.Local.DataDir = constants.EtcdDataDir
+	}
+}
+
+// setVIPDefaults 只在显式启用 kube-vip 时填充 VIP 默认值。VIP 地址仍由用户
+// 通过 kubeVip.address 提供（地址由环境决定，不能有内置默认值）。
+func setVIPDefaults(c *Cluster) {
+	v := c.ControlPlane.KubeVIP
+	if v == nil || !v.Enabled {
+		return
+	}
+	if v.Interface == "" {
+		v.Interface = KubeVIPInterfaceAuto
+	}
+	if v.HealthCheck == nil {
+		v.HealthCheck = &KubeVIPHealthCheckSpec{}
+	}
+	hc := v.HealthCheck
+	if hc.Enabled == nil {
+		hc.Enabled = new(true)
+	}
+	if hc.PeriodSeconds == 0 {
+		hc.PeriodSeconds = DefaultKubeVIPHealthCheckPeriodSeconds
+	}
+	if hc.TimeoutSeconds == 0 {
+		hc.TimeoutSeconds = DefaultKubeVIPHealthCheckTimeoutSeconds
+	}
+	if hc.FailureThreshold == 0 {
+		hc.FailureThreshold = DefaultKubeVIPHealthCheckFailureThreshold
 	}
 }
 
@@ -93,9 +128,6 @@ func setNodeDefaults(c *Cluster) {
 
 func setNetworkDefaults(c *Cluster) {
 	n := &c.Network
-	if n.Plugin == "" {
-		n.Plugin = PluginKubeRouter
-	}
 	if n.PodCIDR == "" {
 		n.PodCIDR = constants.DefaultPodCIDR
 	}
@@ -114,6 +146,9 @@ func setNetworkDefaults(c *Cluster) {
 		} else {
 			n.ClusterDNS = constants.DefaultClusterDNS
 		}
+	}
+	if n.KubeRouter.Enabled == nil {
+		n.KubeRouter.Enabled = new(true)
 	}
 	if n.KubeRouter.RunRouter == nil {
 		n.KubeRouter.RunRouter = new(true)
@@ -167,7 +202,7 @@ func defaultKernelModules(c *Cluster) []string {
 			out = append(out, "ip_vs", "ip_vs_rr", "ip_vs_wrr", "ip_vs_sh")
 		}
 	}
-	if c.Network.Plugin == PluginKubeRouter &&
+	if c.KubeRouterEnabled() &&
 		(c.Network.KubeRouter.EnableOverlay == nil || *c.Network.KubeRouter.EnableOverlay) {
 		out = append(out, "ipip")
 	}

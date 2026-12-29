@@ -41,6 +41,7 @@ type Options struct {
 // ResourceSet 是 cluster-init 创建的全部内容。
 // 命名空间不由 kphase 创建：所有对象都落在 kube-system / kube-public。
 type ResourceSet struct {
+	ClusterRoles        []*rbacv1.ClusterRole
 	ClusterRoleBindings []*rbacv1.ClusterRoleBinding
 	Roles               []*rbacv1.Role
 	RoleBindings        []*rbacv1.RoleBinding
@@ -56,7 +57,10 @@ func Build(opts Options) (*ResourceSet, error) {
 		return nil, fmt.Errorf("clusterinit: clusterID must not be empty (it is the sole basis for cluster identity)")
 	}
 	rs := &ResourceSet{}
+	rs.ClusterRoles = []*rbacv1.ClusterRole{kubeVIPClusterRole()}
 	rs.ClusterRoleBindings = clusterRoleBindings()
+	rs.ClusterRoleBindings = append(rs.ClusterRoleBindings,
+		binding(constants.ClusterRoleKubeVIP, constants.ClusterRoleKubeVIP, rbacv1.GroupKind, constants.GroupKubeVIP))
 	rs.Roles = []*rbacv1.Role{}
 	rs.RoleBindings = []*rbacv1.RoleBinding{}
 	// master 加入者用 bootstrap token 读取加密证书包；worker 令牌不授予该权限。
@@ -64,8 +68,7 @@ func Build(opts Options) (*ResourceSet, error) {
 	rs.Roles = append(rs.Roles, certRole)
 	rs.RoleBindings = append(rs.RoleBindings, certBinding)
 	// cluster-info 是公开信息：加入方在 TLS 还未认证的首跳必须匿名读取，
-	// 然后用 bootstrap token 校验 JWS。仍保留两个引导分组的授权，让旧版本
-	// join 在滚动升级期间继续可用；它们只增加权限，不减少匿名读能力。
+	// 然后用 bootstrap token 校验 JWS。
 	infoRole, infoBinding := clusterInfoRole()
 	rs.Roles = append(rs.Roles, infoRole)
 	rs.RoleBindings = append(rs.RoleBindings, infoBinding)
@@ -81,6 +84,52 @@ func Build(opts Options) (*ResourceSet, error) {
 		rs.ConfigMaps = append(rs.ConfigMaps, ci)
 	}
 	return rs, nil
+}
+
+// kubeVIPClusterRole 授予 kube-vip 二进制所需的最小权限，规则与 kube-vip
+// v1.3.3 的控制面 / 服务模式一致。只在显式启用 kube-vip 的集群上会签发
+// GroupKubeVIP 的客户端证书，因此该角色可以预设而不扩大匿名用户面。
+func kubeVIPClusterRole() *rbacv1.ClusterRole {
+	return &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: constants.ClusterRoleKubeVIP},
+		Rules: []rbacv1.PolicyRule{
+			{
+				APIGroups: []string{""},
+				Resources: []string{"services/status"},
+				Verbs:     []string{"update"},
+			},
+			{
+				APIGroups: []string{""},
+				Resources: []string{"services", "endpoints"},
+				Verbs:     []string{"list", "get", "watch", "update"},
+			},
+			{
+				APIGroups: []string{""},
+				Resources: []string{"nodes"},
+				Verbs:     []string{"list", "get", "watch", "update", "patch"},
+			},
+			{
+				APIGroups: []string{"coordination.k8s.io"},
+				Resources: []string{"leases"},
+				Verbs:     []string{"list", "get", "watch", "update", "create"},
+			},
+			{
+				APIGroups: []string{"discovery.k8s.io"},
+				Resources: []string{"endpointslices"},
+				Verbs:     []string{"list", "get", "watch", "update"},
+			},
+			{
+				APIGroups: []string{""},
+				Resources: []string{"pods"},
+				Verbs:     []string{"list"},
+			},
+			{
+				APIGroups: []string{"networking.k8s.io"},
+				Resources: []string{"servicecidrs"},
+				Verbs:     []string{"list", "get", "watch"},
+			},
+		},
+	}
 }
 
 // RoleClusterAdmin 是内置的 cluster-admin。
@@ -141,8 +190,6 @@ func clusterInfoRole() (*rbacv1.Role, *rbacv1.RoleBinding) {
 			// cluster-info 已经匿名可读；把已认证节点也纳入同一读取角色，
 			// 让 worker 的 kubelet 客户端能比对 sharedConfigDigest。
 			{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "system:authenticated"},
-			{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: constants.GroupBootstrappersWorker},
-			{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: constants.GroupBootstrappersMaster},
 		},
 	}
 	return role, rb
@@ -233,6 +280,9 @@ func preserveConfigMapKeys(ctx context.Context, client kubernetes.Interface, cms
 // Names 返回集合里每个对象的名称（Check 与显式注入时使用）。
 func (rs *ResourceSet) Names() []string {
 	var out []string
+	for _, r := range rs.ClusterRoles {
+		out = append(out, "clusterrole/"+r.Name)
+	}
 	for _, b := range rs.ClusterRoleBindings {
 		out = append(out, "clusterrolebinding/"+b.Name)
 	}
@@ -252,7 +302,10 @@ func (rs *ResourceSet) Names() []string {
 // objects 返回 Check/Apply 共用的对象列表。
 func (rs *ResourceSet) objects() []render.Object {
 	out := make([]render.Object, 0,
-		len(rs.ClusterRoleBindings)+len(rs.Roles)+len(rs.RoleBindings)+len(rs.ConfigMaps))
+		len(rs.ClusterRoles)+len(rs.ClusterRoleBindings)+len(rs.Roles)+len(rs.RoleBindings)+len(rs.ConfigMaps))
+	for _, role := range rs.ClusterRoles {
+		out = append(out, render.NewClusterObject("ClusterRole", "", role.Name, role))
+	}
 	for _, b := range rs.ClusterRoleBindings {
 		out = append(out, render.NewClusterObject("ClusterRoleBinding", "", b.Name, b))
 	}
@@ -417,7 +470,7 @@ func (rs *ResourceSet) Summary() string {
 		kinds[kind]++
 	}
 	var parts []string
-	for _, k := range []string{"clusterrolebinding", "role", "rolebinding", "configmap"} {
+	for _, k := range []string{"clusterrole", "clusterrolebinding", "role", "rolebinding", "configmap"} {
 		if n := kinds[k]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%s=%d", k, n))
 		}

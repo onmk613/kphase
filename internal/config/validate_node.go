@@ -161,7 +161,7 @@ func nestedMapHas(m map[string]any, keys []string) bool {
 }
 
 // reservedKubeletConfigPatch 是 kubelet.configPatch 不允许覆盖的顶层键：
-// 它们决定 apiserver 如何认证到 kubelet、kubelet 读哪份配置/凭据/静态 Pod，
+// 它们决定 apiserver 如何认证到 kubelet、kubelet 读哪份配置/凭据，
 // 以及 kphase 的健康检查与 apiserver 的 exec 通道依赖的端口与地址。
 // 这些值不是“调优”，覆盖会直接拆掉安全基线或让 kphase 的接线失效。
 var reservedKubeletConfigPatch = map[string]string{

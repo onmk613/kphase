@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,7 @@ import (
 	"github.com/onmk613/kphase/internal/clusterops"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
+	"github.com/onmk613/kphase/internal/controlplane"
 	etcdapi "github.com/onmk613/kphase/internal/etcd"
 	"github.com/onmk613/kphase/internal/identity"
 	"github.com/onmk613/kphase/internal/jsonx"
@@ -45,6 +47,7 @@ const (
 	cmUnit        = constants.ComponentControllerManager + ".service"
 	schedulerUnit = constants.ComponentScheduler + ".service"
 	etcdUnit      = constants.ComponentEtcd + ".service"
+	kubeVipUnit   = constants.ComponentKubeVIP + ".service"
 )
 
 const statusLong = `Read-only summary of this host's state: identity resolution (the former whoami command is now included), release,
@@ -103,8 +106,11 @@ type Report struct {
 	Phases        []PhaseView `json:"phases,omitempty"`
 	Certs         *CertView   `json:"certs,omitzero"`
 	Units         []UnitView  `json:"units,omitempty"`
-	NodeReady     *bool       `json:"nodeReady,omitzero"`
-	NodeMessage   string      `json:"nodeMessage,omitempty"`
+	// VIPReady 是启用了 kube-vip 的 master 上 VIP /readyz 探测结果。
+	VIPReady    *bool  `json:"vipReady,omitzero"`
+	VIPMessage  string `json:"vipMessage,omitempty"`
+	NodeReady   *bool  `json:"nodeReady,omitzero"`
+	NodeMessage string `json:"nodeMessage,omitempty"`
 	// SharedConfigDigest 是本机 cluster.yaml 的共享字段摘要。
 	SharedConfigDigest string   `json:"sharedConfigDigest,omitempty"`
 	ConfigDigestDrift  []string `json:"configDigestDrift,omitempty"`
@@ -232,6 +238,8 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 				}
 				rep.DesiredDrift = append(rep.DesiredDrift, fmt.Sprintf("%s(%s)", item.File.Path, item.State))
 			}
+		} else {
+			rep.CheckErrors = append(rep.CheckErrors, "failed to check desired snapshot drift: "+derr.Error())
 		}
 	}
 
@@ -308,6 +316,9 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 		// cert-renew timer 只能安装在 master 上（worker 没有 CA 私钥），
 		// worker 上不列出，免得显示一排 "not-found" 噪音。
 		if hasRole(rep.Roles, "master") {
+			if cluster != nil && cluster.ControlPlane.KubeVIPEnabled() {
+				units = append(units, kubeVipUnit)
+			}
 			units = append(units, cert.CertRenewUnit, cert.CertRenewService)
 		}
 		for _, unit := range units {
@@ -332,6 +343,25 @@ func collect(ctx context.Context, opts *options.GlobalOptions) (*Report, error) 
 				}
 			}
 			rep.Units = append(rep.Units, view)
+		}
+	}
+
+	// kube-vip VIP 健康：unit active 还不够，必须真的能从 VIP 访问 /readyz。
+	if hasRole(rep.Roles, "master") && cluster != nil && cluster.ControlPlane.KubeVIPEnabled() {
+		if address, ok := cluster.KubeVIPAddress(); ok {
+			ready := false
+			rep.VIPReady = &ready
+			h := controlplane.HealthCheck{
+				Scheme:  "https",
+				Address: net.JoinHostPort(address, strconv.Itoa(cluster.APIServerPort())),
+				Path:    "/readyz",
+				Timeout: 3 * time.Second,
+			}
+			if err := controlplane.NewHTTPChecker().Check(ctx, h); err != nil {
+				rep.VIPMessage = err.Error()
+			} else {
+				ready = true
+			}
 		}
 	}
 
@@ -385,6 +415,9 @@ func requiredUnits(cluster *clusterconfig.Cluster, roles []string) map[string]bo
 		if cluster == nil || !cluster.ControlPlane.Etcd.IsExternal() {
 			required[etcdUnit] = true
 		}
+		if cluster != nil && cluster.ControlPlane.KubeVIPEnabled() {
+			required[kubeVipUnit] = true
+		}
 	}
 	if hasRole(roles, "worker") {
 		required[kubeletUnit] = true
@@ -427,6 +460,13 @@ func (r *Report) problems() []string {
 	}
 	if r.NodeReady != nil && !*r.NodeReady {
 		out = append(out, "Kubernetes Node is not Ready")
+	}
+	if r.VIPReady != nil && !*r.VIPReady {
+		message := "kube-vip VIP is not serving /readyz"
+		if r.VIPMessage != "" {
+			message += ": " + r.VIPMessage
+		}
+		out = append(out, message)
 	}
 	for _, u := range r.Units {
 		if u.Required && (u.Active == nil || !*u.Active) {

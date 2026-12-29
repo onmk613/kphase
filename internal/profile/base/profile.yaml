@@ -45,7 +45,7 @@ components:
 
   # ============================= kube-router =============================
   # CNI 插件（§14.2）。以 DaemonSet 运行，hostNetwork，
-  # kubeconfig 指向 https://127.0.0.1:6443，不依赖 ClusterIP。
+  # kubeconfig 指向集群 API 入口（kube-vip VIP / 外部 LB / 第一台 master），不依赖 ClusterIP。
   # kube-router 只做 CNI/路由/网络策略，Service 代理由 kube-proxy 承担。
   kube-router:
     args: [kube-router]
@@ -64,12 +64,8 @@ components:
       kube-proxy.podspec: kube-proxy.podspec.tmpl
       kube-proxy.config: kube-proxy.config.tmpl
 
-  # ============================ local-proxy =============================
-  # worker 本地代理（§16.1）：haproxy 监听 127.0.0.1:<port>，后端是 master 列表。
-  #
-  # haproxy 不是 Kubernetes 组件（它没有 flags），因此这里只登记配置文件与
-  # 静态 Pod 清单模板；配置文件路径是约定位置 /etc/haproxy/haproxy.cfg。
-  local-proxy:
+  # ============================== kube-vip ===============================
+  # 控制面 VIP 提供者：宿主二进制 + systemd，配置由 kphase 渲染成严格 YAML。
+  kube-vip:
     templates:
-      local-proxy.config: haproxy.cfg.tmpl
-      local-proxy.manifest: staticpod/haproxy.yaml.tmpl
+      kube-vip.config: kube-vip.yaml.tmpl

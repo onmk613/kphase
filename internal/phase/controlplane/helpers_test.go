@@ -16,8 +16,8 @@ import (
 	"github.com/onmk613/kphase/internal/util/output"
 )
 
-// fakeRunner 记录 phase 要求 runner 执行的操作，并通过把清单写入 manifests 目录
-// 来模拟 kubelet 拾取该清单。
+// fakeRunner 记录 phase 要求 runner 执行的操作，并通过把 unit 写入
+// /etc/systemd/system 来模拟 systemd 加载该 unit。
 type fakeRunner struct {
 	paths   constants.Paths
 	applied []controlplane.Component

@@ -52,27 +52,20 @@ type identity struct {
 	server func(c *phase.Context) string
 }
 
-// serverForBootstrap 返回**加入节点做 TLS Bootstrap 时真正可达**的 apiserver 地址。
-// worker 本机组件平时访问 https://127.0.0.1:<apiServerPort>（本地代理），但引导阶段
-// 本地代理还不存在——它本身是 kubelet 管的静态 Pod（haproxy）。用 127.0.0.1 引导会
-// 死锁：真机实测 worker 的 kubelet 报 "No valid client certificate is found but the
-// server is not responsive"，5 分钟也拿不到证书，节点永远不 Ready。
-// 因此引导文件指向可直连的入口：externalEndpoints 或第一个 master，绝不指向
-// 尚未启动的 127.0.0.1 本地代理；external LB 地址也不用于引导（它可能只在
-// 集群外可达）。
+// serverForBootstrap 返回加入节点做 TLS Bootstrap 时使用的稳定入口。
+// worker 直接从 controlPlane.endpoint（kube-vip VIP 或外部 LB/DNS）
+// 引导；没有配置入口时回退到第一台 master。写入 kubelet.conf 后
+// 的 server 与这里一致，后续只会在入口地址变化时由 kubelet phase 改写。
 func serverForBootstrap(c *phase.Context) string {
 	return clusterEndpoint(c)
 }
 
-// clusterEndpoint 返回本地代理禁用时使用的固定可达 apiserver 端点：依次为
-// external LB/externalEndpoints、第一个 master 地址。
+// clusterEndpoint 返回 worker 使用的固定 apiserver 端点：controlPlane.endpoint，
+// 否则第一台 master 地址。
 func clusterEndpoint(c *phase.Context) string {
 	if c != nil && c.Cluster != nil {
 		port := c.Cluster.APIServerPort()
-		if ep, ok := c.Cluster.ExternalEndpointsAPIEndpoint(port); ok {
-			return ep
-		}
-		if ep, ok := c.Cluster.FirstMasterAPIEndpoint(port); ok {
+		if ep, ok := c.Cluster.APIEndpoint(port); ok {
 			return ep
 		}
 	}
@@ -88,12 +81,10 @@ func desiredIdentities(c *phase.Context) ([]identity, error) {
 	target := pki.Target{
 		IsMaster: host.IsMaster(),
 		IsWorker: host.IsWorker(),
+		KubeVIP:  c.Cluster != nil && c.Cluster.ControlPlane.KubeVIPEnabled(),
 	}
 	var out []identity
-	for _, leaf := range pki.DefaultCatalogue.KubeconfigLeaves() {
-		if !leaf.Applies(target) {
-			continue
-		}
+	for _, leaf := range pki.DefaultCatalogue.KubeconfigLeaves(target) {
 		user, groups := leaf.SubjectFor(c.NodeName())
 		out = append(out, identity{
 			user:     user,
@@ -117,7 +108,7 @@ func bootstrapIdentity(c *phase.Context) (identity, bool) {
 		user:      constants.UserKubeletBootstrap,
 		conf:      constants.BootstrapKubeletKubeconfigName,
 		tokenOnly: true,
-		// 引导阶段本地代理还没起来，必须直连 master（见 serverForBootstrap）。
+		// 引导直接使用集群入口（VIP / 外部 LB / 第一台 master）。
 		server: serverForBootstrap,
 	}, true
 }

@@ -274,7 +274,7 @@ func TestRunWritesFilesAndCheckBecomesDone(t *testing.T) {
 	if string(cfg) != string(wantCfg.Content) {
 		t.Fatal("kubelet 配置内容与渲染结果不一致")
 	}
-	// binary 模式的 unit 必须来自渲染结果。
+	// kubelet unit 必须来自渲染结果。
 	unitPath := kubeletpkg.UnitPath(h.pc.Paths)
 	unit, err := os.ReadFile(unitPath)
 	if err != nil {
@@ -282,13 +282,13 @@ func TestRunWritesFilesAndCheckBecomesDone(t *testing.T) {
 	}
 	wantUnit, ok := kubeletpkg.UnitFile(h.spec, h.pc.Paths)
 	if !ok {
-		t.Fatal("binary 模式必须渲染 kubelet.service")
+		t.Fatal("必须渲染 kubelet.service")
 	}
 	if string(unit) != string(wantUnit) {
 		t.Fatalf("落盘的 unit 与渲染结果不一致:\n%s", unit)
 	}
-	// render 对每个 token 做双引号 + systemd 转义，ExecStart 的二进制是带引号的 token。
-	if !strings.Contains(string(unit), `ExecStart="/usr/local/bin/kubelet"`) {
+	// render 对每个 token 做 systemd 转义但不加外层双引号。
+	if !strings.Contains(string(unit), `ExecStart=/usr/local/bin/kubelet`) {
 		t.Fatalf("unit 的 ExecStart 必须用 /usr/local/bin 稳定路径:\n%s", unit)
 	}
 	if !h.svc.Enabled[kubeletpkg.UnitName] || !h.svc.Active[kubeletpkg.UnitName] {
@@ -705,71 +705,6 @@ func listFiles(t *testing.T, dir string) []string {
 	return out
 }
 
-func TestSwitchKubeletToLocalProxy(t *testing.T) {
-	h := newHarness(t, "w1", false)
-	path := h.pc.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := []byte(`apiVersion: v1
-kind: Config
-clusters:
-- name: kphase
-  cluster: {server: "https://10.0.0.1:6443", insecure-skip-tls-verify: true}
-contexts:
-- name: kphase
-  context: {cluster: kphase, user: kubelet}
-current-context: kphase
-users:
-- name: kubelet
-  user: {token: bootstrap}
-`)
-	if err := os.WriteFile(path, cfg, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.phase.switchKubeletToLocalProxy(h.pc)
-	loaded, err := clientcmd.LoadFromFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cl := loaded.Clusters[loaded.Contexts[loaded.CurrentContext].Cluster]
-	want := fmt.Sprintf("https://127.0.0.1:%d", constants.APIServerPort)
-	if cl == nil || cl.Server != want {
-		t.Fatalf("kubelet.conf server = %v, want %s", cl, want)
-	}
-}
-
-func TestNeedLocalProxySwitch(t *testing.T) {
-	h := newHarness(t, "w1", false)
-	path := h.pc.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := []byte(`apiVersion: v1
-kind: Config
-clusters:
-- name: kphase
-  cluster: {server: "https://10.0.0.1:6443", insecure-skip-tls-verify: true}
-contexts:
-- name: kphase
-  context: {cluster: kphase, user: kubelet}
-current-context: kphase
-users:
-- name: kubelet
-  user: {token: bootstrap}
-`)
-	if err := os.WriteFile(path, cfg, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !h.phase.needLocalProxySwitch(h.pc) {
-		t.Fatal("直连 master 的 kubelet.conf 应需要切换")
-	}
-	h.phase.switchKubeletToLocalProxy(h.pc)
-	if h.phase.needLocalProxySwitch(h.pc) {
-		t.Fatal("切到 127.0.0.1:6443 后不应再需要切换")
-	}
-}
-
 // writeKubeletKubeconfig 写入一份 TLS Bootstrap 完成后形态的 kubelet.conf，
 // 用于测试 server 入口的漂移与切换。
 func (h *harness) writeKubeletKubeconfig(t *testing.T, server string) string {
@@ -797,11 +732,11 @@ users:
 	return path
 }
 
-// TestSwitchKubeletToControlPlaneEndpoint 覆盖 externalEndpoints 模式下改
+// TestSwitchKubeletToControlPlaneEndpoint 覆盖配置入口后改
 // LB 的 IP/端口后，存量 worker 的 kubelet.conf 必须改指新入口。
 func TestSwitchKubeletToControlPlaneEndpoint(t *testing.T) {
 	h := newHarness(t, "w1", false)
-	h.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
+	h.pc.Cluster.ControlPlane.Endpoint = "https://vip.example.com:16443"
 	path := h.writeKubeletKubeconfig(t, "https://10.0.0.1:6443")
 
 	if !h.phase.needControlPlaneSwitch(h.pc) {
@@ -826,17 +761,17 @@ func TestSwitchKubeletToControlPlaneEndpoint(t *testing.T) {
 	}
 }
 
-// TestControlPlaneSwitchOnlyForExternalWorkers 固定切换的适用范围：
-// 本地代理模式（externalEndpoints 为空）和 master 都不走这条路径。
+// TestControlPlaneSwitchOnlyForWorkers 固定切换的适用范围：没有显式入口
+// 时 worker 使用第一台 master，仍指向它就不需要改写；master 不走这条路径。
 func TestControlPlaneSwitchOnlyForExternalWorkers(t *testing.T) {
 	worker := newHarness(t, "w1", false)
 	worker.writeKubeletKubeconfig(t, "https://10.0.0.1:6443")
 	if worker.phase.needControlPlaneSwitch(worker.pc) {
-		t.Fatal("本地代理模式下 kubelet.conf 应指向 127.0.0.1，不应走外部入口切换")
+		t.Fatal("回退入口仍指向第一台 master，不应要求改写 kubelet.conf")
 	}
 
 	master := newHarness(t, "m1", false)
-	master.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
+	master.pc.Cluster.ControlPlane.Endpoint = "https://vip.example.com:16443"
 	master.writeKubeletKubeconfig(t, "https://127.0.0.1:6443")
 	if master.phase.needControlPlaneSwitch(master.pc) {
 		t.Fatal("master 的 kubelet.conf 指向本机 apiserver，不适用外部入口切换")
@@ -848,7 +783,7 @@ func TestControlPlaneSwitchOnlyForExternalWorkers(t *testing.T) {
 // kubelet；否则旧入口失效后 repair 会卡在等待里。
 func TestRunSwitchesWorkerToNewExternalEndpoint(t *testing.T) {
 	h := newHarness(t, "w1", true)
-	h.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
+	h.pc.Cluster.ControlPlane.Endpoint = "https://vip.example.com:16443"
 	path := h.writeKubeletKubeconfig(t, "https://10.0.0.1:6443")
 
 	if err := h.phase.Run(context.Background(), h.pc); err != nil {
@@ -872,7 +807,7 @@ func TestRunSwitchesWorkerToNewExternalEndpoint(t *testing.T) {
 // 其它 context/user 与文件权限都必须原样保留。
 func TestSwitchKubeletEndpointPreservesKubeconfigCustomizations(t *testing.T) {
 	h := newHarness(t, "w1", false)
-	h.pc.Cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com:16443"}
+	h.pc.Cluster.ControlPlane.Endpoint = "https://vip.example.com:16443"
 
 	path := h.pc.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -940,69 +875,6 @@ users:
 	}
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Errorf("kubelet.conf 权限 = %04o, want 0600", mode)
-	}
-}
-
-// TestLocalProxySwitchFollowsConfiguredPort 固定本地代理端口跟随
-// controlPlane.apiServer.port。
-func TestLocalProxySwitchFollowsConfiguredPort(t *testing.T) {
-	h := newHarness(t, "w1", false)
-	h.pc.Cluster.ControlPlane.APIServer.Port = 16443
-	path := h.writeKubeletKubeconfig(t, "https://10.0.0.1:16443")
-
-	if !h.phase.needLocalProxySwitch(h.pc) {
-		t.Fatal("直连 master 的 kubelet.conf 应需要切到本地代理")
-	}
-	if !h.phase.switchKubeletToLocalProxy(h.pc) {
-		t.Fatal("切换应报告文件发生变化")
-	}
-	loaded, err := clientcmd.LoadFromFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cl := loaded.Clusters[loaded.Contexts[loaded.CurrentContext].Cluster]
-	if cl == nil || cl.Server != "https://127.0.0.1:16443" {
-		t.Fatalf("kubelet.conf server = %v, want https://127.0.0.1:16443", cl)
-	}
-}
-
-// TestRunSwitchesLocalProxyPortBeforeWait 固定端口变更时的 repair 路径：
-// kubelet.conf 还指着旧本地代理端口时，Run 必须在等待 Ready 之前切换，
-// 否则 Node 永远不 Ready，流程卡在 wait。
-func TestRunSwitchesLocalProxyPortBeforeWait(t *testing.T) {
-	h := newHarness(t, "w1", true)
-	h.pc.Cluster.ControlPlane.APIServer.Port = 16443
-	path := h.writeKubeletKubeconfig(t, "https://127.0.0.1:6443")
-
-	if err := h.phase.Run(context.Background(), h.pc); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	loaded, err := clientcmd.LoadFromFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cl := loaded.Clusters[loaded.Contexts[loaded.CurrentContext].Cluster]
-	if cl == nil || cl.Server != "https://127.0.0.1:16443" {
-		t.Fatalf("kubelet.conf server = %v, want https://127.0.0.1:16443", cl)
-	}
-	if !h.svc.Called("restart", kubeletpkg.UnitName) {
-		t.Fatalf("切换端口后必须重启 kubelet: %v", h.svc.Calls)
-	}
-}
-
-func TestWaitLocalProxyReady(t *testing.T) {
-	h := newHarness(t, "w1", false)
-	h.phase.Health = failHealth{err: errors.New("haproxy down")}
-	h.phase.WaitKnobs = phase.WaitKnobs{
-		Timeout: 5 * time.Millisecond, Interval: time.Millisecond,
-		Sleep: func(time.Duration) {}, Clock: h.clock.Now,
-	}
-	if err := h.phase.waitLocalProxyReady(context.Background(), h.pc); err == nil {
-		t.Fatal("本地代理未就绪时应返回错误")
-	}
-	h.phase.Health = okHealth{}
-	if err := h.phase.waitLocalProxyReady(context.Background(), h.pc); err != nil {
-		t.Fatalf("本地代理就绪后应通过: %v", err)
 	}
 }
 

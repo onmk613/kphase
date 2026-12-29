@@ -14,7 +14,6 @@ func TestEmbeddedBOMImageReferences(t *testing.T) {
 		"kube-proxy":  "registry.k8s.io/kube-proxy:" + b.Components["kube-proxy"].Version,
 		"coredns":     "registry.k8s.io/coredns/coredns:" + b.Components["coredns"].Version,
 		"kube-router": "docker.io/cloudnativelabs/kube-router:" + b.Components["kube-router"].Version,
-		"haproxy":     "docker.io/library/haproxy:" + b.Components["haproxy"].Version,
 	}
 	got := map[string]string{}
 	for _, img := range b.Images() {

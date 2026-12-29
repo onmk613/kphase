@@ -3,11 +3,35 @@ package systemd
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/onmk613/kphase/internal/execx"
 	"github.com/onmk613/kphase/internal/util/output"
 )
+
+var (
+	// quotedExecArgEscaper 用于必须保留空白（避免拆成多个 argv）的带引号参数。
+	// 双引号内单引号没有特殊含义；% 与 $ 仍要写成 %% 与 $$。
+	quotedExecArgEscaper = strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "$", "$$", "%", "%%")
+	// unquotedExecArgEscaper 用于无空白参数：单引号也会被 systemd 当作 quoting
+	// 字符，因此必须与双引号、反斜杠一起转义。
+	unquotedExecArgEscaper = strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "'", "\\'", "$", "$$", "%", "%%")
+)
+
+// ExecArg 按 systemd.exec(5) 与 systemd.syntax(7) 的规则渲染 ExecStart 的一个参数。
+// 无空白参数不加外层引号，便于直接复制命令行；含空白或为空时保留双引号，
+// 否则会被 systemd 按空白拆成多个参数。两类形态都转义 "$"、"%" 与引号/反斜杠。
+func ExecArg(arg string) string {
+	if arg != "" && !strings.ContainsFunc(arg, unicode.IsSpace) {
+		if arg == ";" {
+			return `\;`
+		}
+		return unquotedExecArgEscaper.Replace(arg)
+	}
+	return `"` + quotedExecArgEscaper.Replace(arg) + `"`
+}
 
 // ServiceManager 是 kphase 托管 unit 的最小契约。
 // kubelet phase 与 reset/leave 共用这一份实现；显式注入内存实现。
@@ -51,14 +75,15 @@ func (u UnitController) reporter() output.Reporter {
 }
 
 // run 执行一条 systemctl 子命令（nil Runner 时拒绝，而不是落到本机 systemctl）。
-func (u UnitController) run(ctx context.Context, args ...string) ([]byte, error) {
+func (u UnitController) run(ctx context.Context, args ...string) error {
 	if u.Runner == nil {
-		return nil, fmt.Errorf("systemd is unavailable: no command runner configured")
+		return fmt.Errorf("systemd is unavailable: no command runner configured")
 	}
 	m := u.manager()
 	ctx, cancel := m.withTimeout(ctx)
 	defer cancel()
-	return m.runner().Run(ctx, "systemctl", args...)
+	_, err := m.runner().Run(ctx, "systemctl", args...)
+	return err
 }
 
 // DaemonReload 重新加载 unit 文件，让刚写入的 unit 生效。
@@ -101,7 +126,7 @@ func (u UnitController) Stop(ctx context.Context, unit string) error {
 		u.reporter().Infof("%s was not running; skipping stop", unit)
 		return nil
 	}
-	if _, err := u.run(ctx, "stop", unit); err != nil {
+	if err := u.run(ctx, "stop", unit); err != nil {
 		return fmt.Errorf("failed to stop %s: %w; run systemctl status %s for details", unit, err, unit)
 	}
 	u.reporter().Infof("stopped %s", unit)
@@ -124,7 +149,7 @@ func (u UnitController) Disable(ctx context.Context, unit string) error {
 			return nil
 		}
 	}
-	if _, err := u.run(ctx, "disable", unit); err != nil {
+	if err := u.run(ctx, "disable", unit); err != nil {
 		return fmt.Errorf("failed to disable %s: %w; run systemctl status %s for details", unit, err, unit)
 	}
 	u.reporter().Infof("disabled %s", unit)
@@ -140,7 +165,7 @@ func (u UnitController) Enable(ctx context.Context, unit string) error {
 	if err := u.DaemonReload(ctx); err != nil {
 		return err
 	}
-	if _, err := u.run(ctx, "enable", unit); err != nil {
+	if err := u.run(ctx, "enable", unit); err != nil {
 		return fmt.Errorf("failed to enable %s: %w; verify that the unit file was written to /etc/systemd/system, then run systemctl enable %s for details", unit, err, unit)
 	}
 	u.reporter().Infof("enabled %s (starts on boot)", unit)
@@ -153,7 +178,7 @@ func (u UnitController) Restart(ctx context.Context, unit string) error {
 		u.reporter().Infof("restarting %s (dry-run)", unit)
 		return nil
 	}
-	if _, err := u.run(ctx, "restart", unit); err != nil {
+	if err := u.run(ctx, "restart", unit); err != nil {
 		return fmt.Errorf("failed to restart %s: %w; run systemctl status %s and journalctl -u %s for details", unit, err, unit, unit)
 	}
 	u.reporter().Infof("restarted %s", unit)

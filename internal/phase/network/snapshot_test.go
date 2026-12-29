@@ -8,7 +8,6 @@ import (
 
 	"k8s.io/client-go/kubernetes/fake"
 
-	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 	networkphase "github.com/onmk613/kphase/internal/phase/network"
 	"github.com/onmk613/kphase/internal/render"
@@ -18,12 +17,12 @@ import (
 // 本机 desired 快照是**整机共享**的（install / node repair 共同维护）。
 // network phase 不能碰别的组件的文件（控制面清单、kubelet 配置等）。
 func TestRunKeepsFilesOfOtherComponents(t *testing.T) {
-	c := testPhaseContext(t, clusterDoc(clusterconfig.PluginKubeRouter), "w1")
+	c := testPhaseContext(t, clusterDoc(true), "w1")
 	client := fake.NewSimpleClientset()
 
 	foreign := []render.File{
-		{Path: c.Paths.ManifestPath(constants.ComponentEtcd), Content: []byte("etcd-pod"), Mode: 0o644,
-			Component: constants.ComponentEtcd, Kind: render.KindManifest},
+		{Path: c.Paths.KubeconfigPath(constants.ControllerManagerKubeconfigName), Content: []byte("kubeconfig"), Mode: 0o600,
+			Component: constants.ComponentControllerManager, Kind: render.KindConfig},
 		{Path: c.Paths.KubeletConfig(), Content: []byte("kubelet-config"), Mode: 0o644,
 			Component: constants.ComponentKubelet, Kind: render.KindConfig},
 	}

@@ -5,8 +5,7 @@ import (
 	"github.com/onmk613/kphase/internal/render"
 )
 
-// Kubelet systemd unit 的位置与名字（两种部署模式都一样：kubelet 始终由
-// systemd 运行，没有静态 Pod 形态）。
+// Kubelet systemd unit 的位置与名字。
 const (
 	// UnitName 是 kubelet systemd unit 的名字。
 	UnitName = constants.ComponentKubelet + ".service"

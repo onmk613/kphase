@@ -88,22 +88,17 @@ func TestFirstJoinEndpointPrefersExternal(t *testing.T) {
 	if got, want := firstJoinEndpoint(cluster), clusterconfig.DefaultHostAddress+":6443"; got != want {
 		t.Fatalf("默认集群应打印带默认端口的 master，got %q want %q", got, want)
 	}
-	cluster.ControlPlane.ExternalEndpoints = []string{"k8s.example.com:6443"}
+	cluster.ControlPlane.Endpoint = "https://k8s.example.com:6443"
 	if got := firstJoinEndpoint(cluster); got != "k8s.example.com:6443" {
-		t.Fatalf("externalEndpoints 优先，got %q", got)
+		t.Fatalf("controlPlane.endpoint 优先，got %q", got)
 	}
 	// LB 端口可以不是 6443；endpoint 里的端口必须原样带进 join 命令。
-	cluster.ControlPlane.ExternalEndpoints = []string{"https://vip.example.com:16443"}
+	cluster.ControlPlane.Endpoint = "https://vip.example.com:16443"
 	if got := firstJoinEndpoint(cluster); got != "vip.example.com:16443" {
-		t.Fatalf("externalEndpoints 的端口必须保留，got %q", got)
-	}
-	// 缺端口时补齐 6443，避免命令看起来像在用别的端口。
-	cluster.ControlPlane.ExternalEndpoints = []string{"vip.example.com"}
-	if got := firstJoinEndpoint(cluster); got != "vip.example.com:6443" {
-		t.Fatalf("缺端口应按 6443 补齐，got %q", got)
+		t.Fatalf("controlPlane.endpoint 的端口必须保留，got %q", got)
 	}
 	// 配置了自定义 apiserver 端口后，兜底 master 地址也要带这个端口。
-	cluster.ControlPlane.ExternalEndpoints = nil
+	cluster.ControlPlane.Endpoint = ""
 	cluster.ControlPlane.APIServer.Port = 16443
 	if got, want := firstJoinEndpoint(cluster), clusterconfig.DefaultHostAddress+":16443"; got != want {
 		t.Fatalf("自定义端口未进入 join 命令，got %q want %q", got, want)

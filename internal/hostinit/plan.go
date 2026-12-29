@@ -267,29 +267,33 @@ func section32Dirs(cfg *clusterconfig.Cluster, host *clusterconfig.Host) map[str
 		kubeletDir = dir
 	}
 	dirs := map[string]fs.FileMode{
-		constants.KubernetesDir:       0o755,
-		constants.PKIDir:              0o700,
-		constants.ManifestsDir:        0o755,
-		constants.TmpDir:              0o755,
-		constants.EncryptionConfigDir: 0o700,
-		constants.AuditDir:            0o755,
-		constants.KphaseDir:           0o755,
-		constants.DesiredDir:          0o755,
-		constants.StateDir:            0o755,
-		constants.ArtifactsDir:        0o755,
-		constants.BackupDir:           0o755,
+		constants.KubernetesDir: 0o755,
+		constants.PKIDir:        0o700,
+		constants.KphaseDir:     0o755,
+		constants.DesiredDir:    0o755,
+		constants.StateDir:      0o755,
+		constants.ArtifactsDir:  0o755,
+		constants.BackupDir:     0o755,
 	}
 	// kubelet、容器运行时与 CNI 只属于会注册 Node 的 worker（含 master+worker）。
+	// kubelet 的 staticPodPath 目录只对安装 kubelet 的节点创建。
 	// 纯控制面 master 不运行这些组件，不能提前留下空的 kubelet/containerd/CNI
-	// 数据目录，否则会被误认为本机参与工作负载或已安装运行时。
+	// 数据目录或 manifests，否则会被误认为本机参与工作负载或已安装运行时。
 	if host.IsWorker() {
 		dirs[kubeletDir] = 0o755
 		dirs[constants.CNIConfigDir] = 0o755
 		dirs[constants.CNIBinDir] = 0o755
 		dirs[constants.CNIDataDir] = 0o755
+		dirs[constants.ManifestsDir] = 0o755
 		if root := strings.TrimSpace(cfg.Node.Runtime.Containerd.Root); root != "" {
 			dirs[root] = 0o755
 		}
+	}
+	// 审计策略与静态加密配置属于 apiserver，只由控制面 phase 使用。
+	// 纯 worker 不运行控制面，不能提前创建这两个 master 目录。
+	if host.IsMaster() {
+		dirs[constants.EncryptionConfigDir] = 0o700
+		dirs[constants.AuditDir] = 0o755
 	}
 	// etcd 的 PKI 与数据目录只属于真正运行本地 etcd 的 master。纯 worker 与
 	// external etcd 都不该出现空的 /etc/kubernetes/pki/etcd——空目录会让人
