@@ -38,16 +38,25 @@ jobs:
             exit 1
           fi
 
-      - name: Build release binaries
-        run: make release
+      - name: Download CI-built binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: kphase-linux-binaries
+          path: bin
+
+      - name: Assemble release artifacts
+        run: |
+          set -euo pipefail
+          chmod 0755 bin/kphase-linux-amd64 bin/kphase-linux-arm64
+          make stage-release
 
       - name: Smoke test
         run: |
           set -euo pipefail
-          ./bin/kphase-linux-amd64 version | grep -q '^Commit '
-          ./bin/kphase-linux-amd64 version | grep -q '^Built '
-          go version -m bin/kphase-linux-amd64 | grep -q 'GOARCH=amd64'
-          go version -m bin/kphase-linux-arm64 | grep -q 'GOARCH=arm64'
+          ./dist/release/kphase-linux-amd64 version | grep -q '^Commit '
+          ./dist/release/kphase-linux-amd64 version | grep -q '^Built '
+          go version -m dist/release/kphase-linux-amd64 | grep -q 'GOARCH=amd64'
+          go version -m dist/release/kphase-linux-arm64 | grep -q 'GOARCH=arm64'
           cat dist/release/SHA256SUMS
           (cd dist/release && sha256sum --check SHA256SUMS)
 
@@ -59,8 +68,8 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           assets=(dist/release/kphase-linux-amd64 dist/release/kphase-linux-arm64 dist/release/SHA256SUMS)
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${assets[@]}" --clobber
-          else
-            gh release create "$tag" "${assets[@]}" \
-              --verify-tag --title "$tag" --generate-notes
+            echo "::error::release $tag already exists; refusing to overwrite published assets. Delete the release manually before publishing it again."
+            exit 1
           fi
+          gh release create "$tag" "${assets[@]}" \
+            --verify-tag --title "$tag" --generate-notes

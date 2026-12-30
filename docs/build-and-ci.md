@@ -9,7 +9,8 @@
 make help            # 列出可用目标
 make build           # bin/kphase（当前平台）+ bin/kphase-linux-{amd64,arm64}
 make build-linux     # 只交叉编译 linux/amd64 与 linux/arm64
-make release         # 复制发布二进制到 dist/release/
+make release         # 重新编译 linux 二进制并生成 dist/release/
+make stage-release   # 仅用 bin/kphase-linux-* 生成 dist/release/（不重新编译）
 make clean           # 删除 bin/ 与 dist/
 ```
 
@@ -20,8 +21,9 @@ make clean           # 删除 bin/ 与 dist/
 make build COMMIT=abc1234 DATE=2026-12-17T00:00:00Z
 ```
 
-`make release` 先执行 `make build-linux`，然后把编译好的 Linux 二进制复制到
-`dist/release/`，并生成校验和：
+`make release` 先执行 `make build-linux`，再调用 `make stage-release`，把编译好的
+Linux 二进制复制到 `dist/release/` 并生成校验和。`make stage-release` 本身不编译，
+只使用 `bin/kphase-linux-{amd64,arm64}` 中已有的文件。发布产物包括：
 
 - `dist/release/kphase-linux-amd64`
 - `dist/release/kphase-linux-arm64`
@@ -77,9 +79,12 @@ make ci              # CI 的本地等价检查：fmt-check vet lint test test-r
 ### 发布（`release.yml`）
 
 只在推送 `v*` 标签时触发：先调用 `ci.yml` 跑完全部检查，再核对
-`GITHUB_REF_NAME` 与 `internal/bom/bom.yaml` 的 `release` 字段一致，执行
-`make release`，校验 `SHA256SUMS`，最后用内置 `GITHUB_TOKEN` 创建 GitHub
-Release 并上传两个 Linux 二进制和校验和。已存在同名 Release 时会覆盖上传其中的资源。
+`GITHUB_REF_NAME` 与 `internal/bom/bom.yaml` 的 `release` 字段一致；随后下载 CI
+build job 上传的 `kphase-linux-binaries` artifact，执行 `make stage-release`
+（不重新编译），校验 `SHA256SUMS`，最后用内置 `GITHUB_TOKEN` 创建 GitHub Release
+并上传两个 Linux 二进制和校验和。发布的就是 CI 本次构建并验证的同一份二进制。
+已存在同名 Release 时工作流直接失败，不覆盖已发布资产；如需重新发布，应先人工删除旧
+Release，再重新运行工作流（会重新执行 CI 并重新生成待发布二进制）。
 
 发布流程：
 

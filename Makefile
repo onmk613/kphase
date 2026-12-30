@@ -15,7 +15,7 @@ RELEASE_LDFLAGS := $(LDFLAGS) -s -w
 PLATFORMS := linux/amd64 linux/arm64
 
 .DEFAULT_GOAL := build
-.PHONY: help build build-local build-linux release fmt fmt-check vet lint test test-race check-json ci clean
+.PHONY: help build build-local build-linux release stage-release fmt fmt-check vet lint test test-race check-json ci clean
 
 help: ## 显示可用目标
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -36,11 +36,19 @@ build-linux: ## 交叉编译 linux/amd64 与 linux/arm64
 			-ldflags "$(RELEASE_LDFLAGS)" -o "$(BIN_DIR)/$(BINARY)-linux-$$arch" ./cmd/kphase; \
 	done
 
-release: build-linux ## 复制 linux 二进制到 dist/release/ 并生成 SHA256SUMS
+release: build-linux ## 重新编译 linux 二进制并复制到 dist/release/ 后生成 SHA256SUMS
+	@$(MAKE) --no-print-directory stage-release
+
+stage-release: ## 用 bin/ 中已构建的 linux 二进制生成 dist/release/（不重新编译）
 	@set -euo pipefail; rm -rf "$(RELEASE_DIR)"; mkdir -p "$(RELEASE_DIR)"; \
 	for platform in $(PLATFORMS); do \
 		arch="$${platform#*/}"; \
-		cp "$(BIN_DIR)/$(BINARY)-linux-$$arch" "$(RELEASE_DIR)/$(BINARY)-linux-$$arch"; \
+		src="$(BIN_DIR)/$(BINARY)-linux-$$arch"; \
+		if [ ! -f "$$src" ]; then \
+			echo "missing build artifact $$src; run 'make build-linux' first" >&2; \
+			exit 1; \
+		fi; \
+		cp "$$src" "$(RELEASE_DIR)/$(BINARY)-linux-$$arch"; \
 	done; \
 	cd "$(RELEASE_DIR)"; \
 	if command -v sha256sum >/dev/null 2>&1; then sha256sum $(BINARY)-linux-* > SHA256SUMS; \
