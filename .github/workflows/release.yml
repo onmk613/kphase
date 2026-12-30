@@ -44,7 +44,10 @@ jobs:
       - name: Smoke test
         run: |
           set -euo pipefail
-          ./bin/kphase version | grep -q '^Commit '
+          ./bin/kphase-linux-amd64 version | grep -q '^Commit '
+          ./bin/kphase-linux-amd64 version | grep -q '^Built '
+          go version -m bin/kphase-linux-amd64 | grep -q 'GOARCH=amd64'
+          go version -m bin/kphase-linux-arm64 | grep -q 'GOARCH=arm64'
           cat dist/release/SHA256SUMS
           (cd dist/release && sha256sum --check SHA256SUMS)
 
