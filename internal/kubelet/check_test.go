@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/kubelet/kubeletfake"
@@ -17,7 +18,7 @@ import (
 type checkFixture struct {
 	paths    constants.Paths
 	spec     *render.Spec
-	inst     *BinaryInstaller
+	inst     *bininstall.ComponentInstaller
 	svc      *kubeletfake.MemoryServiceManager
 	node     *kubeletfake.FakeNodeClient
 	noClient bool
@@ -40,8 +41,14 @@ func newCheckFixture(t *testing.T) *checkFixture {
 		}
 	}
 	release := bom.MustLoad().Release
-	artifactFixture(t, rc.Paths, release, "bin/k8s/kubelet", "kubelet-bin")
-	inst := &BinaryInstaller{Paths: rc.Paths, Release: release, BOM: bom.MustLoad()}
+	src := filepath.Join(rc.Paths.ArtifactDir(release), "bin", "k8s", "kubelet")
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("kubelet-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inst := &bininstall.ComponentInstaller{Paths: rc.Paths, Release: release, BOM: bom.MustLoad()}
 	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err != nil {
 		t.Fatalf("Install: %v", err)
 	}

@@ -1,11 +1,7 @@
 package kubelet
 
 import (
-	"context"
-	"errors"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -85,29 +81,5 @@ func TestRenderedKubeletConfigIsParseable(t *testing.T) {
 	}
 	if cfg.HealthPort != constants.KubeletHealthzPort {
 		t.Fatalf("kubelet healthz 端口 = %d, want %d", cfg.HealthPort, constants.KubeletHealthzPort)
-	}
-}
-
-func TestInstallFailsClearlyWhenArtifactMissing(t *testing.T) {
-	root := t.TempDir()
-	paths := constants.Paths{Root: root}
-	inst := &BinaryInstaller{
-		Paths:   paths,
-		Release: bom.MustLoad().Release,
-	}
-	if _, err := os.Stat(paths.ArtifactDir(inst.Release)); err == nil {
-		t.Fatal("前置条件：物料目录不应存在")
-	}
-	_, _, err := inst.Install(context.Background(), constants.ComponentKubelet)
-	if err == nil {
-		t.Fatal("物料缺失时必须报错")
-	}
-	for _, want := range []string{"kubelet", "bundle load", inst.Release} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("错误信息 %q 缺少 %q（必须告诉操作员怎么做）", err.Error(), want)
-		}
-	}
-	if !errors.Is(err, os.ErrNotExist) && !strings.Contains(err.Error(), filepath.Join("artifacts", inst.Release)) {
-		t.Errorf("错误信息应包含期望路径: %v", err)
 	}
 }

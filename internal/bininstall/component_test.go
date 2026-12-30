@@ -1,7 +1,8 @@
-package kubelet
+package bininstall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +69,7 @@ func TestInstallCopiesBinaryDirectlyAndIsIdempotent(t *testing.T) {
 	paths := constants.Paths{Root: root}
 	release := bom.MustLoad().Release
 	artifactFixture(t, paths, release, "bin/k8s/kubelet", "kubelet-binary-1.31.4")
-	inst := &BinaryInstaller{Paths: paths, Release: release, BOM: bom.MustLoad()}
+	inst := &ComponentInstaller{Paths: paths, Release: release, BOM: bom.MustLoad()}
 
 	dir, changed, err := inst.Install(context.Background(), constants.ComponentKubelet)
 	if err != nil {
@@ -134,41 +135,41 @@ func TestInstallSelectsSource(t *testing.T) {
 	release := bom.MustLoad().Release
 	cases := []struct {
 		name       string
-		setup      func(t *testing.T, paths constants.Paths) *BinaryInstaller
+		setup      func(t *testing.T, paths constants.Paths) *ComponentInstaller
 		wantErr    []string
 		wantSource string
 	}{
 		{
 			name: "BOM 回退路径",
-			setup: func(t *testing.T, paths constants.Paths) *BinaryInstaller {
+			setup: func(t *testing.T, paths constants.Paths) *ComponentInstaller {
 				artifactFixture(t, paths, release, "bin/k8s/kubelet", "bin-bom")
-				return &BinaryInstaller{Paths: paths, Release: release}
+				return &ComponentInstaller{Paths: paths, Release: release}
 			},
 			wantSource: "bin/k8s/kubelet",
 		},
 		{
 			name: "meta 记录的类别优先",
-			setup: func(t *testing.T, paths constants.Paths) *BinaryInstaller {
+			setup: func(t *testing.T, paths constants.Paths) *ComponentInstaller {
 				// 物料实际放在 bin/custom/ 下；BOM 声明的类别是 k8s。
 				artifactFixture(t, paths, release, "bin/custom/kubelet", "bin-manifest")
 				metaFixture(t, paths, release, "bin/custom/kubelet", constants.ComponentKubelet, "custom", "bin-manifest")
-				return &BinaryInstaller{Paths: paths, Release: release}
+				return &ComponentInstaller{Paths: paths, Release: release}
 			},
 			wantSource: "bin/custom/kubelet",
 		},
 		{
 			name: "manifest 哈希不一致",
-			setup: func(t *testing.T, paths constants.Paths) *BinaryInstaller {
+			setup: func(t *testing.T, paths constants.Paths) *ComponentInstaller {
 				artifactFixture(t, paths, release, "bin/k8s/kubelet", "tampered")
 				metaFixture(t, paths, release, "bin/k8s/kubelet", constants.ComponentKubelet, "k8s", "original")
-				return &BinaryInstaller{Paths: paths, Release: release}
+				return &ComponentInstaller{Paths: paths, Release: release}
 			},
 			wantErr: []string{"manifest", "Re-import"},
 		},
 		{
 			name: "物料完全缺失",
-			setup: func(_ *testing.T, paths constants.Paths) *BinaryInstaller {
-				return &BinaryInstaller{Paths: paths, Release: release}
+			setup: func(_ *testing.T, paths constants.Paths) *ComponentInstaller {
+				return &ComponentInstaller{Paths: paths, Release: release}
 			},
 			wantErr: []string{"bundle load", "bin/k8s/kubelet"},
 		},
@@ -212,7 +213,7 @@ func TestInstallFromManifestWithoutComponentUsesBasename(t *testing.T) {
 	release := bom.MustLoad().Release
 	artifactFixture(t, paths, release, "bin/k8s/kubelet", "no-component")
 	metaFixture(t, paths, release, "bin/k8s/kubelet", "", "k8s", "no-component")
-	inst := &BinaryInstaller{Paths: paths, Release: release}
+	inst := &ComponentInstaller{Paths: paths, Release: release}
 	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
@@ -225,7 +226,7 @@ func TestVerifyDetectsDrift(t *testing.T) {
 	paths := constants.Paths{Root: t.TempDir()}
 	release := bom.MustLoad().Release
 	artifactFixture(t, paths, release, "bin/k8s/kubelet", "expected")
-	inst := &BinaryInstaller{Paths: paths, Release: release}
+	inst := &ComponentInstaller{Paths: paths, Release: release}
 	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err != nil {
 		t.Fatal(err)
 	}
@@ -258,15 +259,15 @@ func TestVerifyDetectsDrift(t *testing.T) {
 	}
 }
 
-func TestInstallRejectsUnknownComponentAndBadRelease(t *testing.T) {
+func TestInstallRejectsUnknownComponentAndMissingMaterialIdentity(t *testing.T) {
 	paths := constants.Paths{Root: t.TempDir()}
-	inst := &BinaryInstaller{Paths: paths, Release: bom.MustLoad().Release}
+	inst := &ComponentInstaller{Paths: paths, Release: bom.MustLoad().Release}
 	if _, _, err := inst.Install(context.Background(), "not-a-component"); err == nil {
 		t.Fatal("未知组件必须报错")
 	}
-	noRelease := &BinaryInstaller{Paths: paths}
-	if _, _, err := noRelease.Install(context.Background(), constants.ComponentKubelet); err == nil || !strings.Contains(err.Error(), "Release") {
-		t.Fatalf("release 为空时必须报错并说明原因: %v", err)
+	noRelease := &ComponentInstaller{Paths: paths}
+	if _, _, err := noRelease.Install(context.Background(), constants.ComponentKubelet); err == nil || !strings.Contains(err.Error(), "MaterialKey") || !strings.Contains(err.Error(), "Release") {
+		t.Fatalf("物料身份为空时必须报错并说明 MaterialKey/Release: %v", err)
 	}
 }
 
@@ -277,7 +278,7 @@ func TestInstalledBinarySurvivesArtifactRemoval(t *testing.T) {
 	paths := constants.Paths{Root: t.TempDir()}
 	release := bom.MustLoad().Release
 	artifactFixture(t, paths, release, "bin/k8s/kubelet", "kubelet-binary")
-	inst := &BinaryInstaller{Paths: paths, Release: release}
+	inst := &ComponentInstaller{Paths: paths, Release: release}
 	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +311,7 @@ func TestInstallReplacesSymlink(t *testing.T) {
 	if err := os.Symlink(src, target); err != nil {
 		t.Fatal(err)
 	}
-	inst := &BinaryInstaller{Paths: paths, Release: release}
+	inst := &ComponentInstaller{Paths: paths, Release: release}
 	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +336,7 @@ func TestInstallRejectsCorruptMeta(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(paths.ArtifactDir(release), artifact.MetaName), []byte("{not-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	inst := &BinaryInstaller{Paths: paths, Release: release}
+	inst := &ComponentInstaller{Paths: paths, Release: release}
 	if _, _, err := inst.Install(context.Background(), constants.ComponentKubelet); err == nil {
 		t.Fatal("损坏的 meta 必须 fail-closed")
 	} else if !strings.Contains(err.Error(), "manifest") || !strings.Contains(err.Error(), "Re-import") {
@@ -343,5 +344,62 @@ func TestInstallRejectsCorruptMeta(t *testing.T) {
 	}
 	if ok, err := inst.Verify(context.Background(), constants.ComponentKubelet); ok || err != nil {
 		t.Fatalf("损坏的 meta 时 Verify = %v, %v, want false, nil", ok, err)
+	}
+}
+
+// TestInstallFailsClearlyWhenArtifactMissing 固定物料缺失时的错误必须告诉操作员
+// 缺的是哪个组件、期望目录在哪、该执行什么命令。
+func TestInstallFailsClearlyWhenArtifactMissing(t *testing.T) {
+	root := t.TempDir()
+	paths := constants.Paths{Root: root}
+	inst := &ComponentInstaller{
+		Paths:   paths,
+		Release: bom.MustLoad().Release,
+	}
+	if _, err := os.Stat(paths.ArtifactDir(inst.Release)); err == nil {
+		t.Fatal("前置条件：物料目录不应存在")
+	}
+	_, _, err := inst.Install(context.Background(), constants.ComponentKubelet)
+	if err == nil {
+		t.Fatal("物料缺失时必须报错")
+	}
+	for _, want := range []string{"kubelet", "bundle load", inst.Release} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("错误信息 %q 缺少 %q（必须告诉操作员怎么做）", err.Error(), want)
+		}
+	}
+	if !errors.Is(err, os.ErrNotExist) && !strings.Contains(err.Error(), filepath.Join("artifacts", inst.Release)) {
+		t.Errorf("错误信息应包含期望路径: %v", err)
+	}
+}
+
+// TestComponentInstallUsesMaterialKeyWithoutRelease 固定“物料身份与 kphase release
+// 分离”之后的契约：调用方可以只给 MaterialKey（生产 phase 正是这样做的），
+// 不得因为没有 Release 而失败。
+func TestComponentInstallUsesMaterialKeyWithoutRelease(t *testing.T) {
+	paths := constants.Paths{Root: t.TempDir()}
+	materialKey := "v1.31.4-kp.1"
+	artifactFixture(t, paths, materialKey, "bin/k8s/kubelet", "kubelet-binary")
+
+	// 直接构造：只有 MaterialKey，没有 Release。
+	inst := &ComponentInstaller{Paths: paths, MaterialKey: materialKey, BOM: bom.MustLoad()}
+	_, changed, err := inst.Install(context.Background(), constants.ComponentKubelet)
+	if err != nil {
+		t.Fatalf("只设置 MaterialKey 时 Install 必须成功: %v", err)
+	}
+	if !changed {
+		t.Fatal("首次安装必须报告 changed=true")
+	}
+	if ok, err := inst.Verify(context.Background(), constants.ComponentKubelet); err != nil || !ok {
+		t.Fatalf("Verify = %v, %v, want true", ok, err)
+	}
+
+	// 便捷函数同样只接收 materialKey（生产 phase 的调用形态）。
+	changed, err = InstallComponent(context.Background(), paths, materialKey, bom.MustLoad(), nil, constants.ComponentKubelet)
+	if err != nil {
+		t.Fatalf("InstallComponent 只设置 MaterialKey 时必须成功: %v", err)
+	}
+	if changed {
+		t.Fatal("内容未变时 InstallComponent 必须报告 changed=false")
 	}
 }

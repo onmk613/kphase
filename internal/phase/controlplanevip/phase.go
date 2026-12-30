@@ -6,10 +6,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/controlplane"
 	"github.com/onmk613/kphase/internal/execx"
-	kubeletpkg "github.com/onmk613/kphase/internal/kubelet"
 	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/systemd"
@@ -408,7 +408,7 @@ func (p *Phase) installer(c *phase.Context) binaryInstaller {
 	if p.Installer != nil {
 		return p.Installer
 	}
-	return &kubeletpkg.BinaryInstaller{
+	return &bininstall.ComponentInstaller{
 		Paths:       c.Paths,
 		MaterialKey: c.Material(),
 		BOM:         c.BOM,

@@ -11,6 +11,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/controlplane"
 	"github.com/onmk613/kphase/internal/execx"
@@ -43,7 +44,7 @@ type Phase struct {
 	// 实现。
 	NodeClient kubeletpkg.NodeClient
 	// Installer 安装 kubelet 二进制；为 nil 时使用默认安装器。
-	Installer *kubeletpkg.BinaryInstaller
+	Installer *bininstall.ComponentInstaller
 	// WaitKnobs 统一等待循环的超时/间隔/睡眠/时钟注入（见 phase.WaitKnobs）。
 	phase.WaitKnobs
 	// Health 探测 kubelet 健康端点，用于诊断。
@@ -668,11 +669,11 @@ func (p *Phase) takeApplied() []render.AppliedChange {
 }
 
 // installer 返回本 phase 的二进制安装器。
-func (p *Phase) installer(c *phase.Context) *kubeletpkg.BinaryInstaller {
+func (p *Phase) installer(c *phase.Context) *bininstall.ComponentInstaller {
 	if p.Installer != nil {
 		return p.Installer
 	}
-	return &kubeletpkg.BinaryInstaller{
+	return &bininstall.ComponentInstaller{
 		Paths:       c.Paths,
 		MaterialKey: c.Material(),
 		BOM:         c.BOM,

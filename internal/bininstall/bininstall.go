@@ -1,7 +1,12 @@
-// Package bininstall 是从离线物料安装宿主二进制的共享核心：定位并校验
-// 来源、按“内容 + 0755 权限”判断目标是否已就绪、需要时流式原子复制。
-// kubelet.BinaryInstaller 与 runtime 的 containerd/CNI 安装都走这一份实现，
-// 不再各自维护哈希、权限与复制逻辑；本包不依赖任何具体调用方。
+// Package bininstall 负责把离线物料中的宿主二进制安装到运行目录，分为两层：
+//
+//   - Locate / Matches / Install：单个二进制的底层原语，只依赖 artifact 与
+//     文件系统，供 runtime 的 containerd/CNI 等其他安装布局直接复用；
+//   - ComponentInstaller / InstallComponent：按 BOM 组件解析物料目录与二进制
+//     清单，批量安装到 Paths.LocalBin()，供 kubelet / etcd / control-plane /
+//     kube-vip 等 phase 使用。
+//
+// 本包不依赖任何具体调用方，也不依赖 phase / install / cli。
 package bininstall
 
 import (

@@ -1,4 +1,4 @@
-package kubelet
+package execx
 
 import (
 	"context"
@@ -7,11 +7,13 @@ import (
 	"testing"
 )
 
-func TestExecRunnerIsUnsupportedOffLinux(t *testing.T) {
+// TestDefaultRunnerRejectsHostCommandsOffLinux 固定 execx 的平台契约：非 Linux
+// 开发/测试主机上，生产执行器绝不真的去跑 systemctl 之类的宿主命令。
+func TestDefaultRunnerRejectsHostCommandsOffLinux(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		t.Skip("linux 上执行的是真实实现")
 	}
-	_, err := NewExecRunner().Run(context.Background(), "systemctl", "is-active", UnitName)
+	_, err := Default().Run(context.Background(), "systemctl", "is-active", "kubelet")
 	if err == nil {
 		t.Fatal("非 linux 平台必须明确报错")
 	}

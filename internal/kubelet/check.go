@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/systemd"
@@ -24,7 +25,7 @@ type CheckOptions struct {
 	// Node 是要查询的节点名。
 	Node string
 	// Installer 校验已安装的二进制；nil 表示跳过该项检查。
-	Installer *BinaryInstaller
+	Installer *bininstall.ComponentInstaller
 	// ServiceManager 校验 unit 状态；spec 包含 unit 时必填。
 	ServiceManager systemd.ServiceManager
 	// NodeClient 校验 Node Ready；nil 视为“无法校验”，此时检查报告“未完成”

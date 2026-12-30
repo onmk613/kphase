@@ -54,6 +54,7 @@ worker 可以在 `cluster.hosts` 中省略自己，join 时用 `--name/--address
 
 ## 文档
 
+- [架构与包边界](docs/architecture.md)
 - [快速开始](docs/getting-started.md)
 - [cluster.yaml 配置参考](docs/cluster-config.md)
 - [kubelet 调优（configPatch / extraArgs）](docs/kubelet-config.md)

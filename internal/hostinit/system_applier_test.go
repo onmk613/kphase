@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-func TestApplyRealApplierWritesFiles(t *testing.T) {
+func TestSystemApplierWritesFiles(t *testing.T) {
 	// 真实 Applier 的文件部分在 darwin 上也可用：确认 WriteFile/ReadFile 往返。
 	root := t.TempDir()
-	a := NewApplier()
+	a := NewSystemApplier()
 	path := filepath.Join(root, "nested", "file.conf")
 	if err := a.WriteFile(context.Background(), path, []byte("hello"), 0o644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
@@ -35,7 +35,7 @@ func TestApplyRealApplierWritesFiles(t *testing.T) {
 // TestRunCommandHonorsContextDeadline 固定 RunCommand 不再叠加自己的超时：
 // hook 的超时由 hostinit.runHook 通过 ctx 传入，ctx 结束即返回。
 func TestRunCommandHonorsContextDeadline(t *testing.T) {
-	a := NewApplier()
+	a := NewSystemApplier()
 	a.Runner = blockingRunner{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
@@ -56,7 +56,7 @@ func TestMakeDirConvergesPermissions(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	a := NewApplier()
+	a := NewSystemApplier()
 	if err := a.MakeDir(context.Background(), dir, 0o700); err != nil {
 		t.Fatalf("MakeDir: %v", err)
 	}
@@ -71,4 +71,12 @@ func TestMakeDirConvergesPermissions(t *testing.T) {
 	if err != nil || mode != 0o700 {
 		t.Fatalf("FileMode = %o, %v", mode, err)
 	}
+}
+
+// blockingRunner 一直阻塞到 ctx 结束，用于验证命令遵守传入的 deadline。
+type blockingRunner struct{}
+
+func (blockingRunner) Run(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }

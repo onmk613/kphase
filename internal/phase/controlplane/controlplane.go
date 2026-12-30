@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 
 	"github.com/onmk613/kphase/internal/artifact"
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/controlplane"
 	"github.com/onmk613/kphase/internal/encryption"
-	kubeletpkg "github.com/onmk613/kphase/internal/kubelet"
 	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/fsutil"
@@ -149,7 +149,7 @@ func (p *Phase) installedBinariesMatch(ctx context.Context, c *phase.Context) bo
 	if meta == nil {
 		return true
 	}
-	inst := &kubeletpkg.BinaryInstaller{Paths: c.Paths, MaterialKey: c.Material(), BOM: c.BOM}
+	inst := &bininstall.ComponentInstaller{Paths: c.Paths, MaterialKey: c.Material(), BOM: c.BOM}
 	for _, component := range p.components(c) {
 		ok, err := inst.Verify(ctx, string(component))
 		if err != nil || !ok {
@@ -292,7 +292,7 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, runner controlplane.R
 
 // installBinary 安装一个宿主二进制，报告是否有文件被真的替换。
 func (p *Phase) installBinary(ctx context.Context, c *phase.Context, component string) (bool, error) {
-	changed, err := kubeletpkg.InstallComponentChanged(ctx, c.Paths, c.Material(), c.BOM,
+	changed, err := bininstall.InstallComponent(ctx, c.Paths, c.Material(), c.BOM,
 		func(format string, args ...any) { c.Reporter().Infof(format, args...) }, component)
 	if err != nil {
 		return false, fmt.Errorf("failed to install %s binary: %w", component, err)

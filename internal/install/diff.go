@@ -10,7 +10,6 @@ import (
 	etcdapi "github.com/onmk613/kphase/internal/etcd"
 	"github.com/onmk613/kphase/internal/hostinit"
 	"github.com/onmk613/kphase/internal/phase"
-	hostinitphase "github.com/onmk613/kphase/internal/phase/hostinit"
 	renderpkg "github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/output"
 )
@@ -81,7 +80,7 @@ func verifyHostBaseline(ctx context.Context, opts *Options, plan *Plan, report o
 	if err != nil {
 		return 0
 	}
-	applier := hostinitphase.NewApplier()
+	applier := hostinit.NewSystemApplier()
 	// 带 journal 校验：hook/module 步骤只有在有"已执行"凭据时才可能通过，
 	// 否则 --diff 会把它们一律当作已收敛。
 	journal, _ := hostinit.Load(opts.Paths.HostInitRecord())

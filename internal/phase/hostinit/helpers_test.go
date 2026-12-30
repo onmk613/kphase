@@ -135,10 +135,3 @@ func stepPaths(st hostinit.Step) []string {
 		return nil
 	}
 }
-
-type blockingRunner struct{}
-
-func (blockingRunner) Run(ctx context.Context, _ string, _ ...string) ([]byte, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
-}

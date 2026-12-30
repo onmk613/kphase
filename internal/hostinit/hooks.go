@@ -53,12 +53,12 @@ func runHook(ctx context.Context, ap Applier, command string) error {
 
 // RunHooks 用 `sh -c` 依次执行用户钩子（postRuntime / postInstall），空条目被忽略。
 // 与计划里的 HookPayload 步骤走同一条执行路径（runHook）；它使用包内自带的
-// HookApplier，因此不需要 phase/hostinit 的真实 Applier。
+// HookApplier，因此不需要 SystemApplier。
 func RunHooks(ctx context.Context, hooks []string, report func(string, ...any)) error {
 	return RunHooksWith(ctx, hooks, NewHookApplier(), report)
 }
 
-// RunHooksWith 用给定 Applier 执行钩子（显式注入或复用 phase/hostinit.Applier）。
+// RunHooksWith 用给定 Applier 执行钩子（显式注入或复用 SystemApplier）。
 func RunHooksWith(ctx context.Context, hooks []string, ap Applier, report func(string, ...any)) error {
 	if ap == nil {
 		return errors.New("hostinit: Applier is nil")
@@ -82,7 +82,7 @@ func RunHooksWith(ctx context.Context, hooks []string, ap Applier, report func(s
 }
 
 // HookApplier 是 hostinit 包自带的 Applier：只会执行命令（RunCommand），
-// 文件/sysctl/模块动作返回 ErrUnsupported。供没有 phase/hostinit.Applier
+// 文件/sysctl/模块动作返回 ErrUnsupported。供没有 SystemApplier
 // 的调用方（postRuntime/postInstall 钩子）使用，保证钩子只有一套执行语义。
 type HookApplier struct {
 	// Runner 执行命令；nil 时用进程组运行器（超时结束整棵进程树）。

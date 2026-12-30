@@ -19,6 +19,7 @@ import (
 
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/bom"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
@@ -95,7 +96,7 @@ type harness struct {
 	spec   *render.Spec
 	svc    *kubeletfake.MemoryServiceManager
 	node   *kubeletfake.FakeNodeClient
-	inst   *kubeletpkg.BinaryInstaller
+	inst   *bininstall.ComponentInstaller
 	clock  *fakeClock
 	report *testReporter
 	host   *clusterconfig.Host
@@ -145,7 +146,7 @@ func newHarness(t *testing.T, node string, withArtifact bool) *harness {
 			t.Fatal(err)
 		}
 	}
-	inst := &kubeletpkg.BinaryInstaller{Paths: paths, Release: b.Release, BOM: b}
+	inst := &bininstall.ComponentInstaller{Paths: paths, Release: b.Release, BOM: b}
 	svc := kubeletfake.NewMemoryServiceManager()
 	nc := &kubeletfake.FakeNodeClient{Ready: map[string]bool{node: true}}
 	clock := newFakeClock()

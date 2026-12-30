@@ -14,8 +14,8 @@ import (
 	"github.com/onmk613/kphase/internal/cli/utils"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
+	"github.com/onmk613/kphase/internal/execx"
 	"github.com/onmk613/kphase/internal/identity"
-	"github.com/onmk613/kphase/internal/kubelet"
 	"github.com/onmk613/kphase/internal/pki"
 )
 
@@ -79,7 +79,7 @@ func certRenewOptions(opts *options.GlobalOptions, certIDs []string, all bool, v
 func newComponentRestarter(apiServerPort int) certrenew.Restarter {
 	return &componentRestarter{
 		apiServerPort: apiServerPort,
-		systemctl:     kubelet.NewExecRunner(),
+		systemctl:     execx.Default(),
 	}
 }
 

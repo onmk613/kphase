@@ -10,14 +10,13 @@ import (
 
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/execx"
-	"github.com/onmk613/kphase/internal/hostinit"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
 
-// Applier 是真实的主机应用器：文件、sysctl、内核模块、目录与命令。
+// SystemApplier 是生产环境的主机应用器：文件、sysctl、内核模块、目录与命令。
 // 它只做"动作"，不判断"该不该做"——那是 Plan 和 phase 的职责。
 // 所有命令都通过 execx.Runner，可以替换为内存实现。
-type Applier struct {
+type SystemApplier struct {
 	// Runner 运行 systemctl / modprobe / sysctl。
 	Runner execx.Runner
 	// Timeout 限制普通主机命令（modprobe/systemctl 等）的执行时间。
@@ -26,15 +25,15 @@ type Applier struct {
 	Report func(format string, args ...any)
 }
 
-// NewApplier 返回生产环境使用的 applier。
-func NewApplier() *Applier {
-	return &Applier{
+// NewSystemApplier 返回生产环境使用的 applier。
+func NewSystemApplier() *SystemApplier {
+	return &SystemApplier{
 		Runner:  execx.Default(),
 		Timeout: 60 * time.Second,
 	}
 }
 
-func (a *Applier) runner() execx.Runner {
+func (a *SystemApplier) runner() execx.Runner {
 	if a.Runner == nil {
 		return execx.Default()
 	}
@@ -42,26 +41,26 @@ func (a *Applier) runner() execx.Runner {
 }
 
 // hookRunner 返回执行 hook 的运行器：注入的 Runner 优先，否则用 hostinit 的
-// 进程组运行器（超时/取消时结束整棵进程树）。hook 的超时由 hostinit.runHook
+// 进程组运行器（超时/取消时结束整棵进程树）。hook 的超时由 runHook
 // 通过 ctx 传入，这里不再叠加。
-func (a *Applier) hookRunner() execx.Runner {
+func (a *SystemApplier) hookRunner() execx.Runner {
 	if a.Runner != nil {
 		return a.Runner
 	}
-	return hostinit.ProcessGroupRunner{}
+	return ProcessGroupRunner{}
 }
 
-func (a *Applier) report(format string, args ...any) {
+func (a *SystemApplier) report(format string, args ...any) {
 	if a.Report != nil {
 		a.Report(format, args...)
 	}
 }
 
-func (a *Applier) run(ctx context.Context, name string, args ...string) ([]byte, error) {
+func (a *SystemApplier) run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return a.runWithTimeout(ctx, a.Timeout, name, args...)
 }
 
-func (a *Applier) runWithTimeout(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
+func (a *SystemApplier) runWithTimeout(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
@@ -70,9 +69,9 @@ func (a *Applier) runWithTimeout(ctx context.Context, timeout time.Duration, nam
 	return a.runner().Run(cctx, name, args...)
 }
 
-// WriteFile 实现 hostinit.Applier。
+// WriteFile 实现 Applier。
 // 文件写入走 fsutil（无 ctx 变体）；统一接收 ctx 保证接口将来演进不用再改。
-func (a *Applier) WriteFile(ctx context.Context, path string, content []byte, mode os.FileMode) error {
+func (a *SystemApplier) WriteFile(ctx context.Context, path string, content []byte, mode os.FileMode) error {
 	_ = ctx
 	if path == "" {
 		return fmt.Errorf("hostinit: write path is empty")
@@ -87,8 +86,8 @@ func (a *Applier) WriteFile(ctx context.Context, path string, content []byte, mo
 	return nil
 }
 
-// RemoveFile 实现 hostinit.Applier。
-func (a *Applier) RemoveFile(ctx context.Context, path string) error {
+// RemoveFile 实现 Applier。
+func (a *SystemApplier) RemoveFile(ctx context.Context, path string) error {
 	_ = ctx
 	if err := fsutil.RemoveIfExists(path); err != nil {
 		return err
@@ -97,8 +96,8 @@ func (a *Applier) RemoveFile(ctx context.Context, path string) error {
 	return nil
 }
 
-// Sysctl 实现 hostinit.Applier。
-func (a *Applier) Sysctl(ctx context.Context, key, value string) error {
+// Sysctl 实现 Applier。
+func (a *SystemApplier) Sysctl(ctx context.Context, key, value string) error {
 	if strings.ContainsAny(value, "\n\r\x00") {
 		return fmt.Errorf("hostinit: sysctl %s value must not contain newline or NUL", key)
 	}
@@ -131,8 +130,8 @@ func sysctlPath(key string) (string, error) {
 	return clean, nil
 }
 
-// ReadSysctl 实现 hostinit.SysctlReader。
-func (a *Applier) ReadSysctl(ctx context.Context, key string) (string, error) {
+// ReadSysctl 实现 SysctlReader。
+func (a *SystemApplier) ReadSysctl(ctx context.Context, key string) (string, error) {
 	_ = ctx
 	path, err := sysctlPath(key)
 	if err != nil {
@@ -145,8 +144,8 @@ func (a *Applier) ReadSysctl(ctx context.Context, key string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
-// LoadModule 实现 hostinit.Applier。
-func (a *Applier) LoadModule(ctx context.Context, name string) error {
+// LoadModule 实现 Applier。
+func (a *SystemApplier) LoadModule(ctx context.Context, name string) error {
 	if name == "" {
 		return fmt.Errorf("hostinit: module name is empty")
 	}
@@ -157,11 +156,11 @@ func (a *Applier) LoadModule(ctx context.Context, name string) error {
 	return nil
 }
 
-// RunCommand 实现 hostinit.Applier：执行外部命令（目前只用于 hook）。
-// 不叠加自己的超时——hook 的超时由 hostinit.runHook 通过 ctx 传入，
+// RunCommand 实现 Applier：执行外部命令（目前只用于 hook）。
+// 不叠加自己的超时——hook 的超时由 runHook 通过 ctx 传入，
 // 进程组由 hookRunner 负责，超时时结束整棵进程树而不是只杀掉 sh。
 // 日志里只写程序名：hook 命令全文可能含凭据。
-func (a *Applier) RunCommand(ctx context.Context, name string, args ...string) error {
+func (a *SystemApplier) RunCommand(ctx context.Context, name string, args ...string) error {
 	if name == "" {
 		return fmt.Errorf("hostinit: command is empty")
 	}
@@ -172,9 +171,9 @@ func (a *Applier) RunCommand(ctx context.Context, name string, args ...string) e
 	return nil
 }
 
-// MakeDir 实现 hostinit.DirMaker：创建目录并把已存在目录的权限位收敛到 mode
+// MakeDir 实现 DirMaker：创建目录并把已存在目录的权限位收敛到 mode
 // （os.MkdirAll 对已存在目录不改权限，/etc/kubernetes/pki 这类 0700 目录会漂移）。
-func (a *Applier) MakeDir(ctx context.Context, path string, mode os.FileMode) error {
+func (a *SystemApplier) MakeDir(ctx context.Context, path string, mode os.FileMode) error {
 	_ = ctx
 	if err := fsutil.EnsureDir(path, mode); err != nil {
 		return err
@@ -183,9 +182,9 @@ func (a *Applier) MakeDir(ctx context.Context, path string, mode os.FileMode) er
 	return nil
 }
 
-// ModuleLoaded 实现 hostinit.ModuleProbe：看 /sys/module/<name> 是否存在
+// ModuleLoaded 实现 ModuleProbe：看 /sys/module/<name> 是否存在
 // （内建模块同样出现在这里）。这是只读探测，Check 不会加载模块。
-func (a *Applier) ModuleLoaded(_ context.Context, name string) (bool, error) {
+func (a *SystemApplier) ModuleLoaded(_ context.Context, name string) (bool, error) {
 	if name == "" {
 		return false, nil
 	}
@@ -200,8 +199,8 @@ func (a *Applier) ModuleLoaded(_ context.Context, name string) (bool, error) {
 	return info.IsDir(), nil
 }
 
-// FileMode 实现 hostinit.FileStatter：读取文件当前权限位（不跟随软链）。
-func (a *Applier) FileMode(_ context.Context, path string) (os.FileMode, error) {
+// FileMode 实现 FileStatter：读取文件当前权限位（不跟随软链）。
+func (a *SystemApplier) FileMode(_ context.Context, path string) (os.FileMode, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return 0, err
@@ -209,13 +208,13 @@ func (a *Applier) FileMode(_ context.Context, path string) (os.FileMode, error) 
 	return info.Mode().Perm(), nil
 }
 
-// ReadFile 实现 hostinit.FileReader。
-func (a *Applier) ReadFile(ctx context.Context, path string) ([]byte, error) {
+// ReadFile 实现 FileReader。
+func (a *SystemApplier) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	_ = ctx
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// Plan 用 hostinit.EntryAbsent 表示"不存在"。
+			// Plan 用 EntryAbsent 表示"不存在"。
 			return nil, os.ErrNotExist
 		}
 		return nil, err

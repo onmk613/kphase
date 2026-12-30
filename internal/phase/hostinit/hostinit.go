@@ -67,7 +67,7 @@ func (p *Phase) applier(report func(string, ...any)) hostinit.Applier {
 	if p.Applier != nil {
 		return p.Applier
 	}
-	real := NewApplier()
+	real := hostinit.NewSystemApplier()
 	if report != nil {
 		real.Report = report
 	}
