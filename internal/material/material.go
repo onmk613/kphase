@@ -60,7 +60,7 @@ func Fingerprint(b *bom.BOM, osName, arch string) (string, error) {
 	write := func(parts ...string) {
 		for _, p := range parts {
 			// 长度前缀避免字段拼接产生歧义（"ab"+"c" vs "a"+"bc"）。
-			fmt.Fprintf(h, "%d:%s\n", len(p), p)
+			_, _ = fmt.Fprintf(h, "%d:%s\n", len(p), p)
 		}
 	}
 	write("kp-material-v"+SpecVersion, osName, arch, b.Kubernetes)
