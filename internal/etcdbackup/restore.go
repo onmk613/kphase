@@ -10,10 +10,10 @@ import (
 
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/controlplane"
-	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/systemd"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 	"github.com/onmk613/kphase/internal/util/output"
+	"github.com/onmk613/kphase/internal/util/waitx"
 )
 
 // 恢复流程的默认等待参数。etcd 首次打开恢复出的 db 要建 WAL/索引，比普通重启慢；
@@ -217,7 +217,7 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		return err
 	}
 	if err := o.preserveOldDataDir(res, st, backup, dataDirExists); err != nil {
-		return err
+		return o.abortBeforeDataDirSwap(ctx, st, err)
 	}
 	if err := o.restoreSnapshot(ctx, res, st, ts, backup); err != nil {
 		return err
@@ -318,6 +318,27 @@ func (o *RestoreOptions) preserveOldDataDir(res *RestoreResult, st *restoreState
 	}
 	step(nil)
 	return nil
+}
+
+// abortBeforeDataDirSwap 处理“旧数据目录尚未改名成功”的失败：数据没有变化，
+// 只需把本命令停掉的 etcd 拉回来。此时不能走 rollback：那个流程会把当前
+// DataDir 当成恢复出的目录移走，而它仍是唯一的旧数据。apiserver 由
+// finishRestore 统一恢复（多成员集群按约定保持停止）。
+func (o *RestoreOptions) abortBeforeDataDirSwap(ctx context.Context, st *restoreState, cause error) error {
+	if !st.etcdWasActive {
+		return cause
+	}
+	cleanupCtx, cancel := o.cleanupContext(ctx)
+	defer cancel()
+	if err := o.Services.Action(cleanupCtx, o.Local.ServiceName, "start"); err != nil {
+		return fmt.Errorf("%w; %s was stopped and could not be restarted with the unchanged data directory: %v; recover manually: systemctl start %s && kphase status",
+			cause, o.Local.ServiceName, err, o.Local.ServiceName)
+	}
+	if err := o.waitEtcd(cleanupCtx); err != nil {
+		return fmt.Errorf("%w; %s was restarted with the unchanged data directory but is not healthy: %v; inspect journalctl -u %s and kphase status",
+			cause, o.Local.ServiceName, err, o.Local.ServiceName)
+	}
+	return fmt.Errorf("%w; the old etcd data directory is unchanged and %s has been restarted", cause, o.Local.ServiceName)
 }
 
 // restoreSnapshot 步骤 4：etcdutl snapshot restore，并把数据目录权限收敛到 0700。
@@ -482,7 +503,7 @@ func (o *RestoreOptions) waitEtcd(ctx context.Context) error {
 	if o.Local.MemberCount > 1 {
 		timeout = MultiMemberHealthTimeout
 	}
-	return phase.Poll(ctx, phase.PollOptions{Timeout: timeout, Interval: o.PollInterval, Sleep: o.Sleep}, func() (bool, error) {
+	return waitx.Poll(ctx, waitx.Options{Timeout: timeout, Interval: o.PollInterval, Sleep: o.Sleep}, func() (bool, error) {
 		err := o.Health.Check(ctx, h)
 		return err == nil, err
 	})
@@ -498,7 +519,7 @@ func (o *RestoreOptions) waitAPIServer(ctx context.Context) error {
 	if o.Local.MemberCount > 1 {
 		timeout = MultiMemberHealthTimeout
 	}
-	return phase.Poll(ctx, phase.PollOptions{Timeout: timeout, Interval: o.PollInterval, Sleep: o.Sleep}, func() (bool, error) {
+	return waitx.Poll(ctx, waitx.Options{Timeout: timeout, Interval: o.PollInterval, Sleep: o.Sleep}, func() (bool, error) {
 		err := o.Health.Check(ctx, h)
 		return err == nil, err
 	})

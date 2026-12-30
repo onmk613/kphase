@@ -405,6 +405,62 @@ func (f *statErrorFS) Stat(path string) (os.FileInfo, error) {
 	return f.FileSystem.Stat(path)
 }
 
+// failFirstRenameFS 让第一次 Rename 失败，模拟数据目录本身是挂载点（EBUSY）
+// 等导致旧目录无法改名的故障；后续 Rename 仍可用。
+type failFirstRenameFS struct {
+	FileSystem
+	err    error
+	failed bool
+}
+
+func (f *failFirstRenameFS) Rename(oldpath, newpath string) error {
+	if !f.failed {
+		f.failed = true
+		return f.err
+	}
+	return f.FileSystem.Rename(oldpath, newpath)
+}
+
+// TestRestorePreserveDirRenameFailureRestartsEtcd：停服务后旧目录改名失败时，
+// 旧数据必须留在原地，且本命令停掉的 etcd/apiserver 都要重新启动。
+func TestRestorePreserveDirRenameFailureRestartsEtcd(t *testing.T) {
+	rf := newRestoreFixture(t, 1, "cid-local")
+	opts := rf.opts(false)
+	opts.FS = &failFirstRenameFS{
+		FileSystem: NewOSFileSystem(),
+		err:        errors.New("simulated rename failure: device or resource busy"),
+	}
+	res, err := Restore(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "device or resource busy") {
+		t.Fatalf("旧目录改名失败应返回错误：%v", err)
+	}
+	if !strings.Contains(err.Error(), "old etcd data directory is unchanged") {
+		t.Fatalf("错误应说明旧数据目录未改动并已重启 etcd：%v", err)
+	}
+	if res == nil || res.Restored || res.RolledBack || res.PreviousDataDir != "" {
+		t.Fatalf("不应报告恢复或回滚成功：%+v", res)
+	}
+	db, readErr := os.ReadFile(filepath.Join(rf.dataDir, "member", "snap", "db"))
+	if readErr != nil || string(db) != "old-db" {
+		t.Fatalf("旧数据目录必须保留在原地：content=%q err=%v", db, readErr)
+	}
+	if matches, _ := filepath.Glob(rf.dataDir + ".pre-restore-*"); len(matches) != 0 {
+		t.Errorf("改名失败不应产生备份目录：%v", matches)
+	}
+	if rf.runner.contains("snapshot restore") {
+		t.Errorf("旧目录改名失败后不得执行 etcdutl restore：%v", rf.runner.commands())
+	}
+	if !rf.svc.active[etcdUnit] || !rf.svc.active[apiUnit] {
+		t.Errorf("etcd 与 apiserver 都应恢复运行：%v", rf.svc.active)
+	}
+	if !rf.svc.called("start " + etcdUnit) {
+		t.Errorf("etcd 必须被重新启动：%v", rf.svc.calls)
+	}
+	if !rf.svc.called("start " + apiUnit) {
+		t.Errorf("apiserver 必须被重新启动：%v", rf.svc.calls)
+	}
+}
+
 // TestRestoreFailsBeforeChangingAnythingWhenDataDirStatFails：权限/IO 错误
 // 不能被当成“数据目录不存在”。必须停服务之前失败，旧目录原地不动。
 func TestRestoreFailsBeforeChangingAnythingWhenDataDirStatFails(t *testing.T) {
