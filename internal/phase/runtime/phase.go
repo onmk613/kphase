@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"time"
 
@@ -90,11 +91,11 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	}
 	// 与 control-plane/etcd 一致：只有 bundle load 产生的物料（带 meta）才
 	// 能做来源摘要校验；手工布局无 sha，不伪造一个“与物料不一致”的结论。
-	if meta, err := artifact.LoadMetaOptional(c.Paths.ArtifactDir(c.Release)); err != nil {
+	if meta, err := artifact.LoadMetaOptional(artifact.ResolveMaterialDir(c.Paths.Artifacts(), c.Material(), runtime.GOOS, runtime.GOARCH)); err != nil {
 		c.Reporter().Debugf("failed to read runtime artifact manifest: %v", err)
 		return false, nil
 	} else if meta != nil {
-		if drift := kphaseruntime.InstalledBinaryDrift(c.Paths, p.ProviderOptions.InstallDir, c.BOM, c.Release); len(drift) > 0 {
+		if drift := kphaseruntime.InstalledBinaryDrift(c.Paths, p.ProviderOptions.InstallDir, c.BOM, c.Material()); len(drift) > 0 {
 			c.Reporter().Debugf("runtime binaries do not match the artifacts (reinstall required): %v", drift)
 			return false, nil
 		}
@@ -150,15 +151,15 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 
 // imagesLayout 返回物料里的 OCI layout 目录；没有可导入的布局时返回空。
 func imagesLayout(c *phase.Context) string {
-	if c == nil || c.Release == "" || c.Paths.Kphase() == "" {
+	if c == nil || c.Material() == "" || c.Paths.Kphase() == "" {
 		return ""
 	}
-	return filepath.Join(c.Paths.ArtifactDir(c.Release), "images")
+	return filepath.Join(artifact.ResolveMaterialDir(c.Paths.Artifacts(), c.Material(), runtime.GOOS, runtime.GOARCH), "images")
 }
 
 // imagesState 记录“这个 release 的哪份归档、哪些镜像已经被导入”。
-// 只按 release 记 sentinel 会在“同 release 重新出包/load”时静默跳过新镜像，
-// 气隙节点直到 Pod 拉镜像失败才暴露。
+// sentinel 按物料身份（material key）命名：同一物料线的新修订共用一份记录，
+// 物料变化则重新导入；记录里还带归档摘要，同物料重新出包也会重新导入。
 type imagesState struct {
 	ArchiveSHA256 string   `json:"archiveSHA256,omitempty"`
 	References    []string `json:"references"`
@@ -166,13 +167,13 @@ type imagesState struct {
 
 // imagesSentinel 是镜像导入状态文件路径。
 func imagesSentinel(c *phase.Context) string {
-	return filepath.Join(c.Paths.State(), "images-"+c.Release+".json")
+	return filepath.Join(c.Paths.State(), "images-"+c.Material()+".json")
 }
 
 // currentImageState 返回当前物料归档摘要与镜像引用集合。
 func currentImageState(c *phase.Context) (imagesState, error) {
 	st := imagesState{}
-	complete := filepath.Join(c.Paths.ArtifactDir(c.Release), artifact.CompleteName)
+	complete := filepath.Join(artifact.ResolveMaterialDir(c.Paths.Artifacts(), c.Material(), runtime.GOOS, runtime.GOARCH), artifact.CompleteName)
 	if data, err := os.ReadFile(complete); err == nil {
 		var loaded artifact.Complete
 		if jsonx.Unmarshal(data, &loaded) == nil {
@@ -515,7 +516,7 @@ func (p *Phase) needsRestart(c *phase.Context, prov kphaseruntime.Provider, pend
 		}
 		return true
 	}
-	return c.PreviousRelease != "" && c.PreviousRelease != c.Release
+	return c.PreviousRelease != "" && c.PreviousRelease != c.Material()
 }
 
 // configure 应用运行时配置并拿到重启/热加载判定。
@@ -577,7 +578,7 @@ func (p *Phase) provider(c *phase.Context) (kphaseruntime.Provider, error) {
 	if c.BOM != nil {
 		opts.BOM = c.BOM
 	}
-	opts.Release = c.Release
+	opts.MaterialKey = c.Material()
 	if opts.Report == nil {
 		opts.Report = c.Reporter()
 	}

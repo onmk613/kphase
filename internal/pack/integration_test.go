@@ -60,7 +60,7 @@ func TestRunProducesLoadableBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cachePath := artifact.ComponentCachePath(filepath.Join(cache, b.Release), "kubelet", b.Components["kubelet"].Version, "amd64", src)
+	cachePath := artifact.ComponentCachePath(cache, "kubelet", b.Components["kubelet"].Version, "amd64", src)
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestRunProducesLoadableBundle(t *testing.T) {
 		t.Fatalf("结果数 = %d", len(results))
 	}
 	res := results[0]
-	wantName := artifact.ArchiveName(b.Release, "linux", "amd64", false)
+	wantName := artifact.ArchiveName(wantMaterialKey(t, b, "linux", "amd64"), "linux", "amd64", false)
 	if filepath.Base(res.Archive) != wantName {
 		t.Fatalf("归档名 = %s，期望 %s", filepath.Base(res.Archive), wantName)
 	}
@@ -120,7 +120,7 @@ func seedKubelet(t *testing.T, b *bom.BOM, cacheRoot string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := artifact.ComponentCachePath(filepath.Join(cacheRoot, b.Release), "kubelet", b.Components["kubelet"].Version, "amd64", src)
+	p := artifact.ComponentCachePath(cacheRoot, "kubelet", b.Components["kubelet"].Version, "amd64", src)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +162,8 @@ func TestRunSeparatesCacheAndOutput(t *testing.T) {
 			t.Fatalf("输出目录不应包含目录：%s", e.Name())
 		}
 	}
-	if _, err := os.Stat(filepath.Join(cacheRoot, b.Release, "kubelet")); err != nil {
-		t.Fatalf("组件缓存不在 <cache>/<release> 下：%v", err)
+	if _, err := os.Stat(filepath.Join(cacheRoot, "kubelet")); err != nil {
+		t.Fatalf("组件缓存在全局缓存目录下：%v", err)
 	}
 	if matches, _ := filepath.Glob(filepath.Join(cacheRoot, "*.tar.zst")); len(matches) != 0 {
 		t.Fatalf("缓存根目录不应出现最终归档：%v", matches)
@@ -187,7 +187,7 @@ func TestRunDefaultDoesNotCreateImageCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if got, want := filepath.Base(results[0].Archive), artifact.ArchiveName(b.Release, "linux", "amd64", false); got != want {
+	if got, want := filepath.Base(results[0].Archive), artifact.ArchiveName(wantMaterialKey(t, b, "linux", "amd64"), "linux", "amd64", false); got != want {
 		t.Fatalf("归档名 = %s，期望 %s", got, want)
 	}
 	if _, err := os.Stat(filepath.Join(cacheRoot, b.Release, "images")); !os.IsNotExist(err) {
@@ -215,7 +215,7 @@ func TestRunRequiresCachedImagesWhenFetchDisabled(t *testing.T) {
 		t.Fatalf("err = %v，期望提示缺少镜像", err)
 	}
 	src, _ := b.SourceURL("kubelet", "amd64")
-	if _, statErr := os.Stat(artifact.ComponentCachePath(filepath.Join(cacheRoot, b.Release), "kubelet", b.Components["kubelet"].Version, "amd64", src)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(artifact.ComponentCachePath(cacheRoot, "kubelet", b.Components["kubelet"].Version, "amd64", src)); !os.IsNotExist(statErr) {
 		t.Fatalf("缺镜像时不应先下载组件，stat err=%v", statErr)
 	}
 }
@@ -233,7 +233,7 @@ func TestRunRejectsOverlappingDirs(t *testing.T) {
 		out   string
 		cache string
 	}{
-		{"输出目录在 release 缓存内", filepath.Join(cacheRoot, b.Release, "dist"), cacheRoot},
+		{"输出目录在缓存内", filepath.Join(cacheRoot, "dist"), cacheRoot},
 		{"缓存目录在输出目录内", outRoot, filepath.Join(outRoot, "cache")},
 		{"输出目录等于缓存根目录", cacheRoot, cacheRoot},
 	}

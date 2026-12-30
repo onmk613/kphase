@@ -15,6 +15,7 @@ import (
 	"github.com/onmk613/kphase/internal/cli/options"
 	"github.com/onmk613/kphase/internal/cli/term"
 	"github.com/onmk613/kphase/internal/cli/utils"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/ocilayout"
 	"github.com/onmk613/kphase/internal/pack"
 )
@@ -40,6 +41,7 @@ type listRow struct {
 // listView 是 `list` 的机器可读输出。二进制与镜像共用 Items，用 kind 区分。
 type listView struct {
 	Release    string    `json:"release"`
+	Material   string    `json:"material,omitempty"`
 	Kubernetes string    `json:"kubernetes,omitempty"`
 	OS         string    `json:"os"`
 	Arch       string    `json:"arch"`
@@ -100,6 +102,7 @@ func runListArchive(cmd *cobra.Command, opts *options.GlobalOptions, archivePath
 	}
 	view := &listView{
 		Release:    meta.Release,
+		Material:   meta.Material(),
 		Kubernetes: meta.Kubernetes,
 		OS:         meta.OS,
 		Arch:       meta.Arch,
@@ -176,7 +179,11 @@ func runListPlan(cmd *cobra.Command, opts *options.GlobalOptions, category, arch
 		return err
 	}
 	rel := b.Release
-	dir, err := releaseDir(opts, rel)
+	key, err := material.Key(b, "linux", arch)
+	if err != nil {
+		return err
+	}
+	dir, err := resolveMaterialDir(opts, key)
 	if err != nil {
 		return err
 	}
@@ -186,6 +193,7 @@ func runListPlan(cmd *cobra.Command, opts *options.GlobalOptions, category, arch
 	}
 	view := &listView{
 		Release:    rel,
+		Material:   key,
 		Kubernetes: b.Kubernetes,
 		OS:         "linux",
 		Arch:       arch,
@@ -311,6 +319,7 @@ func printListView(out io.Writer, output string, view *listView) error {
 	return utils.Print(out, output, view, func(w io.Writer) error {
 		fields := map[string]string{
 			"release":    view.Release,
+			"material":   dash(view.Material),
 			"kubernetes": view.Kubernetes,
 			"platform":   joinPlatform(view.OS, view.Arch),
 			"location":   view.Dir,

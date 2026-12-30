@@ -14,6 +14,7 @@ import (
 	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/fsutil"
+	"runtime"
 )
 
 // PhaseName 是 `control-plane` phase 的名称。
@@ -140,7 +141,7 @@ func (p *Phase) check(ctx context.Context, c *phase.Context, runner controlplane
 // 有 meta（正常 bundle load 的结果）时，同 release 重新打包/二进制被替换
 // 也必须让 Check 返回 false，否则 repair 会跳过安装与重启。
 func (p *Phase) installedBinariesMatch(ctx context.Context, c *phase.Context) bool {
-	meta, err := artifact.LoadMetaOptional(c.Paths.ArtifactDir(c.Release))
+	meta, err := artifact.LoadMetaOptional(artifact.ResolveMaterialDir(c.Paths.Artifacts(), c.Material(), runtime.GOOS, runtime.GOARCH))
 	if err != nil {
 		c.Reporter().Debugf("failed to read control plane artifact manifest: %v", err)
 		return false
@@ -148,7 +149,7 @@ func (p *Phase) installedBinariesMatch(ctx context.Context, c *phase.Context) bo
 	if meta == nil {
 		return true
 	}
-	inst := &kubeletpkg.BinaryInstaller{Paths: c.Paths, Release: c.Release, BOM: c.BOM}
+	inst := &kubeletpkg.BinaryInstaller{Paths: c.Paths, MaterialKey: c.Material(), BOM: c.BOM}
 	for _, component := range p.components(c) {
 		ok, err := inst.Verify(ctx, string(component))
 		if err != nil || !ok {
@@ -291,7 +292,7 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, runner controlplane.R
 
 // installBinary 安装一个宿主二进制，报告是否有文件被真的替换。
 func (p *Phase) installBinary(ctx context.Context, c *phase.Context, component string) (bool, error) {
-	changed, err := kubeletpkg.InstallComponentChanged(ctx, c.Paths, c.Release, c.BOM,
+	changed, err := kubeletpkg.InstallComponentChanged(ctx, c.Paths, c.Material(), c.BOM,
 		func(format string, args ...any) { c.Reporter().Infof(format, args...) }, component)
 	if err != nil {
 		return false, fmt.Errorf("failed to install %s binary: %w", component, err)

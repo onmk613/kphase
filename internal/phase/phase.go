@@ -57,8 +57,12 @@ type Context struct {
 	BOM *bom.BOM
 	// Paths 解析所有约定路径（生产环境中 Root 为空）。
 	Paths constants.Paths
-	// Release 是正在运行的 kphase 版本，例如 vX.Y.Z-kp.N。
+	// Release 是正在运行的 kphase 版本，例如 vX.Y.Z-kp.N.M。仅用于展示与
+	// 渲染记录，不决定物料目录。
 	Release string
+	// MaterialKey 是本次使用的物料身份（见 internal/material）：默认物料是
+	// 物料线 v<k8s>-kp.<N>，站点物料是 v<k8s>-x-<hash>。物料目录按它定位。
+	MaterialKey string
 	// PreviousRelease 是本机 node.yaml 记录的安装 release；非空且与 Release 不同
 	// 表示这是一次 release 变化——组件二进制变了但 unit/清单内容可能没变，
 	// 各 phase 必须据此重启服务，否则 Check 会把"配置未变"误判为已完成。
@@ -74,7 +78,18 @@ type Context struct {
 // ReleaseChanged 报告本次运行是否在替换已安装的 release。
 // 二进制会随 release 变化而 unit/配置未必变化，相关 phase 必须据此重启组件。
 func ReleaseChanged(c *Context) bool {
-	return c != nil && c.PreviousRelease != "" && c.PreviousRelease != c.Release
+	return c != nil && c.PreviousRelease != "" && c.PreviousRelease != c.Material()
+}
+
+// Material 返回物料身份 key；未显式设置时退回 Release（兼容旧测试/调用方）。
+func (c *Context) Material() string {
+	if c == nil {
+		return ""
+	}
+	if c.MaterialKey != "" {
+		return c.MaterialKey
+	}
+	return c.Release
 }
 
 // Reporter 返回一个非 nil 的 reporter。

@@ -11,6 +11,7 @@ import (
 	"github.com/onmk613/kphase/internal/cli/utils"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/install"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/util/output"
 )
 
@@ -21,9 +22,14 @@ func OptionsFor(opts *options.GlobalOptions, cluster *clusterconfig.Cluster, joi
 	if err != nil {
 		return nil, err
 	}
+	materialKey, err := material.KeyForNode(effectiveBOM)
+	if err != nil {
+		return nil, err
+	}
 	io := &install.Options{
 		Cluster:              cluster,
 		Release:              effectiveBOM.Release,
+		MaterialKey:          materialKey,
 		Node:                 opts.Node,
 		AllowAddressMismatch: opts.AllowAddressMismatch,
 		ForceInit:            forceInit,

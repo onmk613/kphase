@@ -20,6 +20,7 @@ import (
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/hostinit"
 	"github.com/onmk613/kphase/internal/identity"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/phase"
 	renderpkg "github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/fsutil"
@@ -45,8 +46,11 @@ type Options struct {
 	Cluster *clusterconfig.Cluster
 	// ClusterID 是不可变的集群身份。全新的 init 运行中为空（由编排层生成）。
 	ClusterID string
-	// Release 是正在运行的 kphase 版本。
+	// Release 是正在运行的 kphase 版本，仅用于展示与 node.yaml 记录。
 	Release string
+	// MaterialKey 是本次使用的物料身份（见 internal/material）。为空时由
+	// defaults() 按本机平台从 BOM 计算。
+	MaterialKey string
 	// JoinSecret 是 join 凭证（加入节点时必填）。
 	JoinSecret *clusterconfig.JoinSecret
 	// PreferredEndpoint 是 `join <endpoint>` 显式给出的入口。
@@ -62,13 +66,14 @@ type Options struct {
 	// RebindIdentity 允许 --node 与本机 node.yaml 不一致时改写身份文件
 	// （节点在 cluster.yaml 里改名后的迁移路径）。
 	RebindIdentity bool
-	// AllowReleaseMismatch 允许用不同 release 的 kphase 修复已安装节点。
-	// 默认拒绝：不同 release 的物料/渲染契约可能不同，半修比不修更危险。
+	// AllowReleaseMismatch 允许用不同物料（material key 变化）的 kphase 修复
+	// 已安装节点。默认拒绝：不同物料的渲染契约可能不同，半修比不修更危险。
+	// 与 kphase 自身的 release 版本无关：同一物料线的修订不需要它。
 	AllowReleaseMismatch bool
-	// PreviousRelease 是本机 node.yaml 记录的安装 release。非空且与 Release 不同
-	// 表示"二进制变了"：RunPlan 把它传给 phase.Context.PreviousRelease，各 phase
-	// 据此在配置未变时仍重启服务。sync 在 --allow-release-mismatch
-	// 放行跨 release 修复时填入。
+	// PreviousRelease 是本机 node.yaml 记录的旧物料身份（material key）。非空且与
+	// MaterialKey 不同表示"物料变了、组件二进制变了"：RunPlan 把它传给
+	// phase.Context.PreviousRelease，各 phase 据此在配置未变时仍重启服务。
+	// 只升级 kphase 自身（同一物料线的新修订）不填，组件不重启。
 	PreviousRelease string
 	// Diff 只打印受管文件与期望状态的差异，不做任何变更
 	// （`kphase node repair --diff`）。
@@ -306,8 +311,9 @@ func newPhaseContext(opts *Options, plan *Plan, result *Result) *phase.Context {
 		BOM:           opts.BOM,
 		Paths:         opts.Paths,
 		Release:       opts.Release,
-		// 跨 release 修复（--allow-release-mismatch）填入 node.yaml 记录的旧 release：phase 据此在
-		// "配置没变但二进制变了"时仍然重启服务。
+		MaterialKey:   opts.MaterialKey,
+		// 跨物料修复（--allow-release-mismatch）填入旧物料的 material key：phase 据此在
+		// "配置没变但物料/二进制变了"时仍然重启服务。
 		PreviousRelease: opts.PreviousRelease,
 		DryRun:          opts.DryRun,
 		Report:          opts.Report,
@@ -625,19 +631,31 @@ func forcedSyncPlan(opts *Options, plan *Plan, host *clusterconfig.Host, install
 	return plan, nil
 }
 
-// checkReleaseMismatch 拒绝默认的跨 release 修复；显式放行时把旧 release
-// 记录到 opts.PreviousRelease，供 phase 判断需要重启组件。
+// checkReleaseMismatch 比较已安装物料与本次物料。物料相同（同一物料线的新
+// 修订只修 kphase 自身，或同一站点物料用更新的 kphase 重打）时不拒绝、
+// 不重启组件；物料变化默认拒绝，显式放行时把旧物料记到 PreviousRelease，
+// 供 phase 判断需要重启组件。
 func checkReleaseMismatch(opts *Options, installed *clusterconfig.NodeConfig) error {
-	if installed == nil || installed.Release == "" || opts.Release == "" || installed.Release == opts.Release {
+	if installed == nil || opts.MaterialKey == "" {
+		return nil
+	}
+	prev := installed.Material
+	if prev == "" && installed.Release != "" {
+		// 兼容旧 node.yaml：没有 material 字段时按旧 release 的物料线处理。
+		if rel, err := bom.ParseRelease(installed.Release); err == nil {
+			prev = rel.MaterialLine()
+		}
+	}
+	if prev == "" || prev == opts.MaterialKey {
 		return nil
 	}
 	if !opts.AllowReleaseMismatch {
-		return fmt.Errorf("this machine was installed with release %s, but the current kphase is %s: repairing across releases may leave the node half-updated; "+
-			"kphase does not support in-place upgrades; add --allow-release-mismatch if you really want a one-time replacement of artifacts/binaries", installed.Release, opts.Release)
+		return fmt.Errorf("this machine was installed with material %s (kphase %s), but the current material is %s (kphase %s): repairing across materials may leave the node half-updated; "+
+			"kphase does not support in-place material upgrades; add --allow-release-mismatch if you really want a one-time replacement of artifacts/binaries", prev, installed.Release, opts.MaterialKey, opts.Release)
 	}
 	// 显式放行后仍按"二进制变了"处理：phase 侧据此重启组件，
 	// 否则修复只换了磁盘上的文件，旧进程会继续跑旧二进制。
-	opts.PreviousRelease = installed.Release
+	opts.PreviousRelease = prev
 	return nil
 }
 
@@ -837,6 +855,7 @@ func saveNodeConfig(opts *Options, plan *Plan) error {
 	existing.Address = plan.Address
 	existing.Roles = plan.Roles
 	existing.Release = opts.Release
+	existing.Material = opts.MaterialKey
 	if existing.InstalledAt.IsZero() {
 		existing.InstalledAt = opts.Now()
 	}
@@ -862,6 +881,11 @@ func (o *Options) defaults() {
 	}
 	if o.Release == "" && o.BOM != nil {
 		o.Release = o.BOM.Release
+	}
+	if o.MaterialKey == "" && o.BOM != nil {
+		if key, err := material.KeyForNode(o.BOM); err == nil {
+			o.MaterialKey = key
+		}
 	}
 	if o.Report == nil {
 		o.Report = output.Discard()

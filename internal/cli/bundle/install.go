@@ -52,6 +52,7 @@ func printLoadResult(cmd *cobra.Command, opts *options.GlobalOptions, meta *arti
 		payload = map[string]any{
 			"dryRun":     true,
 			"release":    meta.Release,
+			"material":   meta.Material(),
 			"kubernetes": meta.Kubernetes,
 			"os":         meta.OS,
 			"arch":       meta.Arch,
@@ -65,6 +66,7 @@ func printLoadResult(cmd *cobra.Command, opts *options.GlobalOptions, meta *arti
 	return utils.Print(cmd.OutOrStdout(), opts.Output, payload, func(w io.Writer) error {
 		fields := map[string]string{
 			"release":     meta.Release,
+			"material":    meta.Material(),
 			"kubernetes":  meta.Kubernetes,
 			"platform":    meta.OS + "/" + meta.Arch,
 			"artifactDir": dest,

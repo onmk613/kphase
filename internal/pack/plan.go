@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/onmk613/kphase/internal/artifact"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
 
@@ -57,7 +58,7 @@ func PlanPack(opts Options) (*Plan, error) {
 		OS:            r.osName,
 		Archs:         append([]string(nil), r.arches...),
 		OutDir:        r.outDir,
-		CacheRoot:     filepath.Join(r.cacheRoot, r.bom.Release),
+		CacheRoot:     r.cacheRoot,
 		IncludeImages: r.IncludeImages,
 		Offline:       r.Offline,
 		Refresh:       r.Refresh,
@@ -73,8 +74,12 @@ func PlanPack(opts Options) (*Plan, error) {
 				return nil, err
 			}
 		}
+		key, err := material.Key(r.bom, r.osName, arch)
+		if err != nil {
+			return nil, err
+		}
 		plan.Archives = append(plan.Archives,
-			filepath.Join(r.outDir, artifact.ArchiveName(r.bom.Release, r.osName, arch, r.IncludeImages)))
+			filepath.Join(r.outDir, artifact.ArchiveName(key, r.osName, arch, r.IncludeImages)))
 	}
 	sort.Slice(plan.Components, func(i, j int) bool {
 		if plan.Components[i].Arch != plan.Components[j].Arch {

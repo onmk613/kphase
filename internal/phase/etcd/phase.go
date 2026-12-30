@@ -18,6 +18,7 @@ import (
 	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/util/fsutil"
+	"runtime"
 )
 
 // PhaseName 是 `etcd` phase 的名称。
@@ -107,8 +108,8 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	}
 	// 正常 bundle load 的物料带逐文件 sha256；同 release 重新打包或安装的
 	// etcd 二进制被替换时，Check 不能只看“文件存在/服务健康”。
-	if meta, err := artifact.LoadMetaOptional(c.Paths.ArtifactDir(c.Release)); err == nil && meta != nil {
-		inst := &kubeletpkg.BinaryInstaller{Paths: c.Paths, Release: c.Release, BOM: c.BOM}
+	if meta, err := artifact.LoadMetaOptional(artifact.ResolveMaterialDir(c.Paths.Artifacts(), c.Material(), runtime.GOOS, runtime.GOARCH)); err == nil && meta != nil {
+		inst := &kubeletpkg.BinaryInstaller{Paths: c.Paths, MaterialKey: c.Material(), BOM: c.BOM}
 		if ok, err := inst.Verify(ctx, constants.ComponentEtcd); err != nil || !ok {
 			c.Reporter().Debugf("etcd binary does not match the artifacts; reinstall required")
 			return false, nil
@@ -500,7 +501,7 @@ func (p *Phase) installBinary(ctx context.Context, c *phase.Context) (bool, erro
 	if p.InstallBinary != nil {
 		return p.InstallBinary(ctx, c, constants.ComponentEtcd)
 	}
-	changed, err := kubeletpkg.InstallComponentChanged(ctx, c.Paths, c.Release, c.BOM,
+	changed, err := kubeletpkg.InstallComponentChanged(ctx, c.Paths, c.Material(), c.BOM,
 		func(format string, args ...any) { c.Reporter().Infof(format, args...) }, constants.ComponentEtcd)
 	if err != nil {
 		return false, fmt.Errorf("failed to install etcd binary: %w", err)

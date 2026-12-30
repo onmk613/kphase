@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 
 	"github.com/onmk613/kphase/internal/artifact"
 	"github.com/onmk613/kphase/internal/bininstall"
@@ -26,8 +27,11 @@ import (
 type BinaryInstaller struct {
 	// Paths 解析所有约定路径（生产环境 Root 为空）。
 	Paths constants.Paths
-	// Release 是已导入的版本，例如 vX.Y.Z-kp.N。
+	// Release 是已导入的版本，例如 vX.Y.Z-kp.N.M。仅作错误信息展示。
 	Release string
+	// MaterialKey 是物料身份 key（见 internal/material），物料目录按它定位；
+	// 为空时退回 Release（兼容旧调用方）。
+	MaterialKey string
 	// Report 接收进度消息。
 	Report func(string, ...any)
 	// BOM 提供组件版本、类别与二进制名。nil 时使用内嵌 BOM。
@@ -36,8 +40,8 @@ type BinaryInstaller struct {
 
 // InstallComponentChanged 与 InstallComponent 相同，但报告是否有二进制被真的
 // 替换（changed=true 时组件必须重启才能用上新文件）。
-func InstallComponentChanged(ctx context.Context, paths constants.Paths, release string, b *bom.BOM, report func(string, ...any), component string) (bool, error) {
-	inst := &BinaryInstaller{Paths: paths, Release: release, BOM: b, Report: report}
+func InstallComponentChanged(ctx context.Context, paths constants.Paths, materialKey string, b *bom.BOM, report func(string, ...any), component string) (bool, error) {
+	inst := &BinaryInstaller{Paths: paths, MaterialKey: materialKey, BOM: b, Report: report}
 	_, changed, err := inst.Install(ctx, component)
 	if err != nil {
 		return false, fmt.Errorf("failed to install %s binary: %w", component, err)
@@ -49,6 +53,14 @@ func InstallComponentChanged(ctx context.Context, paths constants.Paths, release
 type binaryRef struct {
 	Name string
 	artifact.BinaryRef
+}
+
+// material 返回物料目录名；未设置 MaterialKey 时退回 Release。
+func (b *BinaryInstaller) material() string {
+	if b.MaterialKey != "" {
+		return b.MaterialKey
+	}
+	return b.Release
 }
 
 func (b *BinaryInstaller) bom() *bom.BOM {
@@ -134,7 +146,7 @@ func (b *BinaryInstaller) refs(component string) ([]binaryRef, error) {
 	if len(comp.Binaries) == 0 {
 		return nil, fmt.Errorf("component %s in the BOM declares no binaries (components.%s.binaries is empty); cannot install", component, component)
 	}
-	dir := b.Paths.ArtifactDir(b.Release)
+	dir := artifact.ResolveMaterialDir(b.Paths.Artifacts(), b.material(), runtime.GOOS, runtime.GOARCH)
 	m, err := artifact.LoadMetaOptional(dir)
 	if err != nil {
 		return nil, fmt.Errorf("artifact manifest for release %s is corrupt: %w. Re-import with `kphase bundle load <archive> --overwrite`",

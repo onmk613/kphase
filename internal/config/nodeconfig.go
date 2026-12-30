@@ -11,11 +11,15 @@ import (
 type NodeConfig struct {
 	ClusterID string `json:"clusterID" yaml:"clusterID"`
 	// HostName 是节点在 cluster.yaml 中的身份键（Host.Name）。
-	HostName    string    `json:"hostName,omitempty" yaml:"hostName,omitempty"`
-	NodeName    string    `json:"nodeName" yaml:"nodeName"`
-	Address     string    `json:"address" yaml:"address"`
-	Roles       []Role    `json:"roles" yaml:"roles"`
-	Release     string    `json:"release" yaml:"release"`
+	HostName string `json:"hostName,omitempty" yaml:"hostName,omitempty"`
+	NodeName string `json:"nodeName" yaml:"nodeName"`
+	Address  string `json:"address" yaml:"address"`
+	Roles    []Role `json:"roles" yaml:"roles"`
+	Release  string `json:"release" yaml:"release"`
+	// Material 是已安装物料的身份（见 internal/material）：官方默认物料是
+	// 物料线 v<k8s>-kp.<N>，站点物料是 v<k8s>-x-<hash>。旧 node.yaml 没有该
+	// 字段，按 release 的物料线兼容处理。
+	Material    string    `json:"material,omitempty" yaml:"material,omitempty"`
 	InstalledAt time.Time `json:"installedAt,omitzero" yaml:"installedAt,omitempty"`
 	UpdatedAt   time.Time `json:"updatedAt,omitzero" yaml:"updatedAt,omitempty"`
 }

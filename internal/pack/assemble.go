@@ -17,6 +17,7 @@ import (
 
 	"github.com/onmk613/kphase/internal/artifact"
 	"github.com/onmk613/kphase/internal/bom"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/ocilayout"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
@@ -79,9 +80,10 @@ type Result struct {
 // resolvedPackageOptions 是应用默认值后的 PackageOptions。
 type resolvedPackageOptions struct {
 	PackageOptions
-	bom      *bom.BOM
-	cacheDir string // 已按 release 隔离的缓存目录
-	staging  string
+	bom         *bom.BOM
+	cacheDir    string // 全局下载缓存目录（按 source hash，不按 release 隔离）
+	materialKey string // 物料身份（见 internal/material）
+	staging     string
 	// fetchedSources 记录本次运行已经下载/校验过的来源，避免多个组件共享同一个
 	// 归档时在 --refresh 下重复下载。
 	fetchedSources map[string]bool
@@ -123,7 +125,7 @@ func Package(ctx context.Context, opts PackageOptions) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := filepath.Join(o.OutDir, artifact.ArchiveName(o.bom.Release, o.OS, o.Arch, o.IncludeImages))
+	out := filepath.Join(o.OutDir, artifact.ArchiveName(o.materialKey, o.OS, o.Arch, o.IncludeImages))
 	o.Reporter.Reportf("writing archive %s (%d files, %.1f MiB)", out, len(meta.Files), float64(meta.TotalSize())/(1<<20))
 	// 归档边生成边写临时文件，成功后原子改名；失败不会在输出目录留下半截文件。
 	if err := fsutil.WriteStreamingAtomic(out, 0o644, func(w io.Writer) error {
@@ -175,13 +177,18 @@ func resolvePackageOptions(opts PackageOptions) (*resolvedPackageOptions, error)
 	if o.CacheRoot == "" {
 		o.CacheRoot = DefaultCacheRoot()
 	}
-	o.cacheDir = filepath.Join(o.CacheRoot, o.bom.Release)
+	o.cacheDir = o.CacheRoot
 	if o.OutDir == "" {
 		o.OutDir = "."
 	}
 	if o.IncludeImages && o.ImagesDir == "" {
 		o.ImagesDir = filepath.Join(o.cacheDir, artifact.DirImages)
 	}
+	key, err := material.Key(o.bom, o.OS, o.Arch)
+	if err != nil {
+		return nil, err
+	}
+	o.materialKey = key
 	if o.Created.IsZero() {
 		o.Created = time.Now().UTC()
 	} else {
@@ -203,8 +210,10 @@ func resolvePackageOptions(opts PackageOptions) (*resolvedPackageOptions, error)
 }
 
 // DefaultCacheRoot 返回默认的下载缓存根目录。
-// 实际缓存按 release 隔离：单文件在 <root>/<release>/<component>/<arch>/<source-hash>，
-// 多组件共享的归档在 <root>/<release>/_sources/<arch>/<source-hash>，镜像在 images。
+// 缓存按 source URL 的哈希全局共享（不再按 release 分层）：单文件在
+// <root>/<component>/<arch>/<source-hash>，多组件共享的归档在
+// <root>/_sources/<arch>/<source-hash>，镜像在 <root>/images。
+// 同一份组件在多个物料之间共用缓存，版本号变化不会导致重新下载。
 func DefaultCacheRoot() string {
 	if dir, err := os.UserCacheDir(); err == nil {
 		return filepath.Join(dir, "kphase", "pack")
@@ -621,6 +630,7 @@ func (o *resolvedPackageOptions) buildMeta(placed map[string]placedFile, images 
 	meta := &artifact.Meta{
 		FormatVersion: artifact.FormatVersion,
 		Release:       o.bom.Release,
+		MaterialKey:   o.materialKey,
 		Kubernetes:    o.bom.Kubernetes,
 		Arch:          o.Arch,
 		OS:            o.OS,

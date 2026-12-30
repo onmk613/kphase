@@ -272,7 +272,7 @@ func rebuildRelease(current, kubernetes string) string {
 	if err != nil {
 		return kubernetes
 	}
-	return Release{Kubernetes: kubernetes, Patch: r.Patch}.String()
+	return Release{Kubernetes: kubernetes, Patch: r.Patch, Revision: r.Revision}.String()
 }
 
 // ApplyOverrides 依次应用版本覆盖与按组件镜像覆盖，返回新的 BOM。

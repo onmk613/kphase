@@ -25,14 +25,15 @@ import (
 // zstdWindowMax 限制解码器内存：生产节点可能只有 2GiB 内存。
 const zstdWindowMax = 128 << 20
 
-// ArchiveName 返回一个 release/arch 的归档文件名。
-// images=false 时使用 -lite 后缀（发布方据此区分是否携带镜像）。
-func ArchiveName(release, osName, arch string, images bool) string {
+// ArchiveName 返回一个物料/平台的归档文件名。materialKey 是物料身份
+// （见 internal/material）：官方默认物料是物料线 v<k8s>-kp.<n>，站点物料是
+// v<k8s>-x-<hash>。images=false 时使用 -lite 后缀（发布方据此区分是否携带镜像）。
+func ArchiveName(materialKey, osName, arch string, images bool) string {
 	suffix := ""
 	if !images {
 		suffix = "-lite"
 	}
-	return fmt.Sprintf("kphase-%s-%s-%s%s.tar.zst", release, osName, arch, suffix)
+	return fmt.Sprintf("kphase-%s-%s-%s%s.tar.zst", materialKey, osName, arch, suffix)
 }
 
 // WriteArchive 把 root 下的物料写成 zstd tar。

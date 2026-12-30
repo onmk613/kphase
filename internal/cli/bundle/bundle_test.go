@@ -15,6 +15,7 @@ import (
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/cli/options"
 	"github.com/onmk613/kphase/internal/constants"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/pack"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 	"github.com/onmk613/kphase/internal/util/output"
@@ -58,7 +59,12 @@ func writeSidecar(t *testing.T, archive, sum string) {
 // testArchiveNoSidecar 造一个只有归档、没有 .sha256 的物料包（测试默认拒绝）。
 func testArchiveNoSidecar(t *testing.T, dir string) (string, string) {
 	t.Helper()
-	rel := bom.MustLoad().Release
+	def := bom.MustLoad()
+	key, kerr := material.KeyForNode(def)
+	if kerr != nil {
+		t.Fatal(kerr)
+	}
+	rel := def.Release
 	root := t.TempDir()
 	files := []artifact.FileEntry{}
 	for _, f := range []struct {
@@ -83,7 +89,8 @@ func testArchiveNoSidecar(t *testing.T, dir string) (string, string) {
 	meta := &artifact.Meta{
 		FormatVersion: artifact.FormatVersion,
 		Release:       rel,
-		Kubernetes:    bom.MustLoad().Kubernetes,
+		MaterialKey:   key,
+		Kubernetes:    def.Kubernetes,
 		Arch:          runtime.GOARCH,
 		OS:            "linux",
 		Created:       time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC),
@@ -128,7 +135,7 @@ func testArchiveNoSidecar(t *testing.T, dir string) (string, string) {
 		})
 	}
 	meta.Files = files
-	out := filepath.Join(dir, artifact.ArchiveName(rel, "linux", runtime.GOARCH, false))
+	out := filepath.Join(dir, artifact.ArchiveName(key, "linux", runtime.GOARCH, false))
 	f, err := os.Create(out)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +147,7 @@ func testArchiveNoSidecar(t *testing.T, dir string) (string, string) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return out, rel
+	return out, key
 }
 
 func run(t *testing.T, opts *options.GlobalOptions, args ...string) (string, error) {
@@ -356,7 +363,7 @@ func TestDataDirRelocatesKphaseRoot(t *testing.T) {
 	if out, err := run(t, opts, "load", archive, "--no-arch"); err != nil {
 		t.Fatalf("load: %v\n%s", err, out)
 	}
-	metaPath := filepath.Join(dataDir, "artifacts", rel, "meta.json")
+	metaPath := filepath.Join(artifact.MaterialDir(filepath.Join(dataDir, "artifacts"), rel, "linux", runtime.GOARCH, true), "meta.json")
 	if _, err := os.Stat(metaPath); err != nil {
 		t.Fatalf("--data-dir 下缺少物料 meta: %v", err)
 	}
@@ -413,7 +420,7 @@ func TestLoadRejectsMissingDigest(t *testing.T) {
 	if _, err := run(t, opts, "load", archive2, "--no-arch", "--sha256", sha256Of(t, archive2)); err != nil {
 		t.Fatalf("--sha256 应放行: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(opts.Paths().Artifacts(), rel2, "meta.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(artifact.MaterialDir(opts.Paths().Artifacts(), rel2, "linux", runtime.GOARCH, true), "meta.json")); err != nil {
 		t.Fatalf("load 后缺少 meta: %v", err)
 	}
 }

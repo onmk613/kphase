@@ -1,7 +1,10 @@
 # kphase BOM —— 唯一的版本来源
 #
 # 规则：
-#   1. 一个 kphase 版本固定一套默认组件版本；k8s 组件只能随 kubernetes 版本升级
+#   1. 一个 kphase 发行版本固定一套默认组件版本；k8s 组件只能随 kubernetes 版本升级。
+#      版本号 v<k8s>-kp.<N>.<M>：N 是物料线，物料内容（默认组件版本、打包规则）
+#      变化才递增且 M 归 0；M 只用于不改变物料内容的变更（kphase 自身修复、
+#      CLI、cluster.yaml 结构等）。同一物料线 kp.N.* 默认共用一份物料。
 #   2. source 描述下载地址；组件字节的哈希由打包时写入 meta.json，不另维护
 #      release 侧校验清单。
 #   3. 不在此文件出现的组件不允许出现在物料里。
@@ -16,7 +19,7 @@
 #      各组件自己的 image 字段按组件覆盖。
 #   7. versionPrefix 是版本字符串的规范前导（"v" 或空）；version 覆盖输入带不带
 #      前导 v 都可以，归一化时写成前缀 + 版本主体。
-release: v1.37.4-kp.1
+release: v1.37.4-kp.1.0
 # k8s 组件版本只在这里写一次（YAML 锚点）；升级时改本行与 release 两处。
 kubernetes: &k8s v1.37.4
 

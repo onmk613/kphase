@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/onmk613/kphase/internal/artifact"
 )
@@ -16,10 +17,10 @@ import (
 // 会出现“物料是 A、渲染引用是 B”的静默漂移（气隙环境下通常到 Pod 拉镜像
 // 或组件版本不符才暴露）。这里在 install/join/repair 开始前 fail-closed。
 func verifyMaterials(opts *Options) error {
-	if opts == nil || opts.BOM == nil || opts.Paths.ArtifactDir(opts.Release) == "" {
+	if opts == nil || opts.BOM == nil || opts.MaterialKey == "" || opts.Paths.Artifacts() == "" {
 		return nil
 	}
-	dir := opts.Paths.ArtifactDir(opts.Release)
+	dir := artifact.ResolveMaterialDir(opts.Paths.Artifacts(), opts.MaterialKey, runtime.GOOS, runtime.GOARCH)
 	metaPath := filepath.Join(dir, artifact.MetaName)
 	meta, err := artifact.LoadMetaFile(metaPath)
 	if err != nil {
@@ -28,8 +29,10 @@ func verifyMaterials(opts *Options) error {
 		}
 		return fmt.Errorf("failed to read artifact manifest %s: %w", metaPath, err)
 	}
-	if meta.Release != "" && opts.Release != "" && meta.Release != opts.Release {
-		return fmt.Errorf("artifact release is %s, but this machine expects %s: rerun bundle load or fix the configuration", meta.Release, opts.Release)
+	// 物料身份只看 material key（默认物料线或站点物料哈希），不看打出它的
+	// kphase release：同一物料线的任意修订共享同一份物料。
+	if meta.Material() != opts.MaterialKey {
+		return fmt.Errorf("artifact material is %s, but this machine expects %s: rerun bundle load for the current configuration (or fix cluster.yaml)", meta.Material(), opts.MaterialKey)
 	}
 	if meta.Kubernetes != "" && opts.BOM.Kubernetes != "" && meta.Kubernetes != opts.BOM.Kubernetes {
 		return fmt.Errorf("artifact Kubernetes version is %s, but the active BOM is %s: the pack does not match the node configuration; "+

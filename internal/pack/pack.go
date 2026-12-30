@@ -96,7 +96,7 @@ func resolvePackOptions(opts Options, dryRun bool) (*resolvedOptions, error) {
 	if cacheRoot == "" {
 		cacheRoot = DefaultCacheRoot()
 	}
-	releaseCache := filepath.Join(cacheRoot, b.Release)
+	releaseCache := cacheRoot
 
 	for _, arch := range arches {
 		if !b.SupportsArch(arch) {

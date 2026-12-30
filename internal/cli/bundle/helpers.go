@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
+	"github.com/onmk613/kphase/internal/artifact"
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/cli/options"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/pack"
 )
 
@@ -51,37 +54,76 @@ func resolveArch(b *bom.BOM, flag string) (string, error) {
 	return arch, nil
 }
 
-// releaseDir 返回某个 release 的物料目录。
-// release 会成为目录名：即使调用方绕过 BOM/meta 校验，也必须先证明它是合法
-// release，并且最终路径确实位于 artifacts 根目录之内。
-func releaseDir(opts *options.GlobalOptions, release string) (string, error) {
-	if _, err := bom.ParseRelease(release); err != nil {
-		return "", fmt.Errorf("bundle: invalid release %q: %w", release, err)
+// materialDir 返回某个物料身份（见 internal/material）的物料目录。
+// 物料 key 会成为目录名：即使调用方绕过 BOM/meta 校验，也必须先证明它是
+// 合法物料 key，并且最终路径确实位于 artifacts 根目录之内。
+func materialDir(opts *options.GlobalOptions, key string) (string, error) {
+	if err := material.ValidateKey(key); err != nil {
+		return "", fmt.Errorf("bundle: %w", err)
 	}
 	root := opts.Paths().Artifacts()
-	dir := opts.Paths().ArtifactDir(release)
+	dir := opts.Paths().ArtifactDir(key)
 	rel, err := filepath.Rel(root, dir)
 	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("bundle: release %q target directory %s escapes the artifact store %s", release, dir, root)
+		return "", fmt.Errorf("bundle: material %q target directory %s escapes the artifact store %s", key, dir, root)
 	}
 	return dir, nil
 }
 
-// resolveRelease 解析要检查/查看的 release。
-// 优先 --release，其次 cluster.yaml 的生效 BOM，最后物料库里唯一的目录。
+// materialVariantDir 返回某个物料变体的落盘目录：
+// <artifacts>/<materialKey>/<os>-<arch>[-lite]。
+func materialVariantDir(opts *options.GlobalOptions, key, osName, arch string, images bool) (string, error) {
+	root, err := materialDir(opts, key)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, artifact.VariantDirName(osName, arch, images))
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if absDir != absRoot && !strings.HasPrefix(absDir, absRoot+string(filepath.Separator)) {
+		return "", fmt.Errorf("bundle: material %q variant directory %s escapes %s", key, dir, root)
+	}
+	return dir, nil
+}
+
+// resolveMaterialDir 定位本机平台上某个物料已导入的目录（完整包优先，其次轻量包）。
+func resolveMaterialDir(opts *options.GlobalOptions, key string) (string, error) {
+	if _, err := materialDir(opts, key); err != nil {
+		return "", err
+	}
+	return artifact.ResolveMaterialDir(opts.Paths().Artifacts(), key, runtime.GOOS, runtime.GOARCH), nil
+}
+
+// resolveRelease 解析要检查/查看的物料身份 key。
+// --release 既可传物料 key（v<k8s>-kp.<N> 或 v<k8s>-x-<hash>），也可传完整
+// release（取它的物料线 v<k8s>-kp.<N>）。没有 flag 时：有 cluster.yaml 按
+// 生效 BOM 计算物料 key，否则取物料库里唯一的目录。
 func resolveRelease(opts *options.GlobalOptions, flag string) (string, error) {
 	if flag != "" {
-		if _, err := bom.ParseRelease(flag); err != nil {
-			return "", fmt.Errorf("invalid --release: %w", err)
+		if material.ValidateKey(flag) == nil {
+			return flag, nil
 		}
-		return flag, nil
+		rel, err := bom.ParseRelease(flag)
+		if err != nil {
+			return "", fmt.Errorf("invalid --release (expected a material key like v1.37.4-kp.1 or v1.37.4-x-<hash>, or a release like v1.37.4-kp.1.2): %w", err)
+		}
+		if rel.Patch == 0 {
+			return "", fmt.Errorf("invalid --release %q: not a kphase release", flag)
+		}
+		return rel.MaterialLine(), nil
 	}
 	b, err := loadPlan(opts)
 	if err != nil {
 		return "", err
 	}
 	if _, exists := opts.ClusterConfigPath(); exists {
-		return b.Release, nil
+		return material.KeyForNode(b)
 	}
 	entries, err := os.ReadDir(opts.Paths().Artifacts())
 	if err == nil {
@@ -98,8 +140,8 @@ func resolveRelease(opts *options.GlobalOptions, flag string) (string, error) {
 		case 0:
 			// 落到内嵌 BOM：verify 会明确报告物料目录缺失。
 		default:
-			return "", fmt.Errorf("multiple releases in the artifact store (%s); specify one with --release or -f", strings.Join(names, ", "))
+			return "", fmt.Errorf("multiple materials in the artifact store (%s); specify one with --release or -f", strings.Join(names, ", "))
 		}
 	}
-	return b.Release, nil
+	return material.KeyForNode(b)
 }

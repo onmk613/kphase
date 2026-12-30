@@ -19,6 +19,7 @@ import (
 
 	"github.com/onmk613/kphase/internal/artifact"
 	"github.com/onmk613/kphase/internal/bom"
+	"github.com/onmk613/kphase/internal/material"
 	"github.com/onmk613/kphase/internal/ocilayout"
 	"github.com/onmk613/kphase/internal/util/fsutil"
 )
@@ -72,7 +73,7 @@ func seedCache(t *testing.T, b *bom.BOM, cache string, content []byte) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cachePath, err := CachePathForSource(filepath.Join(cache, b.Release), "kubelet", b.Components["kubelet"].Version, "amd64", src, false)
+	cachePath, err := CachePathForSource(cache, "kubelet", b.Components["kubelet"].Version, "amd64", src, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestPackageProducesArchive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Package: %v", err)
 	}
-	if filepath.Base(res.Archive) != artifact.ArchiveName(b.Release, "linux", "amd64", false) {
+	if filepath.Base(res.Archive) != artifact.ArchiveName(wantMaterialKey(t, b, "linux", "amd64"), "linux", "amd64", false) {
 		t.Fatalf("archive name = %s", res.Archive)
 	}
 	if _, err := os.Stat(res.Archive + ".sha256"); err != nil {
@@ -279,7 +280,7 @@ components:
 	if got := filepath.Base(src); got != "tool-amd64.tar.gz" {
 		t.Fatalf("source basename = %s", got)
 	}
-	cachePath, err := CachePathForSource(filepath.Join(cache, b.Release), "runtime-x", "v1.2.3", "amd64", src, false)
+	cachePath, err := CachePathForSource(cache, "runtime-x", "v1.2.3", "amd64", src, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,4 +688,14 @@ func TestPackageDownloadsSharedSourceOnce(t *testing.T) {
 			t.Errorf("物料缺少 %s：%v", want, got)
 		}
 	}
+}
+
+// wantMaterialKey 返回测试 BOM 的物料身份 key（站点物料：测试 BOM 与内嵌默认不同）。
+func wantMaterialKey(t *testing.T, b *bom.BOM, osName, arch string) string {
+	t.Helper()
+	key, err := material.Key(b, osName, arch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }

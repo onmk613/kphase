@@ -409,10 +409,10 @@ func (p *Phase) installer(c *phase.Context) binaryInstaller {
 		return p.Installer
 	}
 	return &kubeletpkg.BinaryInstaller{
-		Paths:   c.Paths,
-		Release: c.Release,
-		BOM:     c.BOM,
-		Report:  func(format string, args ...any) { c.Reporter().Debugf(format, args...) },
+		Paths:       c.Paths,
+		MaterialKey: c.Material(),
+		BOM:         c.BOM,
+		Report:      func(format string, args ...any) { c.Reporter().Debugf(format, args...) },
 	}
 }
 

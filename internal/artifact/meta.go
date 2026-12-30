@@ -14,11 +14,12 @@ import (
 
 	"github.com/onmk613/kphase/internal/bom"
 	"github.com/onmk613/kphase/internal/jsonx"
+	"github.com/onmk613/kphase/internal/material"
 )
 
 // FormatVersion 是 meta.json 的 schema 版本。
 // 只接受当前版本：物料格式不向前兼容，旧包必须重新打包。
-const FormatVersion = 2
+const FormatVersion = 3
 
 // 物料根目录下的格式自带条目。
 const (
@@ -45,16 +46,21 @@ func BundlePath(category, name string) string { return path.Join(DirBin, categor
 // Meta 是物料清单（meta.json）。
 // Files 列出物料内所有普通文件；SHA256 为空表示该文件不记录哈希（仍校验大小）。
 type Meta struct {
-	FormatVersion int              `json:"formatVersion"`
-	Release       string           `json:"release"`
-	Kubernetes    string           `json:"kubernetes"`
-	Arch          string           `json:"arch"`
-	OS            string           `json:"os"`
-	Created       time.Time        `json:"created"`
-	Builder       string           `json:"builder,omitempty"`
-	Components    []ComponentEntry `json:"components,omitempty"`
-	Images        []ImageEntry     `json:"images,omitempty"`
-	Files         []FileEntry      `json:"files,omitempty"`
+	FormatVersion int `json:"formatVersion"`
+	// Release 是打出这份物料的 kphase 发行版本（v<k8s>-kp.<n>.<m>），仅作来源记录，
+	// 不参与物料匹配；同一物料线的任意修订打出的是同一份物料。
+	Release string `json:"release"`
+	// MaterialKey 是物料身份（见 internal/material）：官方默认物料是物料线
+	// v<k8s>-kp.<n>，站点物料是 v<k8s>-x-<hash>。物料目录按它定位。
+	MaterialKey string           `json:"materialKey,omitempty"`
+	Kubernetes  string           `json:"kubernetes"`
+	Arch        string           `json:"arch"`
+	OS          string           `json:"os"`
+	Created     time.Time        `json:"created"`
+	Builder     string           `json:"builder,omitempty"`
+	Components  []ComponentEntry `json:"components,omitempty"`
+	Images      []ImageEntry     `json:"images,omitempty"`
+	Files       []FileEntry      `json:"files,omitempty"`
 
 	// index 是 Files 的路径索引（ParseMeta 后构建；Find 首次调用时懒加载）。
 	// 解包与校验对每个 tar 条目都要查一次 meta，线性查找在大物料上是 O(n²)。
@@ -180,6 +186,21 @@ func normalizeImages(in []ImageEntry) []ImageEntry {
 }
 
 // Validate 校验 meta.json 的不变量。
+// Material 返回物料身份 key。旧格式 meta 没有 materialKey 时退回 release 的
+// 物料线（v<k8s>-kp.<n>），与官方默认物料的目录命名一致。
+func (m *Meta) Material() string {
+	if m == nil {
+		return ""
+	}
+	if m.MaterialKey != "" {
+		return m.MaterialKey
+	}
+	if rel, err := bom.ParseRelease(m.Release); err == nil {
+		return rel.MaterialLine()
+	}
+	return ""
+}
+
 func (m *Meta) Validate() error {
 	if m == nil {
 		return fmt.Errorf("artifact: meta is empty")
@@ -189,6 +210,11 @@ func (m *Meta) Validate() error {
 	}
 	if m.Release == "" {
 		return fmt.Errorf("artifact: meta is missing release")
+	}
+	if m.MaterialKey != "" {
+		if err := material.ValidateKey(m.MaterialKey); err != nil {
+			return fmt.Errorf("artifact: %w", err)
+		}
 	}
 	rel, err := bom.ParseRelease(m.Release)
 	if err != nil {

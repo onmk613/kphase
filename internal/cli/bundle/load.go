@@ -11,11 +11,12 @@ import (
 
 	"github.com/onmk613/kphase/internal/artifact"
 	"github.com/onmk613/kphase/internal/cli/options"
+	"github.com/onmk613/kphase/internal/material"
 )
 
 const loadLong = `Import an artifact bundle from a local .tar.zst archive into the artifact store.
 
-The archive must contain meta.json; it is installed under /usr/local/kphase/artifacts/<release>.
+The archive must contain meta.json; it is installed under /usr/local/kphase/artifacts/<material> (the material key:\nv<k8s>-kp.<n> for the official default material, v<k8s>-x-<hash> for a site material built from cluster.yaml overrides).
 Import is the only thing this command does: release/arch/images all come from the archive meta; no network, no build, no image selection.
 --dry-run only reports where files would be written; nothing is written.
 --check only verifies archive integrity (no artifact store writes, no lock), equivalent to the former bundle verify <archive>.
@@ -109,8 +110,8 @@ func runLoad(cmd *cobra.Command, opts *options.GlobalOptions, archivePath string
 		}
 		return report.Error()
 	}
-	warnReleaseMismatch(opts, meta)
-	dest, err := releaseDir(opts, meta.Release)
+	warnMaterialMismatch(opts, meta)
+	dest, err := materialVariantDir(opts, meta.Material(), meta.OS, meta.Arch, len(meta.Images) > 0)
 	if err != nil {
 		return err
 	}
@@ -175,9 +176,9 @@ func resolveArchiveDigest(archivePath, shaFlag string, allowUnverified bool, opt
 	return "", nil
 }
 
-// warnReleaseMismatch 只读对比 cluster.yaml 的生效 release，不改变导入决策。
+// warnMaterialMismatch 只读对比 cluster.yaml 生效 BOM 算出的物料 key，不改变导入决策。
 // 没有 cluster.yaml（构建机、临时目录）时静默跳过。
-func warnReleaseMismatch(opts *options.GlobalOptions, meta *artifact.Meta) {
+func warnMaterialMismatch(opts *options.GlobalOptions, meta *artifact.Meta) {
 	cfg, exists := opts.ClusterConfigPath()
 	if !exists {
 		return
@@ -189,12 +190,17 @@ func warnReleaseMismatch(opts *options.GlobalOptions, meta *artifact.Meta) {
 	}
 	b, err := opts.EffectiveBOM(cluster)
 	if err != nil {
-		opts.ReporterOrDiscard().Warnf("failed to resolve the effective BOM for %s; skipping the release consistency check: %v", cfg, err)
+		opts.ReporterOrDiscard().Warnf("failed to resolve the effective BOM for %s; skipping the material consistency check: %v", cfg, err)
 		return
 	}
-	if meta.Release != b.Release {
+	key, err := material.KeyForNode(b)
+	if err != nil {
+		opts.ReporterOrDiscard().Warnf("failed to compute the material key for %s; skipping the material consistency check: %v", cfg, err)
+		return
+	}
+	if meta.Material() != key {
 		opts.ReporterOrDiscard().Warnf(
-			"artifact release=%s, cluster.yaml effective release=%s; init/join will still use the latter; make sure this is intentional",
-			meta.Release, b.Release)
+			"artifact material=%s, cluster.yaml effective material=%s; init/join will look for the latter; make sure this is intentional",
+			meta.Material(), key)
 	}
 }

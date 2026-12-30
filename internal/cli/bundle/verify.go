@@ -50,7 +50,7 @@ func runVerify(cmd *cobra.Command, opts *options.GlobalOptions, releaseFlag stri
 	if err != nil {
 		return err
 	}
-	dir, err := releaseDir(opts, release)
+	dir, err := resolveMaterialDir(opts, release)
 	if err != nil {
 		return err
 	}

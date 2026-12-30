@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/onmk613/kphase/internal/artifact"
 	"github.com/onmk613/kphase/internal/bininstall"
 	"github.com/onmk613/kphase/internal/bom"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
@@ -16,6 +17,7 @@ import (
 	"github.com/onmk613/kphase/internal/render"
 	"github.com/onmk613/kphase/internal/systemd"
 	"github.com/onmk613/kphase/internal/util/output"
+	"runtime"
 )
 
 // ComponentContainerd 是 containerd 在 BOM、渲染结果与备份中的组件名。
@@ -84,8 +86,11 @@ type Options struct {
 	Paths constants.Paths
 	// BOM 提供运行时组件的版本（用于缺失检查与日志）。
 	BOM *bom.BOM
-	// Release 是当前 kphase 版本，用于定位物料目录。
+	// Release 是当前 kphase 版本，仅用于展示。
 	Release string
+	// MaterialKey 是物料身份 key（见 internal/material），用于定位物料目录；
+	// 为空时退回 Release（兼容旧调用方）。
+	MaterialKey string
 	// InstallDir 是运行二进制的安装目录，空值取 /usr/local/bin。
 	InstallDir string
 	// Report 接收进度消息。
@@ -137,7 +142,17 @@ func (o Options) installDir() string {
 }
 
 // artifactDir 返回本次 release 的物料目录。
-func (o Options) artifactDir() string { return o.Paths.ArtifactDir(o.Release) }
+func (o Options) artifactDir() string {
+	return artifact.ResolveMaterialDir(o.Paths.Artifacts(), o.material(), runtime.GOOS, runtime.GOARCH)
+}
+
+// material 返回物料目录名；未设置 MaterialKey 时退回 Release。
+func (o Options) material() string {
+	if o.MaterialKey != "" {
+		return o.MaterialKey
+	}
+	return o.Release
+}
 
 // DefaultServiceManager 返回当前平台的默认服务管理器（linux 上是 systemd）。
 func DefaultServiceManager() ServiceManager { return systemd.DefaultManager() }
@@ -234,11 +249,11 @@ func MissingCNIPlugins(paths constants.Paths, b *bom.BOM) []string {
 // 来源本身；这里再比较安装目录里的实际文件，堵住“同 release 重新导入物料
 // 后 Check 只看文件存在便跳过安装”的假阳性。没有 meta 的物料也会比较
 // 实际内容；物料缺失时把名字作为漂移返回，让 Check 进入会报清晰错误的安装。
-func InstalledBinaryDrift(paths constants.Paths, installDir string, b *bom.BOM, release string) []string {
-	if b == nil || release == "" {
+func InstalledBinaryDrift(paths constants.Paths, installDir string, b *bom.BOM, materialKey string) []string {
+	if b == nil || materialKey == "" {
 		return nil
 	}
-	root := paths.ArtifactDir(release)
+	root := artifact.ResolveMaterialDir(paths.Artifacts(), materialKey, runtime.GOOS, runtime.GOARCH)
 	var out []string
 	for _, bin := range Binaries(b) {
 		src, err := locateBinary(root, bin)

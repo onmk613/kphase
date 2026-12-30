@@ -30,7 +30,7 @@ make build COMMIT=abc1234 DATE=2026-12-17T00:00:00Z
 发布产物只包含这两个二进制和 `SHA256SUMS`；源码包由 GitHub Release 按 tag
 自动生成，离线物料包（`kphase bundle pack` 的 `.tar.zst`）体积大，不随
 Release 上传。`<release>` 取自 `internal/bom/bom.yaml` 的 `release` 字段
-（当前为 `v1.37.4-kp.1`）。
+（当前为 `v1.37.4-kp.1.0`）。
 
 ## 本地测试
 
@@ -84,7 +84,7 @@ Release 并上传两个 Linux 二进制和校验和。已存在同名 Release �
 发布流程：
 
 1. 更新 `internal/bom/bom.yaml` 的 `release` 并提交；
-2. 推送与 `release` 完全一致的标签，例如 `git tag v1.37.4-kp.1 && git push origin v1.37.4-kp.1`；
+2. 推送与 `release` 完全一致的标签，例如 `git tag v1.37.4-kp.1.0 && git push origin v1.37.4-kp.1.0`；
 3. 在 Actions 页确认 `Release` 工作流通过。
 
 标签与 BOM 的 `release` 不一致时工作流会直接失败。若仓库禁止

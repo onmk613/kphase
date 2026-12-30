@@ -13,8 +13,8 @@ kphase 的发布形态只有一个二进制 `kphase`；造包（`bundle pack`）
 
 ```bash
 # 构建机：默认轻量包（不含镜像）；加 --images 生成完整包
-kphase bundle pack -f cluster.yaml                     # → ./dist/kphase-<release>-linux-amd64-lite.tar.zst
-kphase bundle pack -f cluster.yaml --images            # → ./dist/kphase-<release>-linux-amd64.tar.zst
+kphase bundle pack -f cluster.yaml                     # → ./dist/kphase-<material>-linux-amd64-lite.tar.zst
+kphase bundle pack -f cluster.yaml --images            # → ./dist/kphase-<material>-linux-amd64.tar.zst
 kphase bundle pack -f cluster.yaml --bom ./bom.yaml    # 自定义组件列表/获取 URL
 
 # 严格离线：构建机出包，节点只消费
@@ -43,7 +43,7 @@ kphase bundle verify -f cluster.yaml                  # 本机物料齐备性
 - **唯一根目录**：`/usr/local/kphase/` 下集中 `node.yaml`、`cluster.yaml`、`desired/`、
   `artifacts/`、`backup/`、`state/`、`hostinit.json`；用各命令的 `--data-dir` 可以把整个目录换到
   其他位置（不是 root 继承的全局 flag）。
-- 物料布局：`/usr/local/kphase/artifacts/<release>/` 下 `meta.json`、`bin/<category>/<name>`、
+- 物料布局：`/usr/local/kphase/artifacts/<material>/<os>-<arch>[-lite]/` 下 `meta.json`、`bin/<category>/<name>`、
   可选 `images/`；kphase 二进制不在这里，单独发布。物料目录权限固定为 `0755`（物料不是
   秘密；非 root 的 `bundle list/verify` 也要能读 `meta.json`）。
 - **运行二进制不在物料目录**：安装 phase 把组件二进制直接复制到 `/usr/local/bin/<name>`，
@@ -61,7 +61,22 @@ kphase bundle verify -f cluster.yaml                  # 本机物料齐备性
 
 - **Kubernetes patch 用单个 `kubernetesVersion` 控制**：例如 `kubernetesVersion: <version>`，
   全部 k8s 组件（含 kube-proxy）整组跟随它，不能逐个指定。生效 BOM 的 `kubernetes`/`release`
-  同步改写为 `<version>` / `<version>-kp.<n>`。任意版本都允许，与默认版本不同时只打印 warning。
+  同步改写为 `<version>` / `<version>-kp.<n>.<m>`。任意版本都允许，与默认版本不同时只打印 warning。
+- **版本号 `v<k8s>-kp.<N>.<M>`**：`N` 是物料线，物料内容（默认组件版本、打包规则）变化才递增并让
+  `M` 归 0；`M` 只用于不改变物料内容的变更（kphase 自身修复、CLI、cluster.yaml 结构等）。
+  同一物料线 `kp.N.*` 默认共用一份物料。
+- **物料身份（material key）与 release 分开**：
+  - 官方默认物料（生效 BOM 与内嵌默认 BOM 指纹相同）：`v<k8s>-kp.<N>`，与完整 release 无关；
+  - 站点物料（cluster.yaml 覆盖了任意组件版本/镜像/`kubernetesVersion`，或用 `--bom`）：
+    `v<k8s>-x-<12 位指纹>`，前缀取生效的 kubernetes 版本，不带 kp 号。站点物料按内容寻址，
+    任何版本的 kphase 只要由生效 BOM 算出同一个 key 就能复用。
+  - 归档名 `kphase-<material>-<os>-<arch>[-lite].tar.zst`；落盘目录
+    `artifacts/<material>/<os>-<arch>[-lite]/`（完整包优先，其次轻量包）。
+  - `meta.json` 同时记录 `release`（打出它的 kphase 版本，仅作来源）与 `materialKey`。
+  - `bundle load`/`verify` 与 `install` 按 material key 匹配；`node repair` 只在物料 key
+    变化时才把组件当作“二进制变了”要求 `--allow-release-mismatch` 并重启，纯 kp 修订不动物料。
+- **下载缓存全局共享**：`<cache-dir>/<component>/<arch>/<source-hash>` 与
+  `<cache-dir>/_sources/<arch>/<source-hash>`，不再按 release 分层，同一组件跨物料复用。
 - **物料内只有二进制**：打包时解开组件压缩包，只保留 `bin/<category>/<name>`；CNI 默认保留上游
   归档里的全部 18 个插件（`bin/cni/`）。节点 `bundle load` 后按 BOM 白名单逐个复制到
   `/opt/cni/bin`，不解压任何组件压缩包。
@@ -76,10 +91,9 @@ kphase bundle verify -f cluster.yaml                  # 本机物料齐备性
 
 ## 4. 缓存与输出目录
 
-- **目录边界**：`--cache-dir` 是下载缓存根目录，实际按
-  `<cache-dir>/<release>/` 隔离（单文件在 `<component>/<arch>/<source-hash>`，Kubernetes
-  这类多组件共享的 tarball 在 `_sources/<arch>/<source-hash>`，只下载一次）；`--out-dir` 只接收最终归档与
-  `.sha256`，输出目录不能与该 release 的缓存目录互相包含；组装暂存目录建在 `--out-dir` 所在的
+- **目录边界**：`--cache-dir` 是下载缓存根目录（单文件在 `<component>/<arch>/<source-hash>`，Kubernetes
+  这类多组件共享的 tarball 在 `_sources/<arch>/<source-hash>`，只下载一次，跨 release 共享）；`--out-dir` 只接收最终归档与
+  `.sha256`，输出目录不能与缓存目录互相包含；组装暂存目录建在 `--out-dir` 所在的
   文件系统（避免把几 GiB 物料压进可能是 tmpfs 的系统临时目录），打包结束后删除，不留在输出目录里。
 - 缓存 key 含展开后的 source URL 哈希，改 BOM URL/版本不会命中旧文件；`--refresh` 可强制重下组件。
 - 内置 BOM 的 k8s 组件共用一个 `kubernetes-server-linux-<arch>.tar.gz`，缓存位于

@@ -128,7 +128,8 @@ func TestWithVersionOverridesKubernetesPatch(t *testing.T) {
 	if effective.Kubernetes != next {
 		t.Errorf("kubernetes = %s, want %s", effective.Kubernetes, next)
 	}
-	wantRelease := next + "-kp." + strconv.Itoa(mustRelease(t, base.Release).Patch)
+	baseRel := mustRelease(t, base.Release)
+	wantRelease := next + "-kp." + strconv.Itoa(baseRel.Patch) + "." + strconv.Itoa(baseRel.Revision)
 	if effective.Release != wantRelease {
 		t.Errorf("release = %s, want %s", effective.Release, wantRelease)
 	}
