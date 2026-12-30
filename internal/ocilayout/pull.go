@@ -104,9 +104,11 @@ func hasImage(lp layout.Path, ref string, plat *v1.Platform) (bool, error) {
 		if plat == nil || d.Platform == nil {
 			return true, nil
 		}
-		// 只比较 os/arch/variant：这是 index 里标识平台的三个字段，
-		// 与 SelectForPlatform、pack 的缺失判断口径一致。
-		if d.Platform.OS == plat.OS && d.Platform.Architecture == plat.Architecture && d.Platform.Variant == plat.Variant {
+		// 比较 os/arch；请求没有指定 variant 时忽略条目 variant（linux/arm64
+		// 与 linux/arm64/v8 视为同一平台），与 PlatformMatches 和
+		// SelectForPlatform 的口径一致，避免每次 pack 都重复拉取同一镜像。
+		if d.Platform.OS == plat.OS && d.Platform.Architecture == plat.Architecture &&
+			(plat.Variant == "" || d.Platform.Variant == plat.Variant) {
 			return true, nil
 		}
 	}

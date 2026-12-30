@@ -429,3 +429,33 @@ func TestStructuralEntryRules(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallReextractsWhenMetaWasTampered 固定：目标目录的 meta.json 被改写后，
+// 同一归档重新导入必须重新解包修复，不能凭旧的 .complete 跳过。
+func TestInstallReextractsWhenMetaWasTampered(t *testing.T) {
+	root, meta := testMaterial(t)
+	archive := writeTestArchive(t, root, meta)
+	dest := filepath.Join(t.TempDir(), "material")
+	if _, err := Install(context.Background(), archive, dest, InstallOptions{}); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	metaPath := filepath.Join(dest, MetaName)
+	original, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 只改空白：仍是合法 meta，旧实现会把它当成完整安装跳过。
+	if err := os.WriteFile(metaPath, append(append([]byte{}, original...), '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(context.Background(), archive, dest, InstallOptions{}); err != nil {
+		t.Fatalf("re-Install: %v", err)
+	}
+	restored, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(restored) != string(original) {
+		t.Fatalf("被改写的 meta.json 应通过重新解包恢复")
+	}
+}

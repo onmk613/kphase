@@ -76,3 +76,24 @@ func TestVerifyDirModeAndUnknown(t *testing.T) {
 		t.Fatalf("unknown not reported: %+v", report.Unknown)
 	}
 }
+
+// TestVerifyDirReportsDeclaredImagesMissingFromLayout 固定：meta 声明的镜像
+// 在 OCI layout 里不存在时 verify 必须失败，而不是等节点导入才暴露。
+func TestVerifyDirReportsDeclaredImagesMissingFromLayout(t *testing.T) {
+	dest, meta := installTestMaterial(t)
+	meta.Images = []ImageEntry{{Component: "coredns", Reference: "registry.k8s.io/coredns:v1.0.0"}}
+	data, err := MarshalMeta(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, MetaName), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := VerifyDir(dest, VerifyOptions{NoArch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.OK() || len(report.ImageMismatches) != 1 || report.ImageMismatches[0] != "registry.k8s.io/coredns:v1.0.0" {
+		t.Fatalf("缺失的声明镜像未报告: %+v", report)
+	}
+}

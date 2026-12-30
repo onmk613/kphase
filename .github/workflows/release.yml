@@ -38,7 +38,7 @@ jobs:
             exit 1
           fi
 
-      - name: Build release archives
+      - name: Build release binaries
         run: make release
 
       - name: Smoke test
@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
-          assets=(dist/release/*.tar.gz dist/release/SHA256SUMS)
+          assets=(dist/release/kphase-linux-amd64 dist/release/kphase-linux-arm64 dist/release/SHA256SUMS)
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
           else

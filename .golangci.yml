@@ -1,0 +1,28 @@
+version: "2"
+
+run:
+  timeout: 5m
+  # 生产代码是门禁对象；测试辅助函数允许为了可读性保留未用参数。
+  tests: false
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - unconvert
+    - unparam
+    - misspell
+    - gocritic
+    - gocognit
+    - gocyclo
+    - dupl
+  settings:
+    # 全部函数已压到 30 以下；新增函数超过默认阈值应拆分。
+    gocognit:
+      min-complexity: 30
+    gocyclo:
+      min-complexity: 30

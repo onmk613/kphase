@@ -30,7 +30,7 @@ func (p *Phase) runJoin(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 	if err != nil {
 		return err
 	}
-	defer cli.Close()
+	defer func() { _ = cli.Close() }()
 	members, err := cli.Members(ctx)
 	if err != nil {
 		return fmt.Errorf("%w; joining requires reading cluster state from an existing member (first run `etcdctl endpoint health` with the cluster certificates on any master)", err)
@@ -92,14 +92,14 @@ func (p *Phase) runJoin(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 		c.Reporter().Infof("member %s is already a voting member; promote not needed", local.Name)
 		return nil
 	}
-	return p.waitAndPromote(ctx, c, prov, cli, id)
+	return p.waitAndPromote(ctx, c, prov, cli, id, addedLearner)
 }
 
 // waitAndPromote 等待 learner 追平后 promote。
 // 追平判据：本机 Status.RaftIndex ≥ leader 的 RaftIndex（leader 不可达时用
 // 可达成员里最大的 RaftIndex）。轮询是有界的：Timeout/PollInterval 决定最大轮数，
 // Sleep 可注入，因此等待不会真正阻塞。
-func (p *Phase) waitAndPromote(ctx context.Context, c *phase.Context, prov etcdapi.Provider, cli etcdapi.API, id uint64) error {
+func (p *Phase) waitAndPromote(ctx context.Context, c *phase.Context, prov etcdapi.Provider, cli etcdapi.API, id uint64, addedLearner bool) error {
 	local := prov.Local()
 	opts := p.pollOptions(c)
 	timeout := opts.Timeout
@@ -134,8 +134,15 @@ func (p *Phase) waitAndPromote(ctx context.Context, c *phase.Context, prov etcda
 	if ctx.Err() != nil {
 		return err
 	}
-	return fmt.Errorf("timed out waiting for the learner to catch up and be promoted (%s): %w; the learner added by this join has been rolled back (member removed, data directory deleted); "+
-		"inspect the RaftIndex gap with etcdctl member list / endpoint status, fix the issue, and rerun join (it will rejoin from scratch as a new learner)",
+	if addedLearner {
+		return fmt.Errorf("timed out waiting for the learner to catch up and be promoted (%s): %w; the learner added by this join has been rolled back (member removed, data directory deleted); "+
+			"inspect the RaftIndex gap with etcdctl member list / endpoint status, fix the issue, and rerun join (it will rejoin from scratch as a new learner)",
+			timeout, err)
+	}
+	// 续跑的 join 复用已存在的 learner：defer 不会回滚，数据目录也保留着，
+	// 提示必须如实说明，否则运维会误以为需要重新加入。
+	return fmt.Errorf("timed out waiting for the existing learner to catch up and be promoted (%s): %w; it was left in place and this node's data directory was kept; "+
+		"inspect the RaftIndex gap with etcdctl member list / endpoint status, fix the issue, and rerun join to continue",
 		timeout, err)
 }
 
@@ -153,10 +160,12 @@ func (p *Phase) cleanupFailedJoin(ctx context.Context, c *phase.Context, cli etc
 		report.Warnf("rollback: failed to stop %s: %v; run systemctl stop %s manually", local.ServiceName, err, local.ServiceName)
 	}
 	if err := p.local().RemoveDir(local.DataDir); err != nil {
-		report.Warnf("rollback: failed to delete data directory %s: %v; delete it manually and retry", local.DataDir, err)
-	} else {
-		report.Infof("rollback: deleted data directory %s written by this join", local.DataDir)
+		report.Warnf("rollback: failed to delete data directory %s: %v; the learner %x was left in the cluster on purpose (removing it now would leave a new member ID with stale WAL data); "+
+			"delete the directory manually, then run `etcdctl member remove %x`, and retry join",
+			local.DataDir, err, id, id)
+		return
 	}
+	report.Infof("rollback: deleted data directory %s written by this join", local.DataDir)
 	if err := cli.RemoveMember(ctx, id); err != nil {
 		report.Warnf("rollback: failed to remove learner %x: %v; run etcdctl member remove %x manually and retry", id, err, id)
 		return

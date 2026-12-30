@@ -16,6 +16,7 @@ import (
 	"github.com/onmk613/kphase/internal/phase"
 	"github.com/onmk613/kphase/internal/pki"
 	"github.com/onmk613/kphase/internal/util/fsutil"
+	"github.com/onmk613/kphase/internal/util/output"
 )
 
 // PhaseName 是 `certs` phase 的名称。
@@ -246,19 +247,51 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 
 func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) error {
 	report := c.Reporter()
-	spec := c.Cluster
 
 	// 1. CA 与 SA 密钥（幂等：已存在且可用就复用，绝不重签 CA）。
+	kas, err := loadCAsForPhase(c, report)
+	if err != nil {
+		return err
+	}
+	if err := ensureServiceAccountKeys(c); err != nil {
+		return err
+	}
+
+	// 2. 叶子证书。
+	targets, err := desiredTargets(c)
+	if err != nil {
+		return err
+	}
+	reissued := map[string]bool{}
+	for _, component := range pendingRestarts(c) {
+		reissued[component] = true
+	}
+	if err := issueLeafCerts(c, report, kas, targets, reissued); err != nil {
+		return err
+	}
+	if err := restart(ctx, c, reissued); err != nil {
+		return err
+	}
+	return clearRestartMarker(c)
+}
+
+// loadCAsForPhase 加载或创建本机的全部 CA。
+func loadCAsForPhase(c *phase.Context, report output.Reporter) (map[pki.CAID]*pki.CA, error) {
 	kas := map[pki.CAID]*pki.CA{}
 	for _, pair := range caPairs(c) {
-		ca, err := loadOrCreateCA(pair, spec, c)
+		ca, err := loadOrCreateCA(pair, c.Cluster, c)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		kas[pair.ID] = ca
 		certPath, _ := pair.Paths(c.Paths)
 		report.Debugf("CA %s ready (%s)", pair.CN(), certPath)
 	}
+	return kas, nil
+}
+
+// ensureServiceAccountKeys 校验或（仅 init 节点）生成 ServiceAccount 密钥对。
+func ensureServiceAccountKeys(c *phase.Context) error {
 	saKey := c.Paths.ServiceAccountKey()
 	saPub := c.Paths.ServiceAccountPub()
 	if _, err := pki.LoadServiceAccountKeyPair(saPub, saKey); err != nil {
@@ -279,61 +312,62 @@ func (p *Phase) run(ctx context.Context, c *phase.Context, restart restartFunc) 
 			}
 		}
 	}
+	return nil
+}
 
-	// 2. 叶子证书。
-	targets, err := desiredTargets(c)
-	if err != nil {
-		return err
-	}
-	reissued := map[string]bool{}
-	for _, component := range pendingRestarts(c) {
-		reissued[component] = true
-	}
+// issueLeafCerts 逐张检查/重签叶子证书，并把受影响组件并入 reissued。
+func issueLeafCerts(c *phase.Context, report output.Reporter, kas map[pki.CAID]*pki.CA, targets []desiredCert, reissued map[string]bool) error {
 	for _, t := range targets {
-		certPath, keyPath := t.leaf.Paths(c.Paths)
-		var issuer *x509.Certificate
-		if ca, ok := kas[t.leaf.CA]; ok {
-			issuer = ca.Cert
-		}
-		if !pki.CertificateNeedsRenewal(certPath, keyPath, issuer, t.cfg.Validity, constants.DefaultCertWarnBefore, time.Now()) {
-			// 证书“有效”不等于“仍是期望的身份”：SAN/CN/O/EKU 变化、或 CA 被替换
-			// （旧 CA 签发的证书）都必须重签，否则新增 externalEndpoint/certSAN 或
-			// join --replace-pki 之后 apiserver 会继续出示旧证书。
-			matches, matchErr := pki.CertificateMatchesConfig(certPath, t.cfg, issuer)
-			if matchErr == nil && matches {
-				// CertificateNeedsRenewal 已经判过续期窗口与 CA 到期上限。
-				report.Debugf("certificate %s exists, is valid, was issued by the current CA, and matches the expected SANs; skipping", certPath)
-				continue
-			}
-		}
-		ca, ok := kas[t.leaf.CA]
-		if !ok {
-			return fmt.Errorf("issuing %s requires a CA, but that CA does not exist on this host", t.cfg.CommonName)
-		}
-		// 在写证书之前落盘 marker：写成功但随后崩溃/重启失败时，下一次
-		// Check 仍能发现“证书已换、组件未重启”。
-		for _, component := range t.leaf.Restart {
-			reissued[component] = true
-		}
-		if err := writeRestartMarker(c, reissued); err != nil {
-			return fmt.Errorf("failed to record pending certificate restarts: %w", err)
-		}
-		issued, err := ca.Issue(t.cfg)
-		if err != nil {
-			return fmt.Errorf("issue %s: %w", t.cfg.CommonName, err)
-		}
-		if err := pki.WriteCertAndKey(certPath, keyPath, issued.Cert, issued.Key); err != nil {
+		if err := issueLeafCert(c, report, kas, t, reissued); err != nil {
 			return err
 		}
-		for _, warning := range issued.Warnings {
-			report.Warnf("%s", warning)
-		}
-		report.Infof("issued %s", certPath)
 	}
-	if err := restart(ctx, c, reissued); err != nil {
+	return nil
+}
+
+// issueLeafCert 在证书缺失、进入续期窗口、SAN/CN/O/EKU 变化或 CA 已被替换时
+// 重签一张叶子证书；写证书前先记录待重启组件。
+func issueLeafCert(c *phase.Context, report output.Reporter, kas map[pki.CAID]*pki.CA, t desiredCert, reissued map[string]bool) error {
+	certPath, keyPath := t.leaf.Paths(c.Paths)
+	var issuer *x509.Certificate
+	if ca, ok := kas[t.leaf.CA]; ok {
+		issuer = ca.Cert
+	}
+	if !pki.CertificateNeedsRenewal(certPath, keyPath, issuer, t.cfg.Validity, constants.DefaultCertWarnBefore, time.Now()) {
+		// 证书“有效”不等于“仍是期望的身份”：SAN/CN/O/EKU 变化、或 CA 被替换
+		// （旧 CA 签发的证书）都必须重签，否则新增 externalEndpoint/certSAN 或
+		// join --replace-pki 之后 apiserver 会继续出示旧证书。
+		matches, matchErr := pki.CertificateMatchesConfig(certPath, t.cfg, issuer)
+		if matchErr == nil && matches {
+			// CertificateNeedsRenewal 已经判过续期窗口与 CA 到期上限。
+			report.Debugf("certificate %s exists, is valid, was issued by the current CA, and matches the expected SANs; skipping", certPath)
+			return nil
+		}
+	}
+	ca, ok := kas[t.leaf.CA]
+	if !ok {
+		return fmt.Errorf("issuing %s requires a CA, but that CA does not exist on this host", t.cfg.CommonName)
+	}
+	// 在写证书之前落盘 marker：写成功但随后崩溃/重启失败时，下一次
+	// Check 仍能发现“证书已换、组件未重启”。
+	for _, component := range t.leaf.Restart {
+		reissued[component] = true
+	}
+	if err := writeRestartMarker(c, reissued); err != nil {
+		return fmt.Errorf("failed to record pending certificate restarts: %w", err)
+	}
+	issued, err := ca.Issue(t.cfg)
+	if err != nil {
+		return fmt.Errorf("issue %s: %w", t.cfg.CommonName, err)
+	}
+	if err := pki.WriteCertAndKey(certPath, keyPath, issued.Cert, issued.Key); err != nil {
 		return err
 	}
-	return clearRestartMarker(c)
+	for _, warning := range issued.Warnings {
+		report.Warnf("%s", warning)
+	}
+	report.Infof("issued %s", certPath)
+	return nil
 }
 
 // restartComponents 让已经运行的组件加载新证书。

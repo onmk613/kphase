@@ -12,6 +12,7 @@ import (
 	"github.com/onmk613/kphase/internal/phase"
 	hostinitphase "github.com/onmk613/kphase/internal/phase/hostinit"
 	renderpkg "github.com/onmk613/kphase/internal/render"
+	"github.com/onmk613/kphase/internal/util/output"
 )
 
 // runDiff 打印本机受管文件与期望状态的差异，不做任何写操作。
@@ -38,50 +39,66 @@ func runDiff(ctx context.Context, opts *Options, pc *phase.Context, plan *Plan) 
 		report.Infof("all %d managed files on this machine match the desired state", len(spec.Files))
 	} else {
 		report.Infof("%d files differ from the desired state (of %d managed files):", driftCount, len(spec.Files))
-		for _, ch := range changes {
-			report.Infof("%s  %s", changeLabel(ch.Kind), ch.File.Path)
-			if ch.Kind == renderpkg.ChangeRemoved || ch.File.Secret {
-				continue
-			}
-			live, err := os.ReadFile(ch.File.Path)
-			if err != nil {
-				continue
-			}
-			for _, line := range shortLineDiff(live, ch.File.Content, 6) {
-				report.Infof("    %s", line)
-			}
-		}
+		reportFileChanges(report, changes)
 	}
 	// host-init 的文件/sysctl 不在 render.Spec 里；在真实主机上顺带做一次只读校验。
-	// 路径前缀（Root != "") 下跳过：hostinit 的路径是真实主机的绝对路径。
-	if opts.Paths.Root == "" && opts.Cluster != nil {
-		host, ok := opts.Cluster.Cluster.Hosts.FindHost(plan.ConfigName)
-		if ok {
-			steps, err := hostinit.Plan(opts.Cluster, host)
-			if err == nil {
-				applier := hostinitphase.NewApplier()
-				// 带 journal 校验：hook/module 步骤只有在有"已执行"凭据时才可能通过，
-				// 否则 --diff 会把它们一律当作已收敛。
-				journal, _ := hostinit.Load(opts.Paths.HostInitRecord())
-				results, verifyErr := hostinit.VerifyStepsWithJournal(ctx, journal, steps, applier, true)
-				if verifyErr != nil {
-					report.Warnf("host baseline verification failed: %v", verifyErr)
-				} else {
-					for _, r := range results {
-						if r.OK {
-							continue
-						}
-						driftCount++
-						report.Infof("diff  host-init/%s  %s", r.Step.ID, r.Step.Title)
-					}
-				}
-			}
-		}
-	}
+	driftCount += verifyHostBaseline(ctx, opts, plan, report)
 	if driftCount > 0 && opts.DiffExitCode {
 		return fmt.Errorf("%w (%d differences)", ErrDiffFound, driftCount)
 	}
 	return nil
+}
+
+// reportFileChanges 打印每个受管文件的变更，并对非删除/非秘密文件展示短 diff。
+func reportFileChanges(report output.Reporter, changes []renderpkg.FileChange) {
+	for _, ch := range changes {
+		report.Infof("%s  %s", changeLabel(ch.Kind), ch.File.Path)
+		if ch.Kind == renderpkg.ChangeRemoved || ch.File.Secret {
+			continue
+		}
+		live, err := os.ReadFile(ch.File.Path)
+		if err != nil {
+			continue
+		}
+		for _, line := range shortLineDiff(live, ch.File.Content, 6) {
+			report.Infof("    %s", line)
+		}
+	}
+}
+
+// verifyHostBaseline 只读校验 host-init 步骤（hook/module 等不在 render.Spec
+// 里），返回发现的差异数。路径前缀（Root != ""）下跳过：hostinit 的路径是
+// 真实主机的绝对路径。
+func verifyHostBaseline(ctx context.Context, opts *Options, plan *Plan, report output.Reporter) int {
+	if opts.Paths.Root != "" || opts.Cluster == nil {
+		return 0
+	}
+	host, ok := opts.Cluster.Cluster.Hosts.FindHost(plan.ConfigName)
+	if !ok {
+		return 0
+	}
+	steps, err := hostinit.Plan(opts.Cluster, host)
+	if err != nil {
+		return 0
+	}
+	applier := hostinitphase.NewApplier()
+	// 带 journal 校验：hook/module 步骤只有在有"已执行"凭据时才可能通过，
+	// 否则 --diff 会把它们一律当作已收敛。
+	journal, _ := hostinit.Load(opts.Paths.HostInitRecord())
+	results, verifyErr := hostinit.VerifyStepsWithJournal(ctx, journal, steps, applier, true)
+	if verifyErr != nil {
+		report.Warnf("host baseline verification failed: %v", verifyErr)
+		return 0
+	}
+	drift := 0
+	for _, r := range results {
+		if r.OK {
+			continue
+		}
+		drift++
+		report.Infof("diff  host-init/%s  %s", r.Step.ID, r.Step.Title)
+	}
+	return drift
 }
 
 // filterEtcdBootstrapChanges 去掉“已初始化 etcd 的引导参数差异”这种伪变更：

@@ -57,10 +57,10 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 				return nil
 			}
 			reporter := opts.ReporterOrDiscard()
-			reporter.Infof("Cluster initialization complete (clusterID=%s); init does not create join credentials for other nodes.", result.ClusterID)
-			reporter.Infof("To add nodes, run on this host:")
-			reporter.Infof("  kphase token create                 # worker (default)")
-			reporter.Infof("  kphase token create --role master   # control plane/master")
+			reporter.Result(true, "Cluster initialization complete (clusterID=%s)", result.ClusterID)
+			reporter.Infof("Join credentials are not created automatically; to add nodes, run on this host:\n" +
+				"kphase token create                 # worker (default)\n" +
+				"kphase token create --role master   # control plane/master")
 			return nil
 		},
 	}

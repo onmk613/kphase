@@ -204,7 +204,7 @@ func DesiredSpec(c *Context) (*render.Spec, error) {
 }
 
 // Phase 是一个可独立执行的步骤。
-// 与早期的接口相比，这里把 `n *clusterconfig.NodeConfig` 收进 *Context：
+// 这里把 `n *clusterconfig.NodeConfig` 收进 *Context：
 // 渲染一个节点需要 cluster.yaml、BOM、路径和生成号，只传 node.yaml 不够。
 type Phase interface {
 	// Name 是 phase 的名称。
@@ -273,4 +273,15 @@ func (s Summary) Applied() []string {
 		}
 	}
 	return out
+}
+
+// Unchanged 返回检查已通过、本次无需改动的 phase 数量。
+func (s Summary) Unchanged() int {
+	n := 0
+	for _, r := range s.Results {
+		if r.Applies && r.Done && r.Err == nil {
+			n++
+		}
+	}
+	return n
 }

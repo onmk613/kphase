@@ -9,7 +9,7 @@ import (
 )
 
 func (o *PreflightOptions) checkPorts(ctx context.Context) Result {
-	var busy, unknown []string
+	var busy, owned, unknown []string
 	ports := uniqueSocketPorts(o.Ports)
 	for _, p := range ports {
 		free, err := o.PortChecker.Free(ctx, p.Protocol, p.Port)
@@ -17,6 +17,16 @@ func (o *PreflightOptions) checkPorts(ctx context.Context) Result {
 		case err != nil:
 			unknown = append(unknown, fmt.Sprintf("%s (%v)", describePort(p), err))
 		case !free:
+			// 中断的 init/join 重跑时，kphase 自己上一轮启动的服务仍在监听
+			// 对应端口。只有代表该端口的托管 unit 确实 active、且端口由
+			// unit 自身进程直接绑定时才放行；Pod 托管的端口无法从 unit 状态
+			// 证明占用者身份，其他进程占用仍然是硬失败。
+			if !p.PodHosted {
+				if active, activeErr := o.activeManagedUnit(ctx, p); activeErr == nil && active {
+					owned = append(owned, describePort(p))
+					continue
+				}
+			}
 			busy = append(busy, describePort(p))
 		}
 	}
@@ -25,9 +35,20 @@ func (o *PreflightOptions) checkPorts(ctx context.Context) Result {
 		return result(CheckPorts, Fail, "ports already in use: "+strings.Join(busy, ", "))
 	case len(unknown) > 0:
 		return result(CheckPorts, Warn, "cannot confirm the following ports are free: "+strings.Join(unknown, ", "))
+	case len(owned) > 0:
+		return result(CheckPorts, Warn, "ports in use by active kphase-managed services (expected when resuming or retrying an install): "+strings.Join(owned, ", "))
 	default:
 		return result(CheckPorts, Pass, fmt.Sprintf("all %d ports are free", len(ports)))
 	}
+}
+
+// activeManagedUnit 询问端口对应的托管 unit 是否仍 active。
+// 没有配置查询函数、端口没有托管 unit、或查询失败时都返回 false（按冲突处理）。
+func (o *PreflightOptions) activeManagedUnit(ctx context.Context, p PortSpec) (bool, error) {
+	if o.ActiveUnit == nil || p.Unit == "" {
+		return false, nil
+	}
+	return o.ActiveUnit(ctx, p.Unit)
 }
 
 // checkKernel 检查内核版本（RHEL/Rocky 8 系列使用回移植内核，只 Warn）。

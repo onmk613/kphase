@@ -6,8 +6,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/hostinit"
 	"github.com/onmk613/kphase/internal/phase"
+	"github.com/onmk613/kphase/internal/systemd"
+	"github.com/onmk613/kphase/internal/util/fsutil"
 )
 
 // PhaseName 是 `preflight` phase 的名称。
@@ -21,6 +24,8 @@ type Phase struct {
 	// PortChecker 与 CommandLookup 是可注入的接缝。
 	PortChecker   hostinit.PortChecker
 	CommandLookup hostinit.CommandLookup
+	// UnitActive 报告 kphase 托管 unit 是否 active；为 nil 时查询本机 systemd。
+	UnitActive func(ctx context.Context, unit string) (bool, error)
 	// Facts 缓存已采集的主机信息：Run/DescribeDryRun 可能连续调用，
 	// 一次采集即可。零值表示尚未采集。
 	Facts *hostinit.Facts
@@ -39,8 +44,8 @@ func (p *Phase) Check(context.Context, *phase.Context) (bool, error) { return fa
 func (p *Phase) AlwaysPending() bool { return true }
 
 // DescribeDryRun 让 `init --dry-run` 真正得到预检结果。
-// preflight 只读主机，因此 dry-run 下可以完整执行全部检查并把结论打印出来；
-// 以前 Run 里有一个 c.DryRun 分支，但 Runner 在 dry-run 下从不调用 Run。
+// preflight 只读主机，因此 dry-run 下可以完整执行全部检查并把结论打印出来。
+// Runner 在 dry-run 下不调用 Run，预览只走本方法。
 func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string, error) {
 	facts, err := p.collect(ctx, c)
 	if err != nil {
@@ -56,11 +61,12 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 		}
 		lines = append(lines, fmt.Sprintf("[%s] %s: %s", r.Status, r.Name, msg))
 	}
-	if failed > 0 {
+	switch {
+	case failed > 0:
 		lines = append(lines, fmt.Sprintf("preflight will fail: %d checks failed, %d warnings (fix them and rerun)", failed, warned))
-	} else if warned > 0 {
+	case warned > 0:
 		lines = append(lines, fmt.Sprintf("preflight will pass with %d warnings", warned))
-	} else {
+	default:
 		lines = append(lines, fmt.Sprintf("preflight will pass (%d checks)", len(results)))
 	}
 	return lines, nil
@@ -129,12 +135,27 @@ func (p *Phase) options(c *phase.Context, facts *hostinit.Facts) *hostinit.Prefl
 		AllowCgroupV1:    kubernetesMinor(c) < 35,
 		RequiredCommands: requiredCommands(c),
 	}
+	// 只有 kphase 托管过的本机（已安装，或上一轮 init/join 留下了未完成
+	// 安装记录）才可能把"端口被占用"归因于 kphase 自己启动的 unit。否则
+	// 同名 unit 可能属于 kubeadm 等其它发行版，豁免会放行错误的主机。
+	if c != nil && c.Paths != (constants.Paths{}) &&
+		(fsutil.FileExists(c.Paths.NodeConfig()) || fsutil.FileExists(c.Paths.InstallIntent())) {
+		opts.ActiveUnit = p.unitActive
+	}
 	if c.Cluster != nil {
 		if c.Cluster.KubeProxyEnabled() {
 			opts.KubeProxyMode = c.Cluster.Cluster.Network.KubeProxy.Mode
 		}
 	}
 	return opts
+}
+
+// unitActive 查询托管 unit 是否 active；测试可注入 UnitActive。
+func (p *Phase) unitActive(ctx context.Context, unit string) (bool, error) {
+	if p.UnitActive != nil {
+		return p.UnitActive(ctx, unit)
+	}
+	return systemd.DefaultManager().IsActive(ctx, unit)
 }
 
 // remediation 渲染失败检查项的修复提示。

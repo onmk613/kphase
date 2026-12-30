@@ -221,74 +221,104 @@ func (b *Bundle) WriteTo(paths constants.Paths, force bool, report func(string, 
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	// 先做全量冲突预检，再写任何文件。
-	// 证书包按 key 排序写盘，encryption/config.yaml、ca.crt、sa.key 都排在
-	// ca.key 之前；如果只在处理 ca.key 时才报冲突，用户看到的是一条“失败”
-	// 命令，但本机密钥材料已经被不可逆改写了。
 	if !force {
-		for _, key := range keys {
-			if !conflictSensitive(key) {
-				continue
-			}
-			target, err := TargetPath(paths, key)
-			if err != nil {
-				return err
-			}
-			existing, err := os.ReadFile(target)
-			switch {
-			case err == nil && string(existing) == string(b.Files[key]):
-				continue
-			case err == nil:
-				return fmt.Errorf("%w: %s already exists and differs from the cluster material; overwriting would invalidate issued certificates or encrypted Secrets. "+
-					"Add --replace-pki if you intend to rebuild this host's PKI/encryption keys, or run kphase reset first", ErrCAKeyConflict, target)
-			case errors.Is(err, fs.ErrNotExist):
-				continue
-			default:
-				return fmt.Errorf("failed to check existing file %s: %w", target, err)
-			}
+		if err := checkCAConflicts(paths, b, keys); err != nil {
+			return err
 		}
 	}
 	for _, key := range keys {
-		content := b.Files[key]
-		mode, ok := fileModeFor(key)
-		if !ok {
-			return fmt.Errorf("%w: %s has no defined file mode", ErrUnknownFile, key)
+		if err := writeBundleFile(paths, b, key, force, report); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkCAConflicts 写盘前先做全量冲突预检。
+// 证书包按 key 排序写盘，encryption/config.yaml、ca.crt、sa.key 都排在
+// ca.key 之前；如果只在处理 ca.key 时才报冲突，用户看到的是一条“失败”
+// 命令，但本机密钥材料已经被不可逆改写了。
+func checkCAConflicts(paths constants.Paths, b *Bundle, keys []string) error {
+	for _, key := range keys {
+		if !conflictSensitive(key) {
+			continue
 		}
 		target, err := TargetPath(paths, key)
 		if err != nil {
 			return err
 		}
-		// replaceCA 记录本次是否真的用 --replace-pki 替换了一个已存在且内容不同的
-		// CA 私钥；只有这种情况才需要让旧 CA 签发的叶子证书失效。
-		var replaceCA *pki.CAID
-		if caID, isCA := caIDForPrivateKey(key); isCA {
-			existing, err := os.ReadFile(target)
-			switch {
-			case err == nil && string(existing) == string(content):
-				report("identical CA private key already exists; skipping %s", target)
-				continue
-			case err == nil && !force:
-				// 预检已经拦过；保留这里作为防御（调用方可能绕过预检）。
-				return fmt.Errorf("%w: %s already exists and differs from the cluster CA; overwriting would invalidate issued certificates. "+
-					"Add --replace-pki if you intend to rebuild this host's PKI, or run kphase reset first", ErrCAKeyConflict, target)
-			case err != nil && !errors.Is(err, fs.ErrNotExist):
-				return fmt.Errorf("failed to check existing CA private key %s: %w", target, err)
-			case err == nil:
-				replaceCA = &caID
-			}
-		}
-		changed, err := fsutil.WriteFileIfChanged(target, content, mode)
-		if err != nil {
-			return fmt.Errorf("failed to write %s: %w", target, err)
-		}
-		if changed {
-			report("wrote %s", target)
-		}
-		if replaceCA != nil && changed {
-			invalidateLeavesOf(paths, *replaceCA, report)
+		existing, err := os.ReadFile(target)
+		switch {
+		case err == nil && string(existing) == string(b.Files[key]):
+			continue
+		case err == nil:
+			return fmt.Errorf("%w: %s already exists and differs from the cluster material; overwriting would invalidate issued certificates or encrypted Secrets. "+
+				"Add --replace-pki if you intend to rebuild this host's PKI/encryption keys, or run kphase reset first", ErrCAKeyConflict, target)
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		default:
+			return fmt.Errorf("failed to check existing file %s: %w", target, err)
 		}
 	}
 	return nil
+}
+
+// writeBundleFile 写出证书包里的一个文件；CA 私钥被替换时让它签发的叶子失效。
+func writeBundleFile(paths constants.Paths, b *Bundle, key string, force bool, report func(string, ...any)) error {
+	content := b.Files[key]
+	mode, ok := fileModeFor(key)
+	if !ok {
+		return fmt.Errorf("%w: %s has no defined file mode", ErrUnknownFile, key)
+	}
+	target, err := TargetPath(paths, key)
+	if err != nil {
+		return err
+	}
+	// replaceCA 记录本次是否真的用 --replace-pki 替换了一个已存在且内容不同的
+	// CA 私钥；只有这种情况才需要让旧 CA 签发的叶子证书失效。
+	replaceCA, skip, err := caReplaceAction(key, target, content, force, report)
+	if err != nil {
+		return err
+	}
+	if skip {
+		return nil
+	}
+	changed, err := fsutil.WriteFileIfChanged(target, content, mode)
+	if err != nil {
+		return fmt.Errorf("failed to write %s: %w", target, err)
+	}
+	if changed {
+		report("wrote %s", target)
+	}
+	if replaceCA != nil && changed {
+		invalidateLeavesOf(paths, *replaceCA, report)
+	}
+	return nil
+}
+
+// caReplaceAction 判断一个 CA 私钥键是否需要写盘：内容相同则跳过，不同则
+// 在 force 下替换并返回 CA ID，否则报冲突。
+func caReplaceAction(key, target string, content []byte, force bool, report func(string, ...any)) (*pki.CAID, bool, error) {
+	caID, isCA := caIDForPrivateKey(key)
+	if !isCA {
+		return nil, false, nil
+	}
+	existing, err := os.ReadFile(target)
+	switch {
+	case err == nil && string(existing) == string(content):
+		report("identical CA private key already exists; skipping %s", target)
+		return nil, true, nil
+	case err == nil && !force:
+		// 预检已经拦过；保留这里作为防御（调用方可能绕过预检）。
+		return nil, false, fmt.Errorf("%w: %s already exists and differs from the cluster CA; overwriting would invalidate issued certificates. "+
+			"Add --replace-pki if you intend to rebuild this host's PKI, or run kphase reset first", ErrCAKeyConflict, target)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, false, fmt.Errorf("failed to check existing CA private key %s: %w", target, err)
+	case err == nil:
+		return &caID, false, nil
+	default:
+		return nil, false, nil
+	}
 }
 
 // invalidateLeavesOf 删除由 caID 签发的本机叶子证书/私钥，以及引用它们的

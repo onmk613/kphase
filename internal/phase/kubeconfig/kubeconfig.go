@@ -125,34 +125,45 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 		return false, fmt.Errorf("cannot resolve this host in the cluster configuration")
 	}
 	if !host.IsMaster() {
-		// worker 完成 TLS Bootstrap 后 kubelet.conf 由 kubelet 自己写入、
-		// bootstrap 文件被删除，两者之一属于本节点即视为完成。
-		kubeletConf := c.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
-		if cred, err := readKubeconfigCredential(kubeletConf); err == nil && cred.user == "system:node:"+c.NodeName() {
-			// kubelet.conf 的身份不止 CN：O 与签发 CA 也必须正确，否则这份凭据
-			// 会被 apiserver 拒绝。worker 上没有 CA 私钥，只读 CA 证书即可验证
-			// 签发者（不需要也不能用 CA 私钥重签）。
-			if !workerKubeletCredentialReady(c, cred) {
-				return false, nil
-			}
-			// kubelet.conf 已出现不代表完成：bootstrap 文件里还有明文 join
-			// token，必须确认它已被删除；否则清理失败只 Warn 后会永远
-			// 被这里当作完成，下次 repair 也不会重试删除。
-			bootstrap := c.Paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)
-			if _, err := os.Lstat(bootstrap); err == nil {
-				return false, nil
-			}
-			return true, nil
-		}
-		bootstrapConf := c.Paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)
-		if cred, err := readKubeconfigCredential(bootstrapConf); err == nil &&
-			cred.user == constants.UserKubeletBootstrap && cred.server == serverForBootstrap(c) &&
-			bootstrapTokenMatches(bootstrapConf, c.JoinSecret) {
-			return true, nil
-		}
-		return false, nil
+		return workerKubeconfigReady(c), nil
 	}
+	return masterKubeconfigsReady(c)
+}
 
+// workerKubeconfigReady 检查 worker 的 kubelet.conf（TLS Bootstrap 后）或
+// bootstrap-kubelet.conf（引导阶段）是否满足当前节点的身份要求。
+func workerKubeconfigReady(c *phase.Context) bool {
+	// worker 完成 TLS Bootstrap 后 kubelet.conf 由 kubelet 自己写入、
+	// bootstrap 文件被删除，两者之一属于本节点即视为完成。
+	kubeletConf := c.Paths.KubeconfigPath(constants.KubeletKubeconfigName)
+	if cred, err := readKubeconfigCredential(kubeletConf); err == nil && cred.user == "system:node:"+c.NodeName() {
+		// kubelet.conf 的身份不止 CN：O 与签发 CA 也必须正确，否则这份凭据
+		// 会被 apiserver 拒绝。worker 上没有 CA 私钥，只读 CA 证书即可验证
+		// 签发者（不需要也不能用 CA 私钥重签）。
+		if !workerKubeletCredentialReady(c, cred) {
+			return false
+		}
+		// kubelet.conf 已出现不代表完成：bootstrap 文件里还有明文 join
+		// token，必须确认它已被删除；否则清理失败只 Warn 后会永远
+		// 被这里当作完成，下次 repair 也不会重试删除。
+		bootstrap := c.Paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)
+		if _, err := os.Lstat(bootstrap); err == nil {
+			return false
+		}
+		return true
+	}
+	bootstrapConf := c.Paths.KubeconfigPath(constants.BootstrapKubeletKubeconfigName)
+	if cred, err := readKubeconfigCredential(bootstrapConf); err == nil &&
+		cred.user == constants.UserKubeletBootstrap && cred.server == serverForBootstrap(c) &&
+		bootstrapTokenMatches(bootstrapConf, c.JoinSecret) {
+		return true
+	}
+	return false
+}
+
+// masterKubeconfigsReady 检查 master 全部客户端 kubeconfig 是否携带预期身份，
+// 且指向 kubeconfig phase 管理的证书/私钥对。
+func masterKubeconfigsReady(c *phase.Context) (bool, error) {
 	// 客户端证书的签发者校验只需要 CA 证书；worker 无 CA 私钥时也走这里。
 	issuer, err := pki.LoadCertificate(c.Paths.CertPath(constants.CACertName))
 	if err != nil {
@@ -165,40 +176,43 @@ func (p *Phase) Check(_ context.Context, c *phase.Context) (bool, error) {
 		return false, err
 	}
 	for _, id := range ids {
-		expected := id.user
-		if id.conf == constants.KubeletKubeconfigName {
-			expected = "system:node:" + c.NodeName()
-		}
-		cred, err := readKubeconfigCredential(c.Paths.KubeconfigPath(id.conf))
-		if err != nil || cred.user != expected {
-			return false, nil
-		}
-		if id.server != nil {
-			if want := id.server(c); cred.server != want {
-				return false, nil
-			}
-		}
-		if cred.credentialErr != nil {
-			return false, nil
-		}
-		// Run 总是把 kubeconfig 指向 kubeconfig phase 管理的那对证书/私钥文件；
-		// 指向别处的“同身份副本”不算收敛，否则 certrenew 续期的会是另一对文件。
-		certPath := filepath.Clean(c.Paths.CertPath(id.certFile))
-		keyPath := filepath.Clean(c.Paths.CertPath(id.keyFile))
-		if cred.certFile == "" || cred.keyFile == "" || cred.certFile != certPath || cred.keyFile != keyPath {
-			return false, nil
-		}
-		if !pki.CertificatePairMatches(certPath, keyPath) {
-			return false, nil
-		}
-		if !clientCertMatchesCertificate(cred.cert, issuer, id) {
+		if !kubeconfigIdentityReady(c, id, issuer) {
 			return false, nil
 		}
 	}
-	if !userKubeconfigReady(c) {
-		return false, nil
+	return userKubeconfigReady(c), nil
+}
+
+// kubeconfigIdentityReady 检查一份客户端 kubeconfig 的身份、入口、证书引用与
+// 签发者是否都与期望一致。
+func kubeconfigIdentityReady(c *phase.Context, id identity, issuer *x509.Certificate) bool {
+	expected := id.user
+	if id.conf == constants.KubeletKubeconfigName {
+		expected = "system:node:" + c.NodeName()
 	}
-	return true, nil
+	cred, err := readKubeconfigCredential(c.Paths.KubeconfigPath(id.conf))
+	if err != nil || cred.user != expected {
+		return false
+	}
+	if id.server != nil {
+		if want := id.server(c); cred.server != want {
+			return false
+		}
+	}
+	if cred.credentialErr != nil {
+		return false
+	}
+	// Run 总是把 kubeconfig 指向 kubeconfig phase 管理的那对证书/私钥文件；
+	// 指向别处的“同身份副本”不算收敛，否则 certrenew 续期的会是另一对文件。
+	certPath := filepath.Clean(c.Paths.CertPath(id.certFile))
+	keyPath := filepath.Clean(c.Paths.CertPath(id.keyFile))
+	if cred.certFile == "" || cred.keyFile == "" || cred.certFile != certPath || cred.keyFile != keyPath {
+		return false
+	}
+	if !pki.CertificatePairMatches(certPath, keyPath) {
+		return false
+	}
+	return clientCertMatchesCertificate(cred.cert, issuer, id)
 }
 
 // isManagedAdminKubeconfig 报告路径是否是 kphase 管理的 admin.conf。
@@ -356,84 +370,102 @@ func bootstrapTokenMatches(path string, secret *clusterconfig.JoinSecret) bool {
 // Run 签发客户端证书并写入所有 kubeconfig。
 func (p *Phase) Run(_ context.Context, c *phase.Context) error {
 	report := c.Reporter()
-	ids, err := desiredIdentities(c)
+	ids, err := prepareKubeconfigIdentities(c)
 	if err != nil {
 		return err
 	}
-	if boot, ok := bootstrapIdentity(c); ok {
-		// worker 的 kubelet.conf 已经由 TLS Bootstrap 写成正确身份时，剩下的
-		// bootstrap-kubelet.conf 只是含明文 token 的残留：直接删除即可，
-		// 不能再去追加 token-only 的 bootstrap 身份（node repair 没有
-		// JoinSecret / --token，否则会永远卡在“要求 token”）。
-		// 真正尚未完成 TLS Bootstrap（kubelet.conf 缺失或身份不对）时仍走
-		// 原来的路径，必须有 JoinSecret 才能生成引导 kubeconfig。
-		if workerKubeletKubeconfigReady(c) {
-			if err := clearBootstrapKubeconfig(c); err != nil {
-				return err
-			}
-		} else {
-			ids = append(ids, boot)
-		}
+	ca, err := loadPhaseCA(c, ids)
+	if err != nil {
+		return err
 	}
-
-	// 需要签发证书的身份必须先有 CA；只有引导凭据（token）的节点不需要。
-	if needsCA(ids) {
-		if !fsutil.FileExists(c.Paths.CertPath(constants.CACertName)) {
-			return fmt.Errorf("missing CA certificate %s: run the `certs` phase first (the worker's CA is written during cluster discovery)",
-				c.Paths.CertPath(constants.CACertName))
-		}
-	}
-	var ca *pki.CA
-	if needsCA(ids) {
-		ca, err = pki.LoadCA(c.Paths.CertPath(constants.CACertName), c.Paths.CertPath(constants.CAKeyName))
-		if err != nil {
-			return fmt.Errorf("failed to load CA (only a master can issue local credentials): %w", err)
-		}
-	}
-
 	validity := c.Cluster.CertValidity()
 	if validity <= 0 {
 		validity = constants.DefaultCertTTL
 	}
-
 	for _, id := range ids {
-		confPath := c.Paths.KubeconfigPath(id.conf)
-		cfg := kubeconfig.Config{
-			User:   id.user,
-			Server: id.server(c),
-		}
-		switch {
-		case id.tokenOnly:
-			if c.JoinSecret == nil || c.JoinSecret.Token == "" {
-				return fmt.Errorf("generating %s requires a bootstrap token: pass it with --token", id.conf)
-			}
-			cfg.Token = c.JoinSecret.Token
-			cfg.CACertPath = c.Paths.CertPath(constants.CACertName)
-		default:
-			certPath := c.Paths.CertPath(id.certFile)
-			keyPath := c.Paths.CertPath(id.keyFile)
-			created, err := ensureClientCert(c, ca, id, certPath, keyPath, validity)
-			if err != nil {
-				return err
-			}
-			if created {
-				report.Infof("issued client certificate %s (CN=%s)", certPath, id.user)
-			}
-			cfg.CACertPath = c.Paths.CertPath(constants.CACertName)
-			cfg.ClientCertPath = certPath
-			cfg.ClientKeyPath = keyPath
-		}
-
-		if err := kubeconfig.WriteToFile(confPath, kubeconfig.Build(cfg)); err != nil {
+		if err := writeOneKubeconfig(c, id, ca, validity); err != nil {
 			return err
 		}
-		report.Infof("wrote %s", confPath)
 	}
 	if host, ok := c.Self(); ok && host.IsMaster() {
 		if err := installUserKubeconfig(c, report); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// prepareKubeconfigIdentities 列出需要落地的身份，并处理 worker 的 bootstrap
+// 残留：kubelet.conf 已可用时只清理 bootstrap-kubelet.conf，不再追加 token-only
+// 身份（node repair 没有 JoinSecret）。
+func prepareKubeconfigIdentities(c *phase.Context) ([]identity, error) {
+	ids, err := desiredIdentities(c)
+	if err != nil {
+		return nil, err
+	}
+	boot, ok := bootstrapIdentity(c)
+	if !ok {
+		return ids, nil
+	}
+	if workerKubeletKubeconfigReady(c) {
+		if err := clearBootstrapKubeconfig(c); err != nil {
+			return nil, err
+		}
+		return ids, nil
+	}
+	return append(ids, boot), nil
+}
+
+// loadPhaseCA 在需要签发证书时确认 CA 存在并加载（只有 token 引导身份的节点
+// 不需要 CA）。
+func loadPhaseCA(c *phase.Context, ids []identity) (*pki.CA, error) {
+	if !needsCA(ids) {
+		return nil, nil
+	}
+	certPath := c.Paths.CertPath(constants.CACertName)
+	if !fsutil.FileExists(certPath) {
+		return nil, fmt.Errorf("missing CA certificate %s: run the `certs` phase first (the worker's CA is written during cluster discovery)",
+			certPath)
+	}
+	ca, err := pki.LoadCA(certPath, c.Paths.CertPath(constants.CAKeyName))
+	if err != nil {
+		return nil, fmt.Errorf("failed to load CA (only a master can issue local credentials): %w", err)
+	}
+	return ca, nil
+}
+
+// writeOneKubeconfig 签发（或复用）一个身份的客户端证书并写出 kubeconfig。
+func writeOneKubeconfig(c *phase.Context, id identity, ca *pki.CA, validity time.Duration) error {
+	report := c.Reporter()
+	confPath := c.Paths.KubeconfigPath(id.conf)
+	cfg := kubeconfig.Config{
+		User:   id.user,
+		Server: id.server(c),
+	}
+	if id.tokenOnly {
+		if c.JoinSecret == nil || c.JoinSecret.Token == "" {
+			return fmt.Errorf("generating %s requires a bootstrap token: pass it with --token", id.conf)
+		}
+		cfg.Token = c.JoinSecret.Token
+		cfg.CACertPath = c.Paths.CertPath(constants.CACertName)
+	} else {
+		certPath := c.Paths.CertPath(id.certFile)
+		keyPath := c.Paths.CertPath(id.keyFile)
+		created, err := ensureClientCert(c, ca, id, certPath, keyPath, validity)
+		if err != nil {
+			return err
+		}
+		if created {
+			report.Infof("issued client certificate %s (CN=%s)", certPath, id.user)
+		}
+		cfg.CACertPath = c.Paths.CertPath(constants.CACertName)
+		cfg.ClientCertPath = certPath
+		cfg.ClientKeyPath = keyPath
+	}
+	if err := kubeconfig.WriteToFile(confPath, kubeconfig.Build(cfg)); err != nil {
+		return err
+	}
+	report.Infof("wrote %s", confPath)
 	return nil
 }
 

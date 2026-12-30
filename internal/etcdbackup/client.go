@@ -122,7 +122,7 @@ func (c *clientV3) Healthy(ctx context.Context) error {
 
 // Snapshot 实现 SnapshotClient。
 func (c *clientV3) Snapshot(ctx context.Context) (*SnapshotStream, error) {
-	sr, err := c.cli.Maintenance.SnapshotWithVersion(ctx)
+	sr, err := c.cli.SnapshotWithVersion(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open snapshot stream (%s): %w; verify etcd.service is healthy (journalctl -u etcd)", c.endpoint, err)
 	}

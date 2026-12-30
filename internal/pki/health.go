@@ -9,17 +9,6 @@ import (
 	"github.com/onmk613/kphase/internal/util/stringsx"
 )
 
-// CertificateExists 判断一份证书/私钥对是否可以继续使用。
-// 条件：两个文件都存在、证书可解析、私钥可解析且与证书公钥匹配、
-// 证书在 constants.DefaultCertWarnBefore（30 天）的续期阈值之外。
-// 任意一项不满足都返回 false，调用方据此重新签发。
-//
-// 它没有签发 CA 的到期时间，只能套用固定续期窗口。叶子证书尤其可能被
-// 钳制到 CA 到期时间，应使用 CertificateNeedsRenewal 判断是否真的需要重签。
-func CertificateExists(certPath, keyPath string) bool {
-	return !CertificateNeedsRenewal(certPath, keyPath, nil, 0, constants.DefaultCertWarnBefore, time.Now())
-}
-
 // CertificatePairMatches 报告证书与私钥是否都存在、可解析且公钥相同。
 // 它不检查有效期；certrenew 用它在“证书未进续期窗口”的快速路径上确认
 // 证书+私钥仍是一对，避免新证书+旧私钥被误判为健康并跳过。

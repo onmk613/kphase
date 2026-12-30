@@ -66,6 +66,7 @@ func healthyPhase(facts *hostinit.Facts) *Phase {
 		Facts:         facts,
 		PortChecker:   fakePorts{},
 		CommandLookup: fakeCommands{},
+		UnitActive:    func(context.Context, string) (bool, error) { return false, nil },
 	}
 }
 

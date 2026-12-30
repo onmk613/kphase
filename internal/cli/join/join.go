@@ -54,30 +54,10 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 		Long:  joinLong,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			endpoint := ""
-			if len(args) == 1 {
-				endpoint = strings.TrimSpace(args[0])
-			}
-
-			if token != "" && tokenFile != "" {
-				return fmt.Errorf("only one of --token and --token-file may be given")
-			}
-			if certificateKey != "" && certificateKeyFile != "" {
-				return fmt.Errorf("only one of --certificate-key and --certificate-key-file may be given")
-			}
-			if token == "" && tokenFile != "" {
-				data, err := os.ReadFile(tokenFile)
-				if err != nil {
-					return fmt.Errorf("failed to read --token-file %s: %w", tokenFile, err)
-				}
-				token = strings.TrimSpace(string(data))
-			}
-			if certificateKey == "" && certificateKeyFile != "" {
-				data, err := os.ReadFile(certificateKeyFile)
-				if err != nil {
-					return fmt.Errorf("failed to read --certificate-key-file %s: %w", certificateKeyFile, err)
-				}
-				certificateKey = strings.TrimSpace(string(data))
+			endpoint := joinEndpoint(args)
+			token, certificateKey, err := readJoinSecretFlags(token, tokenFile, certificateKey, certificateKeyFile)
+			if err != nil {
+				return err
 			}
 			if token == "" {
 				return fmt.Errorf("joining the cluster requires --token or --token-file; " +
@@ -87,8 +67,8 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if name := strings.TrimSpace(id.name); name != "" && opts.Node != "" && opts.Node != name {
-				return fmt.Errorf("--node %q and --name %q do not match", opts.Node, name)
+			if err := checkJoinName(opts, id); err != nil {
+				return err
 			}
 			cluster, err := loadClusterForJoin(opts, join, id)
 			if err != nil {
@@ -97,7 +77,7 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 			if skipCAVerify && opts.Reporter != nil {
 				opts.Reporter.Warnf("Skipped --discovery-token-ca-cert-hash verification: the first hop relies only on the JWS and is vulnerable to man-in-the-middle attacks")
 			}
-			_, _, err = installopts.RunInstall(cmd, opts, cluster, join, false, installpkg.ActionJoin, nil,
+			result, ran, err := installopts.RunInstall(cmd, opts, cluster, join, false, installpkg.ActionJoin, nil,
 				func(io *installpkg.Options) error {
 					io.ReplacePKI = replacePKI
 					io.PreferredEndpoint = endpoint
@@ -106,6 +86,15 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !ran {
+				return nil
+			}
+			role := clusterconfig.RoleWorker
+			if controlPlane {
+				role = clusterconfig.RoleMaster
+			}
+			opts.ReporterOrDiscard().Result(true, "Node %s joined the cluster as %s (clusterID=%s)",
+				result.NodeName, role, result.ClusterID)
 			return nil
 		},
 	}
@@ -123,6 +112,49 @@ func New(opts *options.GlobalOptions) *cobra.Command {
 	cmd.Flags().StringVar(&id.address, "address", "", "node address of a worker not registered in cluster.hosts")
 	return options.RequireRoot(options.Add(cmd, opts,
 		options.ConfigFlag|options.NodeFlag|options.AllowAddressMismatchFlag|options.DryRunFlag|options.WaitFlag|options.DataDirFlag))
+}
+
+// joinEndpoint 取出可选的位置参数（api-server-endpoint）。
+func joinEndpoint(args []string) string {
+	if len(args) == 1 {
+		return strings.TrimSpace(args[0])
+	}
+	return ""
+}
+
+// readJoinSecretFlags 读取 --token/--token-file 与 --certificate-key/
+// --certificate-key-file，各自互斥；文件内容去掉首尾空白。
+func readJoinSecretFlags(token, tokenFile, certificateKey, certificateKeyFile string) (string, string, error) {
+	if token != "" && tokenFile != "" {
+		return "", "", fmt.Errorf("only one of --token and --token-file may be given")
+	}
+	if certificateKey != "" && certificateKeyFile != "" {
+		return "", "", fmt.Errorf("only one of --certificate-key and --certificate-key-file may be given")
+	}
+	if token == "" && tokenFile != "" {
+		data, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return "", "", fmt.Errorf("failed to read --token-file %s: %w", tokenFile, err)
+		}
+		token = strings.TrimSpace(string(data))
+	}
+	if certificateKey == "" && certificateKeyFile != "" {
+		data, err := os.ReadFile(certificateKeyFile)
+		if err != nil {
+			return "", "", fmt.Errorf("failed to read --certificate-key-file %s: %w", certificateKeyFile, err)
+		}
+		certificateKey = strings.TrimSpace(string(data))
+	}
+	return token, certificateKey, nil
+}
+
+// checkJoinName 拒绝 --node 与 --name 指向不同身份。
+func checkJoinName(opts *options.GlobalOptions, id identityFlags) error {
+	name := strings.TrimSpace(id.name)
+	if name != "" && opts.Node != "" && opts.Node != name {
+		return fmt.Errorf("--node %q and --name %q do not match", opts.Node, name)
+	}
+	return nil
 }
 
 // buildJoinSecret 把命令行参数转成 JoinSecret。

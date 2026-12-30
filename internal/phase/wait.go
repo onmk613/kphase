@@ -18,17 +18,9 @@ type WaitKnobs struct {
 
 // PollOptions 把 knobs 解析成 Poll 需要的形态：填默认值、回退注入。
 func (w WaitKnobs) PollOptions(c *Context, defaultTimeout, defaultInterval time.Duration) PollOptions {
-	timeout := w.Timeout
-	if timeout <= 0 {
-		timeout = defaultTimeout
-	}
-	interval := w.Interval
-	if interval <= 0 {
-		interval = defaultInterval
-	}
 	return PollOptions{
-		Timeout:  timeout,
-		Interval: interval,
+		Timeout:  w.TimeoutOrDefault(defaultTimeout),
+		Interval: w.IntervalOrDefault(defaultInterval),
 		Sleep:    w.Sleep,
 		Clock:    w.ResolveClock(c),
 	}

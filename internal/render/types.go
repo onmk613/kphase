@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -151,15 +150,6 @@ func (s *Spec) Find(path string) (File, bool) {
 		}
 	}
 	return File{}, false
-}
-
-// Components 返回至少拥有一个文件的组件。
-func (s *Spec) Components() []string {
-	set := map[string]bool{}
-	for _, f := range s.Files {
-		set[f.Component] = true
-	}
-	return slices.Sorted(maps.Keys(set))
 }
 
 // FilesOf 返回某个组件的文件。

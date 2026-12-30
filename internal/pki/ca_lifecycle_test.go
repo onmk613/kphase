@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// CA 进入叶子证书的 30 天续期窗口时，CAExists 必须仍为 true；
-// 只有 CertificateExists（叶子语义）会返回 false。否则 certs phase 会重建 CA。
+// CA 进入叶子证书的 30 天续期窗口时，caExists 必须仍为 true；
+// 否则 certs phase 会重建 CA。
 func TestCAExistsIgnoresLeafRenewalWindow(t *testing.T) {
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "ca.crt")
@@ -21,9 +21,6 @@ func TestCAExistsIgnoresLeafRenewalWindow(t *testing.T) {
 	}
 	if err := ca.WriteToDisk(certPath, keyPath); err != nil {
 		t.Fatal(err)
-	}
-	if CertificateExists(certPath, keyPath) {
-		t.Fatal("CertificateExists 对 48h 到期的 CA 应返回 false（叶子续期窗口）")
 	}
 	if !caExists(certPath, keyPath) {
 		t.Fatal("CAExists 对仍可用的 CA 应返回 true，不能套用叶子续期窗口")

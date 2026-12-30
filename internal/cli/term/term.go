@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"unicode"
+
+	"github.com/onmk613/kphase/internal/util/stringsx"
 )
 
 // Table 渲染对齐的表格（左对齐、无边框）。
@@ -48,46 +49,9 @@ func Table(headers []string, rows [][]string) string {
 	return b.String()
 }
 
-// displayWidth 返回 s 的终端列宽。
-// len(string) 数的是字节，因此中文表头/单元格会被算成可见宽度的 3 倍，
-// 所有含 CJK 文本的表格都会错位。这里近似 wcwidth：组合字符为 0，
-// 东亚宽/全角字符与 emoji 为 2。
+// displayWidth 返回 s 的终端列宽（与折行共用同一套 wcwidth 近似规则）。
 func displayWidth(s string) int {
-	w := 0
-	for _, r := range s {
-		w += runeWidth(r)
-	}
-	return w
-}
-
-var wideRanges = [][2]rune{
-	{0x1100, 0x115f},
-	{0x2329, 0x232a},
-	{0x2e80, 0xa4cf},
-	{0xac00, 0xd7a3},
-	{0xf900, 0xfaff},
-	{0xfe10, 0xfe19},
-	{0xfe30, 0xfe6f},
-	{0xff00, 0xff60},
-	{0xffe0, 0xffe6},
-	{0x1f300, 0x1f64f},
-	{0x1f900, 0x1f9ff},
-	{0x20000, 0x3fffd},
-}
-
-func runeWidth(r rune) int {
-	if r == 0 || r < 32 || (r >= 0x7f && r < 0xa0) {
-		return 0
-	}
-	if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || r == 0x200d {
-		return 0
-	}
-	for _, rg := range wideRanges {
-		if r >= rg[0] && r <= rg[1] {
-			return 2
-		}
-	}
-	return 1
+	return stringsx.DisplayWidth(s)
 }
 
 // KeyValues 渲染确定性的 "key: value" 列表。

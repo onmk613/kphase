@@ -355,31 +355,14 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if err != nil {
 		return err
 	}
-
-	finish := report.Step("Install runtime binaries")
-	installErr := prov.Install(ctx)
-	finish(installErr)
-	if installErr != nil {
-		return installErr
-	}
-
-	service := kphaseruntime.DefaultServiceName
-	pendingBefore := phase.HasPendingRestart(c, restartMarkerName)
-	// plan 还没有：这次调用只看“与配置无关”的重启理由（待重启标记、二进制被
-	// 改写、release 变化）。它们也要落标记：进程若在 Install 与 restart 之间被杀，
-	// 下一次 Check 必须知道运行时还在跑旧文件。
-	forceRestart := p.needsRestart(c, prov, pendingBefore, nil)
-	// 先落标记再写配置：ApplyConfig 内部是“写文件 → 重启”，进程若在
-	// 两者之间被杀，下一次 Check 必须知道运行时还没加载新配置。
-	changed, err := p.runtimeConfigChanged(c, spec)
-	if err != nil {
+	if err := p.installRuntime(ctx, prov, report); err != nil {
 		return err
 	}
-	if changed || forceRestart {
-		if err := phase.WriteRestartMarker(c, restartMarkerName, []string{service},
-			"runtime configuration or binaries updated; waiting for containerd restart"); err != nil {
-			return err
-		}
+
+	pendingBefore := phase.HasPendingRestart(c, restartMarkerName)
+	forceRestart, err := p.markRuntimeRestart(c, prov, spec, pendingBefore)
+	if err != nil {
+		return err
 	}
 	services := p.services()
 	// unit 可能在 Install 中被改写；ApplyConfig 的 DecisionRestart 会立刻
@@ -394,18 +377,73 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if err != nil {
 		return err
 	}
-	if plan != nil {
-		reportDecision(report, plan.Decision)
-		// 只改 certs.d 时 ApplyConfig 只做热加载、不重启；标记可以立即清掉。
-		// 上一次“写配置后重启失败”与 release 变化留下的标记不能被 Reload/None
-		// 清掉：本次没有配置变化时 ApplyConfig 不会重启，必须由下面显式补一次 restart。
-		if !forceRestart && (plan.Decision == kphaseruntime.DecisionReload || plan.Decision == kphaseruntime.DecisionNone) {
-			if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
-				return err
-			}
+	if err := p.handleConfigDecision(c, report, plan, forceRestart); err != nil {
+		return err
+	}
+	if err := p.reconcileService(ctx, c, prov, services, pendingBefore, plan); err != nil {
+		return err
+	}
+	if err := p.waitForRuntime(ctx, prov, c); err != nil {
+		return err
+	}
+	if err := p.importBundleImages(ctx, c, prov); err != nil {
+		return err
+	}
+	if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
+		return err
+	}
+	report.Infof("runtime %s is ready (socket %s)", kphaseruntime.DefaultServiceName, kphaseruntime.DefaultCRISocket)
+	return p.runPostRuntimeHooks(ctx, c, report)
+}
+
+// installRuntime 安装运行时二进制并报告步骤结果。
+func (p *Phase) installRuntime(ctx context.Context, prov kphaseruntime.Provider, report output.Reporter) error {
+	finish := report.Step("Install runtime binaries")
+	installErr := prov.Install(ctx)
+	finish(installErr)
+	return installErr
+}
+
+// markRuntimeRestart 在写配置/重启前落下待重启标记，返回本次是否必须补一次
+// restart。plan 还没有：只看“与配置无关”的重启理由（待重启标记、二进制被
+// 改写、release 变化）。它们也要落标记：进程若在 Install 与 restart 之间被杀，
+// 下一次 Check 必须知道运行时还在跑旧文件。先落标记再写配置：ApplyConfig
+// 内部是“写文件 → 重启”，进程若在两者之间被杀，下一次 Check 必须知道运行时
+// 还没加载新配置。
+func (p *Phase) markRuntimeRestart(c *phase.Context, prov kphaseruntime.Provider, spec *render.Spec, pendingBefore bool) (bool, error) {
+	service := kphaseruntime.DefaultServiceName
+	forceRestart := p.needsRestart(c, prov, pendingBefore, nil)
+	changed, err := p.runtimeConfigChanged(c, spec)
+	if err != nil {
+		return false, err
+	}
+	if changed || forceRestart {
+		if err := phase.WriteRestartMarker(c, restartMarkerName, []string{service},
+			"runtime configuration or binaries updated; waiting for containerd restart"); err != nil {
+			return false, err
 		}
 	}
+	return forceRestart, nil
+}
 
+// handleConfigDecision 打印配置应用判定；只热加载/无变化时可立即清掉标记。
+func (p *Phase) handleConfigDecision(c *phase.Context, report output.Reporter, plan *kphaseruntime.Plan, forceRestart bool) error {
+	if plan == nil {
+		return nil
+	}
+	reportDecision(report, plan.Decision)
+	// 只改 certs.d 时 ApplyConfig 只做热加载、不重启；标记可以立即清掉。
+	// 上一次“写配置后重启失败”与 release 变化留下的标记不能被 Reload/None
+	// 清掉：本次没有配置变化时 ApplyConfig 不会重启，必须由下面显式补一次 restart。
+	if !forceRestart && (plan.Decision == kphaseruntime.DecisionReload || plan.Decision == kphaseruntime.DecisionNone) {
+		return phase.ClearRestartMarker(c, restartMarkerName)
+	}
+	return nil
+}
+
+// reconcileService 启用运行时 unit，并在需要时补一次 restart。
+func (p *Phase) reconcileService(ctx context.Context, c *phase.Context, prov kphaseruntime.Provider, services kphaseruntime.ServiceManager, pendingBefore bool, plan *kphaseruntime.Plan) error {
+	service := kphaseruntime.DefaultServiceName
 	if err := services.Action(ctx, service, "enable"); err != nil {
 		return fmt.Errorf("failed to enable %s at boot: %w; confirm systemd is available (systemctl enable %s)", service, err, service)
 	}
@@ -418,31 +456,28 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	if err := services.Action(ctx, service, action); err != nil {
 		return fmt.Errorf("failed to %s %s: %w; check journalctl -u %s and free space on the partition containing /var/lib/containerd", action, service, err, service)
 	}
-	if err := p.waitForRuntime(ctx, prov, c); err != nil {
-		return err
-	}
-	if err := p.importBundleImages(ctx, c, prov); err != nil {
-		return err
-	}
-	if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
-		return err
-	}
-	report.Infof("runtime %s is ready (socket %s)", service, kphaseruntime.DefaultCRISocket)
+	return nil
+}
+
+// runPostRuntimeHooks 执行 postRuntime 钩子并记录摘要；没有钩子时清理旧记录。
+func (p *Phase) runPostRuntimeHooks(ctx context.Context, c *phase.Context, report output.Reporter) error {
 	hooks := postRuntimeHooks(c)
-	if len(hooks) > 0 {
-		// 先写 pending：钩子失败时旧的成功摘要不能留在盘上，否则下一次
-		// Check 会误以为已完成并跳过重试。
-		if err := writePostRuntimeHookRecord(c, "pending"); err != nil {
-			return fmt.Errorf("failed to record postRuntime hook state: %w", err)
+	if len(hooks) == 0 {
+		if err := os.Remove(postRuntimeHookPath(c)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to remove stale postRuntime hook record: %w", err)
 		}
-		if err := hostinit.RunHooks(ctx, hooks, report.Infof); err != nil {
-			return fmt.Errorf("postRuntime hook failed: %w", err)
-		}
-		if err := writePostRuntimeHookRecord(c, postRuntimeHookDigest(hooks)); err != nil {
-			return fmt.Errorf("failed to record postRuntime hook completion: %w", err)
-		}
-	} else if err := os.Remove(postRuntimeHookPath(c)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to remove stale postRuntime hook record: %w", err)
+		return nil
+	}
+	// 先写 pending：钩子失败时旧的成功摘要不能留在盘上，否则下一次
+	// Check 会误以为已完成并跳过重试。
+	if err := writePostRuntimeHookRecord(c, "pending"); err != nil {
+		return fmt.Errorf("failed to record postRuntime hook state: %w", err)
+	}
+	if err := hostinit.RunHooks(ctx, hooks, report.Infof); err != nil {
+		return fmt.Errorf("postRuntime hook failed: %w", err)
+	}
+	if err := writePostRuntimeHookRecord(c, postRuntimeHookDigest(hooks)); err != nil {
+		return fmt.Errorf("failed to record postRuntime hook completion: %w", err)
 	}
 	return nil
 }

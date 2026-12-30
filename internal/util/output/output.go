@@ -32,11 +32,14 @@ type Reporter interface {
 
 // Console 向 stdout/stderr 写消息，可选着色。
 type Console struct {
-	mu        sync.Mutex
-	Out       io.Writer
-	Err       io.Writer
-	MinLevel  Level
-	Color     bool
+	mu       sync.Mutex
+	Out      io.Writer
+	Err      io.Writer
+	MinLevel Level
+	Color    bool
+	// Width 覆盖自动检测的终端宽度（0 表示按目标流检测；非终端流不折行）。
+	// 便于测试固定折行宽度，也便于嵌入方复用同一套排版。
+	Width     int
 	prefixLen int
 	// progressToStderr 把 Infof/Step/Result 改写到 Err（--output json|yaml）。
 	progressToStderr bool
@@ -135,6 +138,9 @@ func (c *Console) write(w io.Writer, level Level, marker, format string, args ..
 		c.progressOpen = false
 	}
 	msg := fmt.Sprintf(format, args...)
+	if width := c.messageWidthLocked(w); width > 0 {
+		msg = wrapForMarker(msg, width, marker)
+	}
 	if c.Color {
 		marker = colour(level, marker)
 	}
@@ -145,20 +151,43 @@ func (c *Console) write(w io.Writer, level Level, marker, format string, args ..
 	_, _ = fmt.Fprintf(w, "%s %s\n", marker, msg)
 }
 
+// messageWidthLocked 返回当前目标流的可用宽度。调用方必须持有 c.mu。
+func (c *Console) messageWidthLocked(w io.Writer) int {
+	if c.Width > 0 {
+		return clampWidth(c.Width)
+	}
+	return TerminalWidth(w)
+}
+
 func (c *Console) Debugf(format string, args ...any) {
-	c.write(c.progressWriter(), LevelDebug, "·", format, args...)
+	c.write(c.progressWriter(), LevelDebug, c.markerAtDepth("·"), format, args...)
 }
 
 func (c *Console) Infof(format string, args ...any) {
-	c.write(c.progressWriter(), LevelInfo, "→", format, args...)
+	c.write(c.progressWriter(), LevelInfo, c.markerAtDepth("→"), format, args...)
 }
 
 func (c *Console) Warnf(format string, args ...any) {
-	c.write(c.Err, LevelWarn, "warning:", format, args...)
+	c.write(c.Err, LevelWarn, c.markerAtDepth("warning:"), format, args...)
 }
 
 func (c *Console) Errorf(format string, args ...any) {
-	c.write(c.Err, LevelError, "error:", format, args...)
+	c.write(c.Err, LevelError, c.markerAtDepth("error:"), format, args...)
+}
+
+// markerAtDepth 给普通消息加当前步骤缩进，使 phase/Step 内的进度、告警和
+// 结果在视觉上归属该步骤。Step/PhaseStep 自己构造 marker 缩进，不走这里，
+// 避免双重缩进。
+func (c *Console) markerAtDepth(marker string) string {
+	if c == nil || strings.TrimSpace(marker) == "" {
+		return marker
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.prefixLen <= 0 {
+		return marker
+	}
+	return strings.Repeat("  ", c.prefixLen) + marker
 }
 
 // Step 报告一个具名步骤的开始与结束。
@@ -229,7 +258,7 @@ func (c *Console) Result(ok bool, format string, args ...any) {
 			marker = "\x1b[31m[fail]\x1b[0m"
 		}
 	}
-	c.write(c.progressWriter(), LevelInfo, marker, format, args...)
+	c.write(c.progressWriter(), LevelInfo, c.markerAtDepth(marker), format, args...)
 }
 
 // colour 用与级别匹配的 ANSI 颜色包裹 marker。

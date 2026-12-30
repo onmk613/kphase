@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -65,6 +66,8 @@ type Report struct {
 	SizeMismatches []SizeMismatch `json:"sizeMismatches,omitempty"`
 	ModeMismatches []ModeMismatch `json:"modeMismatches,omitempty"`
 	ArchMismatches []string       `json:"archMismatches,omitempty"`
+	// ImageMismatches 列出 meta.Images 声明但 OCI layout 里缺失的镜像引用。
+	ImageMismatches []string `json:"imageMismatches,omitempty"`
 }
 
 // OK 报告是否通过全部检查。
@@ -74,7 +77,8 @@ func (r *Report) OK() bool {
 	}
 	return len(r.Missing) == 0 && len(r.Unknown) == 0 &&
 		len(r.HashMismatches) == 0 && len(r.SizeMismatches) == 0 &&
-		len(r.ModeMismatches) == 0 && len(r.ArchMismatches) == 0
+		len(r.ModeMismatches) == 0 && len(r.ArchMismatches) == 0 &&
+		len(r.ImageMismatches) == 0
 }
 
 // Issue 是一类校验问题及其数量；Long/Short 分别是错误信息与命令行摘要的措辞。
@@ -97,6 +101,7 @@ func (r *Report) Issues() []Issue {
 		{Long: "file size mismatches", Short: "size mismatch", Count: len(r.SizeMismatches)},
 		{Long: "file permission mismatches", Short: "permission mismatch", Count: len(r.ModeMismatches)},
 		{Long: "file architecture mismatches", Short: "architecture mismatch", Count: len(r.ArchMismatches)},
+		{Long: "declared images missing from the OCI layout", Short: "image missing", Count: len(r.ImageMismatches)},
 	} {
 		if issue.Count > 0 {
 			out = append(out, issue)
@@ -137,50 +142,9 @@ func VerifyDir(dir string, opts VerifyOptions) (*Report, error) {
 		seen[f.Path] = true
 	}
 	for _, f := range meta.Files {
-		abs, err := SafeJoin(dir, f.Path)
-		if err != nil {
-			report.Unknown = append(report.Unknown, f.Path)
-			continue
-		}
-		info, err := os.Lstat(abs)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				report.Missing = append(report.Missing, f.Path)
-				continue
-			}
-			return nil, fmt.Errorf("artifact: failed to read %s: %w", f.Path, err)
-		}
-		if !info.Mode().IsRegular() {
-			report.Unknown = append(report.Unknown, f.Path)
-			continue
-		}
-		if info.Size() != f.Size {
-			report.SizeMismatches = append(report.SizeMismatches, SizeMismatch{Path: f.Path, Want: f.Size, Got: info.Size()})
-		}
-		mode, err := f.FileMode()
-		if err != nil {
+		if err := verifyDirEntry(dir, f, meta, opts, report); err != nil {
 			return nil, err
 		}
-		if info.Mode().Perm() != mode.Perm() {
-			report.ModeMismatches = append(report.ModeMismatches, ModeMismatch{Path: f.Path, Want: mode, Got: info.Mode()})
-		}
-		if !opts.NoHash && f.SHA256 != "" {
-			got, err := fsutil.SHA256File(abs)
-			if err != nil {
-				return nil, fmt.Errorf("artifact: failed to compute sha256 of %s: %w", f.Path, err)
-			}
-			if !strings.EqualFold(got, f.SHA256) {
-				report.HashMismatches = append(report.HashMismatches, HashMismatch{Path: f.Path, Want: f.SHA256, Got: got})
-			}
-		}
-		// 所有 bin/ 下的条目都是二进制；不能因 meta 把 mode 声明成 0644 就
-		// 跳过架构检查（权限本身也由 meta 声明，攻击者可自己填）。
-		if !opts.NoArch && strings.HasPrefix(f.Path, DirBin+"/") {
-			if err := CheckExecutable(abs, meta.OS, meta.Arch); err != nil {
-				report.ArchMismatches = append(report.ArchMismatches, err.Error())
-			}
-		}
-		report.FilesChecked++
 	}
 	if err := walkMaterial(dir, func(rel string, _ fs.FileInfo) {
 		if seen[rel] {
@@ -193,14 +157,82 @@ func VerifyDir(dir string, opts VerifyOptions) (*Report, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, DirImages, ocilayout.LayoutFile)); err == nil {
-		if _, err := ocilayout.References(filepath.Join(dir, DirImages)); err != nil {
+	layoutDir := filepath.Join(dir, DirImages)
+	if _, err := os.Stat(filepath.Join(layoutDir, ocilayout.LayoutFile)); err == nil {
+		refs, err := ocilayout.References(layoutDir)
+		if err != nil {
 			report.Unknown = append(report.Unknown, DirImages+"/: "+err.Error())
+		} else if len(meta.Images) > 0 {
+			// meta 声明的镜像必须在 OCI layout 里真实存在：index 丢引用或
+			// images/ 被裁剪后 verify 仍要通过，问题会拖到节点上 LoadImages 才暴露。
+			have := make(map[string]bool, len(refs))
+			for _, ref := range refs {
+				have[ref] = true
+			}
+			for _, img := range meta.Images {
+				if !have[img.Reference] {
+					report.ImageMismatches = append(report.ImageMismatches, img.Reference)
+				}
+			}
+		}
+	} else if len(meta.Images) > 0 {
+		for _, img := range meta.Images {
+			report.ImageMismatches = append(report.ImageMismatches, img.Reference)
 		}
 	}
 	sortStrings(report.Missing)
 	sortStrings(report.Unknown)
+	sortStrings(report.ImageMismatches)
 	return report, nil
+}
+
+// verifyDirEntry 校验物料目录里的一个 meta 条目，并把问题记入 report。
+func verifyDirEntry(dir string, f FileEntry, meta *Meta, opts VerifyOptions, report *Report) error {
+	abs, err := SafeJoin(dir, f.Path)
+	if err != nil {
+		report.Unknown = append(report.Unknown, f.Path)
+		return nil
+	}
+	info, err := os.Lstat(abs)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			report.Missing = append(report.Missing, f.Path)
+			return nil
+		}
+		return fmt.Errorf("artifact: failed to read %s: %w", f.Path, err)
+	}
+	if !info.Mode().IsRegular() {
+		report.Unknown = append(report.Unknown, f.Path)
+		return nil
+	}
+	if info.Size() != f.Size {
+		report.SizeMismatches = append(report.SizeMismatches, SizeMismatch{Path: f.Path, Want: f.Size, Got: info.Size()})
+	}
+	mode, err := f.FileMode()
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm() != mode.Perm() {
+		report.ModeMismatches = append(report.ModeMismatches, ModeMismatch{Path: f.Path, Want: mode, Got: info.Mode()})
+	}
+	if !opts.NoHash && f.SHA256 != "" {
+		got, err := fsutil.SHA256File(abs)
+		if err != nil {
+			return fmt.Errorf("artifact: failed to compute sha256 of %s: %w", f.Path, err)
+		}
+		if !strings.EqualFold(got, f.SHA256) {
+			report.HashMismatches = append(report.HashMismatches, HashMismatch{Path: f.Path, Want: f.SHA256, Got: got})
+		}
+	}
+	// 所有 bin/ 下的条目都是二进制；不能因 meta 把 mode 声明成 0644 就
+	// 跳过架构检查（权限本身也由 meta 声明，攻击者可自己填）。
+	if !opts.NoArch && strings.HasPrefix(f.Path, DirBin+"/") {
+		if err := CheckExecutable(abs, meta.OS, meta.Arch); err != nil {
+			report.ArchMismatches = append(report.ArchMismatches, err.Error())
+		}
+	}
+	report.FilesChecked++
+	return nil
 }
 
 // VerifyArchive 校验归档结构、大小、权限与（可选的）哈希，不解包。
@@ -232,15 +264,8 @@ func VerifyArchive(ctx context.Context, archivePath string, opts VerifyOptions) 
 		if err != nil {
 			return nil, fmt.Errorf("artifact: failed to read archive: %w", err)
 		}
-		if structuralEntryError(hdr, seen) != nil {
-			report.Unknown = append(report.Unknown, hdr.Name)
-			if _, err := io.Copy(io.Discard, a.tr); err != nil {
-				return nil, err
-			}
-			continue
-		}
 		entry, ok := meta.Find(hdr.Name)
-		if !ok {
+		if structuralEntryError(hdr, seen) != nil || !ok {
 			report.Unknown = append(report.Unknown, hdr.Name)
 			if _, err := io.Copy(io.Discard, a.tr); err != nil {
 				return nil, err
@@ -248,37 +273,8 @@ func VerifyArchive(ctx context.Context, archivePath string, opts VerifyOptions) 
 			continue
 		}
 		seen[hdr.Name] = true
-		report.FilesChecked++
-		if hdr.Size != entry.Size {
-			report.SizeMismatches = append(report.SizeMismatches, SizeMismatch{Path: entry.Path, Want: entry.Size, Got: hdr.Size})
-		}
-		wantMode, err := entry.FileMode()
-		if err != nil {
+		if err := verifyArchiveMember(a, hdr, entry, opts, report); err != nil {
 			return nil, err
-		}
-		if got := fs.FileMode(hdr.Mode).Perm(); got != wantMode.Perm() {
-			report.ModeMismatches = append(report.ModeMismatches, ModeMismatch{Path: entry.Path, Want: wantMode, Got: got})
-		}
-		// 留出头部供架构嗅探，再把同一段数据接回哈希流，避免解包。
-		var head [64]byte
-		n, readErr := io.ReadFull(a.tr, head[:])
-		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-			return nil, fmt.Errorf("artifact: failed to read %s: %w", entry.Path, readErr)
-		}
-		if !opts.NoArch && strings.HasPrefix(entry.Path, DirBin+"/") {
-			if err := checkExecutableInfo(sniffExecutable(bytes.NewReader(head[:n])), entry.Path, meta.OS, meta.Arch); err != nil {
-				report.ArchMismatches = append(report.ArchMismatches, err.Error())
-			}
-		}
-		h := sha256.New()
-		if _, err := io.Copy(h, io.MultiReader(bytes.NewReader(head[:n]), a.tr)); err != nil {
-			return nil, fmt.Errorf("artifact: failed to read %s: %w", entry.Path, err)
-		}
-		if !opts.NoHash && entry.SHA256 != "" {
-			got := "sha256:" + hex.EncodeToString(h.Sum(nil))
-			if !strings.EqualFold(got, entry.SHA256) {
-				report.HashMismatches = append(report.HashMismatches, HashMismatch{Path: entry.Path, Want: entry.SHA256, Got: got})
-			}
 		}
 	}
 	for _, f := range meta.Files {
@@ -289,6 +285,43 @@ func VerifyArchive(ctx context.Context, archivePath string, opts VerifyOptions) 
 	sortStrings(report.Missing)
 	sortStrings(report.Unknown)
 	return report, nil
+}
+
+// verifyArchiveMember 校验归档里一个已知条目的 size/权限/架构/哈希。
+func verifyArchiveMember(a *archiveReader, hdr *tar.Header, entry FileEntry, opts VerifyOptions, report *Report) error {
+	report.FilesChecked++
+	if hdr.Size != entry.Size {
+		report.SizeMismatches = append(report.SizeMismatches, SizeMismatch{Path: entry.Path, Want: entry.Size, Got: hdr.Size})
+	}
+	wantMode, err := entry.FileMode()
+	if err != nil {
+		return err
+	}
+	if got := fs.FileMode(hdr.Mode).Perm(); got != wantMode.Perm() {
+		report.ModeMismatches = append(report.ModeMismatches, ModeMismatch{Path: entry.Path, Want: wantMode, Got: got})
+	}
+	// 留出头部供架构嗅探，再把同一段数据接回哈希流，避免解包。
+	var head [64]byte
+	n, readErr := io.ReadFull(a.tr, head[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("artifact: failed to read %s: %w", entry.Path, readErr)
+	}
+	if !opts.NoArch && strings.HasPrefix(entry.Path, DirBin+"/") {
+		if err := checkExecutableInfo(sniffExecutable(bytes.NewReader(head[:n])), entry.Path, report.OS, report.Arch); err != nil {
+			report.ArchMismatches = append(report.ArchMismatches, err.Error())
+		}
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, io.MultiReader(bytes.NewReader(head[:n]), a.tr)); err != nil {
+		return fmt.Errorf("artifact: failed to read %s: %w", entry.Path, err)
+	}
+	if !opts.NoHash && entry.SHA256 != "" {
+		got := "sha256:" + hex.EncodeToString(h.Sum(nil))
+		if !strings.EqualFold(got, entry.SHA256) {
+			report.HashMismatches = append(report.HashMismatches, HashMismatch{Path: entry.Path, Want: entry.SHA256, Got: got})
+		}
+	}
+	return nil
 }
 
 // walkMaterial 遍历物料目录里的普通文件（相对路径）。

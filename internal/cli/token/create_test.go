@@ -56,11 +56,12 @@ func TestFormatJoinCommandWorkerAndMaster(t *testing.T) {
 	}
 	worker := formatJoinCommand("10.0.0.1:6443", material, "/usr/local/kphase/cluster.yaml")
 	for _, want := range []string{
-		"kphase join 10.0.0.1:6443",
-		"--token abcdef.0123456789abcdef",
-		"--discovery-token-ca-cert-hash sha256:aaa",
-		"--discovery-token-ca-cert-hash sha256:bbb",
-		"-f /usr/local/kphase/cluster.yaml",
+		"  kphase join 10.0.0.1:6443 \\",
+		"    --token abcdef.0123456789abcdef \\",
+		"    --discovery-token-ca-cert-hash \\",
+		"      sha256:aaa \\",
+		"      sha256:bbb \\",
+		"    -f /usr/local/kphase/cluster.yaml",
 	} {
 		if !strings.Contains(worker, want) {
 			t.Errorf("worker 命令缺少 %q: %s", want, worker)
@@ -74,12 +75,77 @@ func TestFormatJoinCommandWorkerAndMaster(t *testing.T) {
 	material.CertificateKey = []byte("0123456789abcdef0123456789abcdef")
 	master := formatJoinCommand("10.0.0.1:6443", material, "/usr/local/kphase/cluster.yaml")
 	for _, want := range []string{
-		"--control-plane",
-		"--certificate-key 3031323334353637383961626364656630313233343536373839616263646566",
+		"    --control-plane \\",
+		"    --certificate-key \\",
+		"      3031323334353637383961626364656630313233343536373839616263646566 \\",
 	} {
 		if !strings.Contains(master, want) {
 			t.Errorf("master 命令缺少 %q: %s", want, master)
 		}
+	}
+}
+
+func TestJoinCommandUsesCopySafeLineContinuations(t *testing.T) {
+	material := &jointoken.Material{
+		Role:           clusterconfig.RoleMaster,
+		Token:          bootstrap.Token{ID: "abcdef", Secret: "0123456789abcdef"},
+		CACertHashes:   []string{"sha256:aaa"},
+		CertificateKey: []byte("0123456789abcdef0123456789abcdef"),
+	}
+	got := formatJoinCommand("10.0.0.1:6443", material, "/usr/local/kphase/cluster.yaml")
+	lines := strings.Split(got, "\n")
+	if len(lines) < 7 {
+		t.Fatalf("join 命令应拆成多个可读行:\n%s", got)
+	}
+	for i, line := range lines {
+		if i < len(lines)-1 && !strings.HasSuffix(line, " \\") {
+			t.Fatalf("除最后一行外都应以续行符结尾，第 %d 行: %q", i+1, line)
+		}
+		if i == len(lines)-1 && strings.HasSuffix(line, "\\") {
+			t.Fatalf("最后一行不能以续行符结尾: %q", line)
+		}
+	}
+	// 去掉续行符后仍是同一条命令（shell 会把“反斜杠+换行”删掉）。
+	flat := strings.ReplaceAll(got, "\\\n", "")
+	for _, want := range []string{
+		"kphase join 10.0.0.1:6443",
+		"--token abcdef.0123456789abcdef",
+		"--discovery-token-ca-cert-hash",
+		"sha256:aaa",
+		"--control-plane",
+		"--certificate-key",
+		"3031323334353637383961626364656630313233343536373839616263646566",
+		"-f /usr/local/kphase/cluster.yaml",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("续行拼接后缺少 %q: %s", want, flat)
+		}
+	}
+}
+
+func TestJoinCommandNotesGroupMasterWarnings(t *testing.T) {
+	expires := time.Date(2026, 12, 30, 7, 59, 30, 0, time.UTC)
+	master := joinCommandNotes(&jointoken.Material{Role: clusterconfig.RoleMaster, ExpiresAt: expires})
+	for _, want := range []string{
+		"Master join credential",
+		"certificateKey was rotated",
+		"plaintext bootstrap token valid until 2026-12-30T07:59:30Z",
+		"avoid shell history and CI logs",
+	} {
+		if !strings.Contains(master, want) {
+			t.Errorf("master 提醒缺少 %q: %s", want, master)
+		}
+	}
+	if lines := strings.Split(master, "\n"); len(lines) != 3 {
+		t.Fatalf("master 提醒应合并为 3 行（1 条主提醒 + 2 条补充）:\n%s", master)
+	}
+
+	worker := joinCommandNotes(&jointoken.Material{Role: clusterconfig.RoleWorker, ExpiresAt: expires})
+	if strings.Contains(worker, "Master join credential") || strings.Contains(worker, "certificateKey") {
+		t.Fatalf("worker 提醒不应包含 master 专属警告: %s", worker)
+	}
+	if !strings.Contains(worker, "plaintext bootstrap token valid until 2026-12-30T07:59:30Z") {
+		t.Fatalf("worker 提醒缺少明文令牌警告: %s", worker)
 	}
 }
 

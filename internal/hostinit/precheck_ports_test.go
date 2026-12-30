@@ -1,6 +1,7 @@
 package hostinit
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -38,6 +39,43 @@ func TestPortsForCoversKubeProxyMetricsAndHealthz(t *testing.T) {
 	c.Cluster.Network.KubeProxy.Enabled = &off
 	if has("m1", constants.ComponentKubeProxy+" metrics", 10249) {
 		t.Fatal("kube-proxy 关闭时不应检查 10249")
+	}
+}
+
+// TestPortCatalogAssignsManagedUnits: 每个 socket 端口都必须有代表的托管
+// unit，才可能在 init/join 重跑时识别出"上一轮自己启动的服务"。
+func TestPortCatalogAssignsManagedUnits(t *testing.T) {
+	for _, p := range DefaultPorts() {
+		if p.Protocol == "ipip" {
+			if p.Unit != "" {
+				t.Errorf("%s 不是 socket 端口，不应有托管 unit: %q", describePort(p), p.Unit)
+			}
+			continue
+		}
+		if p.Unit == "" {
+			t.Errorf("%s 缺少代表的托管 unit", describePort(p))
+		}
+	}
+}
+
+// TestCheckPortsAllowsOwnedPortsOnlyWhenUnitActive: 端口被占用时只豁免
+// 对应托管 unit 仍 active 的情况；其他占用仍然是 Fail。
+func TestCheckPortsAllowsOwnedPortsOnlyWhenUnitActive(t *testing.T) {
+	o := baseOptions()
+	checker := o.PortChecker.(*fakePortChecker)
+	o.Ports = []PortSpec{{Port: constants.APIServerPort, Protocol: "tcp", Component: constants.ComponentAPIServer, Unit: constants.ComponentAPIServer + ".service"}}
+	checker.free[portKey("tcp", constants.APIServerPort)] = false
+
+	o.ActiveUnit = func(_ context.Context, unit string) (bool, error) {
+		return unit == constants.ComponentAPIServer+".service", nil
+	}
+	if got := o.checkPorts(context.Background()); got.Status != Warn {
+		t.Fatalf("托管 unit active 时端口占用应只告警: %+v", got)
+	}
+
+	o.ActiveUnit = func(context.Context, string) (bool, error) { return false, nil }
+	if got := o.checkPorts(context.Background()); got.Status != Fail {
+		t.Fatalf("托管 unit 未运行时端口占用必须失败: %+v", got)
 	}
 }
 
@@ -79,5 +117,22 @@ func TestRequiredCommandsForAddsShForHooks(t *testing.T) {
 		if slices.Contains(RequiredCommandsFor(c, aHost), "nft") {
 			t.Errorf("mode=%s 不应要求宿主安装 nft（kube-proxy 在容器内）", mode)
 		}
+	}
+}
+
+// TestCheckPortsDoesNotExemptPodHostedPort 固定：Pod 托管的端口（kube-proxy
+// metrics/healthz、kube-router BGP/healthz）不能因为 kubelet active 就豁免，
+// 否则别的进程占着这些端口会被误判成"上一轮自己启动的服务"。
+func TestCheckPortsDoesNotExemptPodHostedPort(t *testing.T) {
+	o := baseOptions()
+	checker := o.PortChecker.(*fakePortChecker)
+	o.Ports = []PortSpec{{
+		Port: constants.BGPPort, Protocol: "tcp", Component: "kube-router BGP",
+		Unit: constants.ComponentKubelet + ".service", PodHosted: true,
+	}}
+	checker.free[portKey("tcp", constants.BGPPort)] = false
+	o.ActiveUnit = func(context.Context, string) (bool, error) { return true, nil }
+	if got := o.checkPorts(context.Background()); got.Status != Fail {
+		t.Fatalf("Pod 托管端口被占用必须失败: %+v", got)
 	}
 }

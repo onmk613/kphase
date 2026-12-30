@@ -108,7 +108,6 @@ func PendingRestart(c *Context, name string) ([]string, bool, error) {
 // HasPendingRestart 是 Check/Run 用的便捷封装：标记存在即返回 true；标记损坏
 // 也返回 true（保守地要求 Run 再执行一次，Run 会用 WriteRestartMarker 覆盖它）。
 // 这里不返回错误：一个损坏的排障标记不应该让 node repair 永久无法执行。
-// 以前它返回 (bool, error) 却从不产生 error，六个调用方的 err 分支都是死代码。
 func HasPendingRestart(c *Context, name string) bool {
 	_, pending, err := PendingRestart(c, name)
 	if err != nil {

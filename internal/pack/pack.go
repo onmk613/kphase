@@ -358,17 +358,20 @@ func ParseArchSpec(spec string) (osName string, archs []string, err error) {
 
 // missingImageRefs 返回 layout 里还没有的引用（按引用 + 平台判断）。
 func missingImageRefs(dir string, refs []string, platform string) []string {
-	have := map[string]bool{}
-	if existing, err := ocilayout.ReadIndex(dir); err == nil {
-		for _, e := range existing {
-			have[e.Reference+"|"+e.Platform] = true
-		}
-	}
+	existing, _ := ocilayout.ReadIndex(dir)
 	var out []string
 	for _, ref := range refs {
-		// 没有记录 platform 的旧 layout 条目按"任意平台"处理，与
-		// ocilayout.SelectForPlatform 的保留策略保持一致。
-		if !have[ref+"|"+platform] && !have[ref+"|"] {
+		present := false
+		for _, e := range existing {
+			// 平台比较走 ocilayout.PlatformMatches：请求的 os/arch 不带 variant
+			// 时忽略条目 variant（linux/arm64 匹配 linux/arm64/v8），没有记录
+			// platform 的旧 layout 条目按"任意平台"处理。
+			if e.Reference == ref && ocilayout.PlatformMatches(e.Platform, platform) {
+				present = true
+				break
+			}
+		}
+		if !present {
 			out = append(out, ref)
 		}
 	}

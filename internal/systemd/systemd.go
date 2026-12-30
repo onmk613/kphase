@@ -50,11 +50,13 @@ func IsEnabled(ctx context.Context, r Runner, unit string) (bool, error) {
 // enabled/enabled-runtime/static/indirect/alias 都表示"重启后会被拉起"：
 // static 的 unit 没有 [Install] 段，但由别的 unit 依赖；kphase 托管的
 // unit 都显式 enable，因此这里宁可把 static 视为已启用，避免误报漂移。
+// not-found 表示 unit 尚不存在（例如关闭 kubeVip 后还没安装过 kube-vip），
+// 它和 disabled 一样属于"未启用"，不是 systemd 查询失败。
 func parseEnabled(out []byte, err error) (bool, error) {
 	switch strings.TrimSpace(string(out)) {
 	case "enabled", "enabled-runtime", "static", "indirect", "alias":
 		return true, nil
-	case "disabled", "masked", "masked-runtime", "linked", "linked-runtime", "bad":
+	case "disabled", "masked", "masked-runtime", "linked", "linked-runtime", "bad", "not-found":
 		return false, nil
 	}
 	if err != nil {

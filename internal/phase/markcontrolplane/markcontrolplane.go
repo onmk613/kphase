@@ -16,7 +16,6 @@ import (
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/phase"
-	"github.com/onmk613/kphase/internal/util/waitx"
 )
 
 // PhaseName 是 `mark-control-plane` phase 的名称。
@@ -254,14 +253,11 @@ func mergeNode(ctx context.Context, client kubernetes.Interface, name string, wa
 // 可操作的错误（kubelet 日志、CSR 审批）。
 func (p *Phase) waitRegistered(ctx context.Context, c *phase.Context, client kubernetes.Interface) (*corev1.Node, error) {
 	timeout := p.TimeoutOrDefault(DefaultRegisterTimeout)
-	interval := p.IntervalOrDefault(DefaultRegisterInterval)
 	name := c.NodeName()
 	logged := false
 	var fatal, lastErr error
 	var node *corev1.Node
-	err := waitx.Poll(ctx, waitx.Options{
-		Timeout: timeout, Interval: interval, Sleep: p.ResolveSleep(), Clock: p.ResolveClock(c),
-	}, func() (bool, error) {
+	err := phase.Poll(ctx, p.PollOptions(c, DefaultRegisterTimeout, DefaultRegisterInterval), func() (bool, error) {
 		n, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 		if err == nil {
 			node = n

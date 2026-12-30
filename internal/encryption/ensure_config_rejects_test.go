@@ -34,7 +34,7 @@ func TestEnsureConfigRefusesCorruptFile(t *testing.T) {
 	if _, err := os.Stat(path + ".invalid"); err != nil {
 		t.Fatalf("损坏文件应被备份: %v", err)
 	}
-	if _, err := loadKey(path); err == nil {
+	if err := validateConfigFile(path); err == nil {
 		t.Fatal("原配置仍应不可用（未被覆盖）")
 	}
 }

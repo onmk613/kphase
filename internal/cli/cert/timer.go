@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/onmk613/kphase/internal/cli/options"
+	"github.com/onmk613/kphase/internal/constants"
 	"github.com/onmk613/kphase/internal/execx"
 	"github.com/onmk613/kphase/internal/identity"
 	"github.com/onmk613/kphase/internal/systemd"
@@ -19,13 +20,10 @@ import (
 )
 
 const (
-	certTimerService = "kphase-cert-renew.service"
-	certTimerUnit    = "kphase-cert-renew.timer"
-
-	// CertRenewService / CertRenewUnit 是证书自动续期 timer 的 unit 名。
-	// `kphase status` 用它们查询 unit 状态，避免两处各写一份字面量而漂移。
-	CertRenewService = certTimerService
-	CertRenewUnit    = certTimerUnit
+	// certTimerService / certTimerUnit 是证书自动续期 timer 的 unit 名，
+	// 唯一来源是 constants（`kphase status` 也用它们查询 unit 状态）。
+	certTimerService = constants.CertRenewService
+	certTimerUnit    = constants.CertRenewTimer
 )
 
 const timerLong = `Manage the optional automatic certificate renewal timer (a systemd timer, not a daemon).

@@ -107,59 +107,72 @@ func (j *Journal) Record(entry Entry) error {
 	// hook 的身份是 StepID：同一条 hook 的命令可以从 A 改成 B 再改回 A。
 	// Target 只是命令预览，不能参与匹配（否则旧的 A 记录会留在 journal 里）；
 	// 每个 StepID 只保留最新一条 hook 记录，并把 Target/After 一并更新。
-	if entry.StepID != "" && entry.Kind == KindHook {
-		last := -1
-		for i := range j.Entries {
-			e := &j.Entries[i]
-			if e.Kind == KindHook && e.StepID == entry.StepID {
-				last = i
-			}
-		}
-		if last >= 0 {
-			if entry.AppliedAt.IsZero() {
-				entry.AppliedAt = j.Entries[last].AppliedAt
-			}
-			if entry.AppliedAt.IsZero() {
-				entry.AppliedAt = time.Now().UTC()
-			}
-			// 旧版本可能已经为同一 StepID 写过多条 hook 记录：保留最新的
-			// 那条（位置不变），删掉更早的重复项。
-			out := j.Entries[:0]
-			for i, e := range j.Entries {
-				if e.Kind == KindHook && e.StepID == entry.StepID {
-					if i == last {
-						out = append(out, entry)
-					}
-					continue
-				}
-				out = append(out, e)
-			}
-			j.Entries = out
-			return nil
-		}
+	if entry.StepID != "" && entry.Kind == KindHook && j.updateHook(entry) {
+		return nil
 	}
-	if entry.StepID != "" {
-		for i := range j.Entries {
-			e := &j.Entries[i]
-			if e.StepID == entry.StepID && e.Kind == entry.Kind && e.Target == entry.Target {
-				e.After = entry.After
-				if !e.Revertible {
-					e.Before = entry.Before
-					e.Mode = entry.Mode
-					e.Revertible = entry.Revertible
-				}
-				if !entry.AppliedAt.IsZero() {
-					e.AppliedAt = entry.AppliedAt
-				}
-				return nil
-			}
-		}
+	if entry.StepID != "" && j.updateExisting(entry) {
+		return nil
 	}
 	if entry.AppliedAt.IsZero() {
 		entry.AppliedAt = time.Now().UTC()
 	}
 	j.Entries = append(j.Entries, entry)
 	return nil
+}
+
+// updateHook 替换同 StepID 的 hook 记录（保留位置），并删掉更早的重复项。
+// 旧版本可能已经为同一 StepID 写过多条 hook 记录，这里一并收敛到最新一条。
+func (j *Journal) updateHook(entry Entry) bool {
+	last := -1
+	for i := range j.Entries {
+		e := &j.Entries[i]
+		if e.Kind == KindHook && e.StepID == entry.StepID {
+			last = i
+		}
+	}
+	if last < 0 {
+		return false
+	}
+	if entry.AppliedAt.IsZero() {
+		entry.AppliedAt = j.Entries[last].AppliedAt
+	}
+	if entry.AppliedAt.IsZero() {
+		entry.AppliedAt = time.Now().UTC()
+	}
+	out := j.Entries[:0]
+	for i, e := range j.Entries {
+		if e.Kind == KindHook && e.StepID == entry.StepID {
+			if i == last {
+				out = append(out, entry)
+			}
+			continue
+		}
+		out = append(out, e)
+	}
+	j.Entries = out
+	return true
+}
+
+// updateExisting 刷新同一步骤/类型/目标已有记录的 After 与时间；旧记录若是在
+// 拿不到变更前状态时写的（Revertible=false），用这次读到的真实 Before 覆盖它。
+func (j *Journal) updateExisting(entry Entry) bool {
+	for i := range j.Entries {
+		e := &j.Entries[i]
+		if e.StepID != entry.StepID || e.Kind != entry.Kind || e.Target != entry.Target {
+			continue
+		}
+		e.After = entry.After
+		if !e.Revertible {
+			e.Before = entry.Before
+			e.Mode = entry.Mode
+			e.Revertible = entry.Revertible
+		}
+		if !entry.AppliedAt.IsZero() {
+			e.AppliedAt = entry.AppliedAt
+		}
+		return true
+	}
+	return false
 }
 
 // Save 把当前记录原子写入 Path；Path 为空时是空操作。

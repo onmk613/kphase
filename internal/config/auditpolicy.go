@@ -11,6 +11,40 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// validateAuditSpec 校验与文件内容无关的审计配置规则：开关、策略与策略文件
+// 的互斥、路径格式与内联策略正文。普通 Validate 与 EffectivePolicy 共用它，
+// 保证两处接受的配置完全一致。
+func validateAuditSpec(a AuditSpec, p *field.Path) field.ErrorList {
+	var errs field.ErrorList
+	policySet := strings.TrimSpace(a.Policy) != ""
+	// policyFile 按原值判断是否设置：全空白路径也要报错，不能当作"未设置"
+	// 而静默回退到内置策略。
+	policyFileSet := a.PolicyFile != ""
+	if !a.IsEnabled() {
+		if policySet {
+			errs = append(errs, field.Forbidden(p.Child("policy"), "audit policy requires controlPlane.audit.enabled=true"))
+		}
+		if policyFileSet {
+			errs = append(errs, field.Forbidden(p.Child("policyFile"), "audit policy requires controlPlane.audit.enabled=true"))
+		}
+		return errs
+	}
+	if policySet && policyFileSet {
+		return append(errs, field.Invalid(p.Child("policyFile"), a.PolicyFile,
+			"policy and policyFile are mutually exclusive; set only one"))
+	}
+	if policyFileSet {
+		if err := validateAuditPolicyPath(a.PolicyFile); err != nil {
+			errs = append(errs, field.Invalid(p.Child("policyFile"), a.PolicyFile, err.Error()))
+		}
+		return errs
+	}
+	if policySet {
+		errs = append(errs, auditPolicyErrors(a.Policy, p.Child("policy"))...)
+	}
+	return errs
+}
+
 // EffectivePolicy 返回实际生效的审计策略内容。
 //
 // policyFile 是 master 本机上的文件，不在普通配置解析/校验阶段读取：
@@ -18,24 +52,15 @@ import (
 // 本机没有那份 master 文件而失败。需要实际生效内容的渲染与摘要路径必须
 // 调用这个方法并在文件缺失、为空或格式非法时失败，绝不能退回内置策略。
 func (s AuditSpec) EffectivePolicy() (string, error) {
-	policySet := strings.TrimSpace(s.Policy) != ""
-	policyFileSet := s.PolicyFile != ""
+	p := field.NewPath("controlPlane", "audit")
+	if errs := validateAuditSpec(s, p); len(errs) > 0 {
+		return "", errs.ToAggregate()
+	}
 	if !s.IsEnabled() {
-		if policySet || policyFileSet {
-			return "", field.Forbidden(field.NewPath("controlPlane", "audit"),
-				"audit policy requires controlPlane.audit.enabled=true")
-		}
 		return "", nil
 	}
-	if policySet && policyFileSet {
-		return "", field.Invalid(field.NewPath("controlPlane", "audit", "policyFile"), s.PolicyFile,
-			"policy and policyFile are mutually exclusive; set only one")
-	}
-	if policyFileSet {
-		path := field.NewPath("controlPlane", "audit", "policyFile")
-		if err := validateAuditPolicyPath(s.PolicyFile); err != nil {
-			return "", field.Invalid(path, s.PolicyFile, err.Error())
-		}
+	if s.PolicyFile != "" {
+		path := p.Child("policyFile")
 		data, err := os.ReadFile(s.PolicyFile)
 		if err != nil {
 			return "", field.Invalid(path, s.PolicyFile, fmt.Sprintf("cannot read audit policy file: %v", err))
@@ -48,11 +73,7 @@ func (s AuditSpec) EffectivePolicy() (string, error) {
 		}
 		return string(data), nil
 	}
-	if policySet {
-		path := field.NewPath("controlPlane", "audit", "policy")
-		if errs := auditPolicyErrors(s.Policy, path); len(errs) > 0 {
-			return "", errs.ToAggregate()
-		}
+	if strings.TrimSpace(s.Policy) != "" {
 		return s.Policy, nil
 	}
 	return "", nil

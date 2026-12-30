@@ -329,20 +329,11 @@ func maxBytesOf(d Downloader) int64 {
 // URL（例如 .../containerd-linux-amd64.tar.gz），只 hash URL 会在版本覆盖后
 // 静默复用旧二进制。
 func ComponentCachePath(cacheDir, component, version, arch, rawURL string) string {
-	base := ""
-	if u, err := url.Parse(rawURL); err == nil && u.Path != "" {
-		base = path.Base(u.Path)
-	}
-	// 没有可用文件名（空路径、根路径、"."、".."）时回退为组件名：
-	// 这些值拼进路径会指向缓存目录本身或它的上一级。
-	if base == "" || base == "." || base == ".." || base == "/" {
-		base = component
-	}
+	base := cacheBaseName(rawURL, component)
 	if arch == "" {
 		arch = "unknown"
 	}
-	sum := sha256.Sum256([]byte(rawURL + "\x00" + version))
-	source := hex.EncodeToString(sum[:])[:12]
+	source := cacheKey(rawURL, version)
 	return filepath.Join(cacheDir, component, arch, source, base)
 }
 
@@ -354,17 +345,30 @@ func ComponentCachePath(cacheDir, component, version, arch, rawURL string) strin
 // 缓存会在 bundle pack 时把同一个几百 MB 的包下载多次。_sources 是缓存保留目录，
 // BOM 组件名不应使用它。
 func SourceCachePath(cacheDir, version, arch, rawURL string) string {
+	base := cacheBaseName(rawURL, "source")
+	if arch == "" {
+		arch = "unknown"
+	}
+	source := cacheKey(rawURL, version, arch)
+	return filepath.Join(cacheDir, "_sources", arch, source, base)
+}
+
+// cacheBaseName 取 URL 的最后路径段作为缓存文件名；没有可用文件名
+// （空路径、根路径、"."、".."）时回退到 fallback，避免拼出缓存目录本身
+// 或它的上一级。
+func cacheBaseName(rawURL, fallback string) string {
 	base := ""
 	if u, err := url.Parse(rawURL); err == nil && u.Path != "" {
 		base = path.Base(u.Path)
 	}
 	if base == "" || base == "." || base == ".." || base == "/" {
-		base = "source"
+		return fallback
 	}
-	if arch == "" {
-		arch = "unknown"
-	}
-	sum := sha256.Sum256([]byte(rawURL + "\x00" + version + "\x00" + arch))
-	source := hex.EncodeToString(sum[:])[:12]
-	return filepath.Join(cacheDir, "_sources", arch, source, base)
+	return base
+}
+
+// cacheKey 返回若干字段的稳定短摘要（sha256 前 12 位），用于缓存目录名。
+func cacheKey(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])[:12]
 }

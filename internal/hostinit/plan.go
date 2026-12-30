@@ -94,7 +94,8 @@ const (
 
 // Plan 依据集群配置、本机节点与主机事实生成确定性计划。
 // 步骤顺序固定：用户钩子 → 内核模块 → sysctl → 目录。
-// 内核模块与 sysctl 的完整清单来自 cluster.yaml，没有隐藏默认值或 extra 追加。
+// 内核模块与 sysctl 使用「默认集合 + cluster.yaml 用户配置」合并后的生效值：
+// 模块追加去重，sysctl 同名键以用户配置为准。
 // 同一输入必然产生完全相同的输出（reflect.DeepEqual 相等）。
 func Plan(cfg *clusterconfig.Cluster, host *clusterconfig.Host) ([]Step, error) {
 	if cfg == nil {
@@ -111,11 +112,10 @@ func Plan(cfg *clusterconfig.Cluster, host *clusterconfig.Host) ([]Step, error) 
 	return steps, nil
 }
 
-// planModules 生成内核模块步骤。完整清单来自 cluster.yaml；重启后 modprobe
-// 不会自动重放，因此列表同步写进 modules-load.d。空列表也会写空文件，
-// 保证上一次的受管列表被清掉。
+// planModules 生成内核模块步骤。清单是默认集合与用户追加项去重后的生效值；
+// 重启后 modprobe 不会自动重放，因此完整生效列表同步写进 modules-load.d。
 func planModules(cfg *clusterconfig.Cluster) []Step {
-	modules := normalizeModules(cfg.Node.KernelModules)
+	modules := normalizeModules(cfg.EffectiveKernelModules())
 	steps := make([]Step, 0, len(modules)+1)
 	for _, name := range modules {
 		steps = append(steps, Step{
@@ -142,11 +142,11 @@ func planModules(cfg *clusterconfig.Cluster) []Step {
 	return steps
 }
 
-// planSysctls 生成 sysctl 步骤。完整清单来自 cluster.yaml；运行时值不会跨重启
-// 保留，因此同步写 /etc/sysctl.d 让 systemd-sysctl 重放。键名排序保证顺序确定，
-// 空 map 也会写空文件以清掉上一次的受管内容。
+// planSysctls 生成 sysctl 步骤。生效集合由默认值叠加用户配置（同名键用户值优先）
+// 得到；运行时值不会跨重启保留，因此同步写 /etc/sysctl.d 让 systemd-sysctl 重放。
+// 键名排序保证顺序确定。
 func planSysctls(cfg *clusterconfig.Cluster) []Step {
-	sysctls := cfg.Node.Sysctls
+	sysctls := cfg.EffectiveSysctls()
 	keys := slices.Sorted(maps.Keys(sysctls))
 	steps := make([]Step, 0, len(keys)+1)
 	for _, key := range keys {

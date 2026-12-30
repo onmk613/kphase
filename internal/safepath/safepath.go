@@ -141,7 +141,7 @@ func ValidateUnitName(name string) error {
 		return fmt.Errorf("unit name %q is not a valid systemd unit name (e.g. my-runtime.service)", name)
 	}
 	if strings.HasPrefix(name, ".") || strings.Contains(name, "..") {
-		return fmt.Errorf("unit name %q must not start with . or contain ..", name)
+		return fmt.Errorf("unit name %q must not start with a dot or contain two dots", name)
 	}
 	return nil
 }

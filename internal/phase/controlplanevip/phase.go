@@ -322,7 +322,12 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 func (p *Phase) remove(ctx context.Context, c *phase.Context) error {
 	report := c.Reporter()
 	sm := p.serviceManager(c)
-	active, _ := sm.IsActive(ctx, kubeVIPUnit)
+	// 查询失败时按"仍在运行"处理：不能因为一次 systemd 查询失败就跳过
+	// 停止/禁用，让已关闭的 kube-vip 继续持有 VIP。
+	active, activeErr := sm.IsActive(ctx, kubeVIPUnit)
+	if activeErr != nil {
+		active = true
+	}
 	if !p.hasManagedFiles(c) && !active {
 		if err := phase.ClearRestartMarker(c, restartMarkerName); err != nil {
 			return err

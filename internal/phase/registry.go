@@ -99,7 +99,7 @@ func (r *Registry) Has(name string) bool {
 
 // SortCanonical 按 CanonicalOrder 排序名字；未知名字排在最后并按字母序。
 // 这是 phase 顺序的唯一排序实现：install 的 phasePlans 只表达“哪些 phase
-// 适用”，不再表达顺序。
+// 适用”，顺序由这里决定。
 func SortCanonical(names []string) []string {
 	rank := make(map[string]int, len(CanonicalOrder))
 	for i, n := range CanonicalOrder {

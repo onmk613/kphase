@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   lint:
-    name: Format and vet
+    name: Format, vet and lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -34,6 +34,11 @@ jobs:
 
       - name: Vet
         run: make vet
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
 
   test:
     name: Unit tests

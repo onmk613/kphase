@@ -87,18 +87,19 @@ func render(key []byte) ([]byte, error) {
 	return data, nil
 }
 
-// loadKey 从已有配置文件中提取 secretbox 密钥。
-func loadKey(path string) ([]byte, error) {
+// validateConfigFile 判断已有配置文件是否可复用：格式正确、覆盖 secrets 与
+// configmaps、首 provider 是带密钥的 secretbox，且密钥可解析。
+func validateConfigFile(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	cfg := &encryptionConfig{}
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse %s: %w", path, err)
+		return fmt.Errorf("failed to parse %s: %w", path, err)
 	}
 	if cfg.APIVersion != "apiserver.config.k8s.io/v1" || cfg.Kind != "EncryptionConfiguration" {
-		return nil, fmt.Errorf("encryption configuration apiVersion/kind must be apiserver.config.k8s.io/v1 / EncryptionConfiguration")
+		return fmt.Errorf("encryption configuration apiVersion/kind must be apiserver.config.k8s.io/v1 / EncryptionConfiguration")
 	}
 	for _, resource := range []string{"secrets", "configmaps"} {
 		var group *resourceGroup
@@ -109,13 +110,14 @@ func loadKey(path string) ([]byte, error) {
 			}
 		}
 		if group == nil {
-			return nil, fmt.Errorf("encryption configuration does not cover resource %s", resource)
+			return fmt.Errorf("encryption configuration does not cover resource %s", resource)
 		}
 		if len(group.Providers) == 0 || group.Providers[0].Secretbox == nil || len(group.Providers[0].Secretbox.Keys) == 0 {
-			return nil, fmt.Errorf("the first provider for resource %s must be secretbox with a key (otherwise writes fall back to plaintext identity)", resource)
+			return fmt.Errorf("the first provider for resource %s must be secretbox with a key (otherwise writes fall back to plaintext identity)", resource)
 		}
 	}
-	return keyFromConfig(cfg)
+	_, err = keyFromConfig(cfg)
+	return err
 }
 
 // resourcesCover 报告 EncryptionConfiguration 的 resources 列表是否覆盖某个
@@ -164,7 +166,7 @@ func EnsureConfig(path string, allowCreate bool) (bool, error) {
 		}
 	}
 	if fsutil.FileExists(path) {
-		if _, err := loadKey(path); err == nil {
+		if err := validateConfigFile(path); err == nil {
 			return false, nil
 		} else {
 			// 保留一份诊断副本，但绝不覆盖原文件。
@@ -214,7 +216,7 @@ func validateConfigMode(path string, info os.FileInfo) error {
 }
 
 // ValidateConfig 只读校验 path 上的静态加密配置是否仍然可复用：路径必须是
-// 普通文件、权限只属于属主（组/其他位必须为 0，正常为 0600）、loadKey 成功。
+// 普通文件、权限只属于属主（组/其他位必须为 0，正常为 0600）、validateConfigFile 成功。
 // 它绝不写 .invalid 诊断副本，也不修改原文件；control-plane Check 用它，
 // 失败时让 Run 调用 EnsureConfig 给出 fail-closed 的可操作错误。
 func ValidateConfig(path string) error {
@@ -225,7 +227,7 @@ func ValidateConfig(path string) error {
 	if err := validateConfigMode(path, info); err != nil {
 		return err
 	}
-	if _, err := loadKey(path); err != nil {
+	if err := validateConfigFile(path); err != nil {
 		return fmt.Errorf("existing encryption-at-rest configuration %s is unusable: %w", path, err)
 	}
 	return nil

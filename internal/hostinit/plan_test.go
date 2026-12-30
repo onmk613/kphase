@@ -121,7 +121,8 @@ func TestPlanContents(t *testing.T) {
 	}
 
 	modulesFile := payloadT[FilePayload](t, findStep(t, steps, "modules-load"))
-	if modulesFile.Path != modulesLoadPath || modulesFile.Content != "overlay\nbr_netfilter\nzfs\n" {
+	if modulesFile.Path != modulesLoadPath ||
+		modulesFile.Content != "overlay\nbr_netfilter\nnf_conntrack\nip_vs\nip_vs_rr\nip_vs_wrr\nip_vs_sh\nipip\nzfs\n" {
 		t.Fatalf("modules-load = %+v", modulesFile)
 	}
 	sysctlFile := payloadT[FilePayload](t, findStep(t, steps, "sysctl-conf"))
@@ -207,7 +208,7 @@ func TestPlanDirsRespectRoles(t *testing.T) {
 	}
 }
 
-func TestPlanEmptyModulesAndSysctls(t *testing.T) {
+func TestPlanEmptyModulesAndSysctlsUseDefaults(t *testing.T) {
 	cfg := testConfig()
 	cfg.Node.KernelModules = []string{}
 	cfg.Node.Sysctls = map[string]string{}
@@ -215,16 +216,58 @@ func TestPlanEmptyModulesAndSysctls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	if got := payloadT[FilePayload](t, findStep(t, steps, "modules-load")).Content; got != "" {
-		t.Fatalf("空模块清单应写空文件，实际 %q", got)
+	wantModules := "overlay\nbr_netfilter\nnf_conntrack\nip_vs\nip_vs_rr\nip_vs_wrr\nip_vs_sh\nipip\n"
+	if got := payloadT[FilePayload](t, findStep(t, steps, "modules-load")).Content; got != wantModules {
+		t.Fatalf("空模块列表应写默认清单，实际 %q", got)
 	}
-	if got := payloadT[FilePayload](t, findStep(t, steps, "sysctl-conf")).Content; got != "" {
-		t.Fatalf("空 sysctl 应写空文件，实际 %q", got)
+	wantSysctls := "fs.inotify.max_user_instances = 8192\n" +
+		"fs.inotify.max_user_watches = 524288\n" +
+		"net.bridge.bridge-nf-call-iptables = 1\n" +
+		"net.ipv4.ip_forward = 1\n"
+	if got := payloadT[FilePayload](t, findStep(t, steps, "sysctl-conf")).Content; got != wantSysctls {
+		t.Fatalf("空 sysctl 应写默认集合，实际 %q", got)
 	}
 	for _, st := range steps {
 		if st.Kind == KindModule || st.Kind == KindSysctl {
-			t.Fatalf("空清单不应产生执行步骤: %+v", st)
+			if st.Payload == nil {
+				t.Fatalf("默认基线步骤缺少 payload: %+v", st)
+			}
 		}
+	}
+	if findStep(t, steps, "module-overlay").Kind != KindModule {
+		t.Fatal("空模块列表仍应生成默认模块步骤")
+	}
+	if findStep(t, steps, "sysctl-net.ipv4.ip_forward").Kind != KindSysctl {
+		t.Fatal("空 sysctl 仍应生成默认 sysctl 步骤")
+	}
+}
+
+func TestPlanMergesDefaultHostBaseline(t *testing.T) {
+	cfg := clusterconfig.DefaultCluster()
+	cfg.Node.KernelModules = []string{"zfs", "overlay", "zfs", "nfs"}
+	cfg.Node.Sysctls = map[string]string{
+		"net.ipv4.ip_forward": "0",
+		"vm.max_map_count":    "262144",
+	}
+	steps, err := Plan(cfg, testHost(cfg))
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	wantModules := append(clusterconfig.DefaultKernelModules(cfg), "zfs", "nfs")
+	if got := payloadT[FilePayload](t, findStep(t, steps, "modules-load")).Content; got != strings.Join(wantModules, "\n")+"\n" {
+		t.Fatalf("追加模块 = %q, want %v", got, wantModules)
+	}
+	wantSysctls := "fs.inotify.max_user_instances = 8192\n" +
+		"fs.inotify.max_user_watches = 524288\n" +
+		"net.bridge.bridge-nf-call-iptables = 1\n" +
+		"net.ipv4.ip_forward = 0\n" +
+		"vm.max_map_count = 262144\n"
+	if got := payloadT[FilePayload](t, findStep(t, steps, "sysctl-conf")).Content; got != wantSysctls {
+		t.Fatalf("追加/覆盖 sysctls = %q", got)
+	}
+	step := findStep(t, steps, "sysctl-net.ipv4.ip_forward")
+	if got := payloadT[SysctlPayload](t, step).Value; got != "0" {
+		t.Fatalf("重复 sysctl 应采用追加写入的值，实际 %q", got)
 	}
 }
 

@@ -204,27 +204,20 @@ func (m *Meta) Validate() error {
 	if m.OS == "" || m.Arch == "" {
 		return fmt.Errorf("artifact: meta is missing os/arch")
 	}
-	seen := make(map[string]bool, len(m.Files))
-	for _, f := range m.Files {
-		if f.Path == "" {
-			return fmt.Errorf("artifact: meta contains an entry with an empty path")
-		}
-		if err := ValidateBundlePath(f.Path); err != nil {
-			return fmt.Errorf("artifact: meta entry %q: %w", f.Path, err)
-		}
-		if IsReservedPath(f.Path) {
-			return fmt.Errorf("artifact: meta entry %q is reserved by the format and cannot appear in files", f.Path)
-		}
-		if f.Size < 0 {
-			return fmt.Errorf("artifact: file %s has a negative size", f.Path)
-		}
-		if f.SHA256 != "" {
-			if _, err := NormalizeDigest(f.SHA256); err != nil {
-				return fmt.Errorf("artifact: file %s has invalid sha256 %q: %w", f.Path, f.SHA256, err)
-			}
-		}
-		// 权限规则只有一份：Validate 与解包/校验都走 FileMode。
-		if _, err := f.FileMode(); err != nil {
+	if err := validateFiles(m.Files); err != nil {
+		return err
+	}
+	if err := validateImages(m.Images); err != nil {
+		return err
+	}
+	return validateComponents(m.Components)
+}
+
+// validateFiles 校验文件条目的路径、大小、摘要、权限与重复。
+func validateFiles(files []FileEntry) error {
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		if err := validateFileEntry(f); err != nil {
 			return err
 		}
 		if seen[f.Path] {
@@ -232,7 +225,36 @@ func (m *Meta) Validate() error {
 		}
 		seen[f.Path] = true
 	}
-	for _, img := range m.Images {
+	return nil
+}
+
+func validateFileEntry(f FileEntry) error {
+	if f.Path == "" {
+		return fmt.Errorf("artifact: meta contains an entry with an empty path")
+	}
+	if err := ValidateBundlePath(f.Path); err != nil {
+		return fmt.Errorf("artifact: meta entry %q: %w", f.Path, err)
+	}
+	if IsReservedPath(f.Path) {
+		return fmt.Errorf("artifact: meta entry %q is reserved by the format and cannot appear in files", f.Path)
+	}
+	if f.Size < 0 {
+		return fmt.Errorf("artifact: file %s has a negative size", f.Path)
+	}
+	if f.SHA256 != "" {
+		if _, err := NormalizeDigest(f.SHA256); err != nil {
+			return fmt.Errorf("artifact: file %s has invalid sha256 %q: %w", f.Path, f.SHA256, err)
+		}
+	}
+	// 权限规则只有一份：Validate 与解包/校验都走 FileMode。
+	if _, err := f.FileMode(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateImages(images []ImageEntry) error {
+	for _, img := range images {
 		if img.Reference == "" {
 			return fmt.Errorf("artifact: an image entry has an empty reference")
 		}
@@ -242,7 +264,11 @@ func (m *Meta) Validate() error {
 			}
 		}
 	}
-	for _, c := range m.Components {
+	return nil
+}
+
+func validateComponents(components []ComponentEntry) error {
+	for _, c := range components {
 		if c.Name == "" {
 			return fmt.Errorf("artifact: a component entry has no name")
 		}

@@ -215,7 +215,7 @@ func (b *BOM) applyKubernetesGroup(pins map[string]string) ([]string, error) {
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf(
-			"Kubernetes components must be pinned as a group (%s): missing %s; pinning only some of them would cause control plane version skew",
+			"kubernetes components must be pinned as a group (%s): missing %s; pinning only some of them would cause control plane version skew",
 			strings.Join(group, ", "), strings.Join(missing, ", "))
 	}
 
@@ -228,7 +228,7 @@ func (b *BOM) applyKubernetesGroup(pins map[string]string) ([]string, error) {
 	}
 	if len(conflicts) > 0 {
 		sort.Strings(conflicts)
-		return nil, fmt.Errorf("Kubernetes components must all use the same version: %s=%s, conflicting: %s",
+		return nil, fmt.Errorf("kubernetes components must all use the same version: %s=%s, conflicting: %s",
 			group[0], version, strings.Join(conflicts, ", "))
 	}
 

@@ -44,7 +44,7 @@ func TestValidateRegistryMirrorsRejectPaths(t *testing.T) {
 func TestValidateKernelModulesRejectOptions(t *testing.T) {
 	c := DefaultCluster()
 	c.Node.KernelModules = append(c.Node.KernelModules, "-r")
-	wantFieldError(t, c, "node.kernelModules[8]")
+	wantFieldError(t, c, "node.kernelModules[0]")
 	c = DefaultCluster()
 	c.Node.KernelModules = []string{"overlay", "br_netfilter"}
 	if res := Validate(c); !res.OK() {

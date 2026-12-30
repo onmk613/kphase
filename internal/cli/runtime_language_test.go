@@ -25,8 +25,14 @@ func TestRuntimeStringsAreEnglish(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "docs", "bin", "dist", "vendor":
+			name := d.Name()
+			// 只扫描本仓库参与编译的源码：隐藏目录（缓存、IDE 配置）、
+			// 文档、产物和 testdata 不属于运行时输出。
+			if path != root && strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			switch name {
+			case "docs", "bin", "dist", "vendor", "testdata":
 				return filepath.SkipDir
 			}
 			return nil

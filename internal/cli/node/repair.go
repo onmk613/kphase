@@ -92,7 +92,8 @@ func newNodeRepairCmd(opts *options.GlobalOptions) *cobra.Command {
 			if !ran {
 				return nil
 			}
-			opts.Reporter.Result(true, "Node repair complete (%d phases applied)", len(result.Summary.Applied()))
+			opts.Reporter.Result(true, "Node repair complete (%d phases applied, %d already current)",
+				len(result.Summary.Applied()), result.Summary.Unchanged())
 			return nil
 		},
 	}

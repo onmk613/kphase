@@ -94,10 +94,20 @@ kphase 刻意**没有**一长串全局 flag：只有下面这个 persistent flag
   - `token revoke`：要撤销的令牌不存在；
   - `cert timer remove`：unit 已安装却停不掉/禁不掉（见 §6.5）。
 - 警告（`warning:`）不影响退出码。
+- 交互终端中，较长的人类可读消息（进度、告警）会按终端宽度自动折行，
+  续行缩进到正文起始列；重定向、管道和 CI 日志不自动折行，保持逐行稳定。
+  `--output json|yaml` 时只有 stdout 的机器可读正文不受影响。
+- `init`/`join`/`node repair` 先打印一行 `Plan: ...` 摘要，phase 顺序、原因与警告
+  各自成区并折行（终端按实际宽度，非终端按 100 列）；全部结束时再打印一行结果摘要
+  （如 applied/already current 计数）。
+- `token create` 的 join 命令按参数组分行，并用 `\` 续行，整段复制即可执行；
+  角色与安全提醒合并成一段 `warning:`，stdout 仍只包含标题和 join 命令。
 - 终端中 `init`/`join`/`node repair` 的每个 phase 开始会打印加粗标题和序号
   （如 `→ phase control-plane (8/14)`），成功结束后打印 `✓ phase control-plane (8/14) completed in 1.2s`；
   非终端不加 ANSI 颜色，但仍显示标题与结束行。
-- 非 root 执行需要 root 的写命令，会在动手前以 `... must run as root ... use sudo kphase ...` 拒绝，退出码 1（见 §1.7）。
+- phase 内产生的进度、告警和结果（如 `generated CA`、`[ok] applied 3 addons`）统一缩进两格，
+  与 phase 标题/完成行形成层级；嵌套 `Step` 继续逐级缩进，结束时恢复。
+- 非 root 执行需要 root 的写命令，会在动手前以 `... must run as root ... use sudo kphase with the same arguments` 拒绝，退出码 1（见 §1.7）。
 
 ### 1.5.1 并发写锁
 
@@ -133,7 +143,7 @@ unit/证书/物料库/desired 快照；进程退出/崩溃时内核自动释放�
 ### 1.7 执行前提速查
 
 root 守卫：下表「root」为「是」的写命令在**动手之前**统一检查 `geteuid()`，非 root 直接报错
-`<command> must run as root (it writes /etc/kubernetes and /usr/local/kphase and manages system services): use sudo kphase ...`，
+`<command> must run as root (it writes /etc/kubernetes and /usr/local/kphase and manages system services): use sudo kphase with the same arguments`，
 不会先跑几步再在第一个写操作处失败。它只是体验守卫，不是安全边界——真正的边界是文件权限
 （`/etc/kubernetes`、`/usr/local/kphase` 为 root 所有）。命令层测试直接构造子命令或去掉
 命令树上的 requires-root 注解，不依赖任何环境变量放行。查询类命令（`status`、`cert pki show`、
@@ -219,7 +229,9 @@ root 守卫：下表「root」为「是」的写命令在**动手之前**统一�
 - **从中断的 init 继续**：生成 `clusterID` 后、第一个有副作用的 phase 前，kphase 会写入
   `<data-dir>/state/install-intent.json`；同一节点、同一份共享/控制面配置下重跑原来的 `init`
   命令即可复用原 clusterID（即使 etcd 已有数据、node.yaml 尚未写成）。身份或配置不匹配会
-  明确拒绝；成功完成或本机 `reset` 后会清除该记录；
+  明确拒绝；成功完成或本机 `reset` 后会清除该记录。续跑或 join 重试时，如果被占用的端口
+  对应的 kphase 托管 unit 仍 active（上一轮启动的 etcd、apiserver、kubelet 等），预检只给
+  告警；其他进程占用端口仍然失败；
 - **灾难恢复重建**：本机残留旧 etcd 数据时用 `--force-init`；已有 apiserver 仍可达时用
   `--allow-existing-cluster` 明确表示要重建。
 
@@ -281,8 +293,8 @@ kphase token create --role master
 
 | 角色 | 生成的物料 | 对集群的改动 | stdout |
 |---|---|---|---|
-| worker（默认） | 1 个 bootstrap token + cluster-info JWS | 只注册 token Secret | 1 条 worker join 命令 |
-| master（`--role master`） | 1 个 bootstrap token + 1 个 certificateKey + cluster-info JWS | 注册 token Secret、轮换 certificateKey、刷新 `kube-system/kphase-certs` | 1 条 master join 命令 |
+| worker（默认） | 1 个 bootstrap token + cluster-info JWS | 只注册 token Secret | 1 段 worker join 命令（参数分行、`\` 续行） |
+| master（`--role master`） | 1 个 bootstrap token + 1 个 certificateKey + cluster-info JWS | 注册 token Secret、轮换 certificateKey、刷新 `kube-system/kphase-certs` | 1 段 master join 命令（参数分行、`\` 续行） |
 
 参数：
 
@@ -295,7 +307,8 @@ kphase token create --role master
 | `--dry-run` | false | 只预演，不创建 token、不刷新证书包 |
 | `--data-dir` | `/usr/local/kphase` | 数据目录（PKI、配置缓存） |
 
-- 命令不落盘；stdout 只有 join 命令，进度与告警在 stderr；
+- 命令不落盘；stdout 只有标题和 join 命令块（按参数组分行、`\` 续行，可直接整段复制），
+  进度与告警在 stderr；角色专属提醒与明文令牌提醒合并成一段 `warning:`；
 - token 只代表角色，不绑定节点，也不再下发加密配置快照；节点身份、角色、nodeName、
   labels、taints 都来自每个节点自己的 `cluster.yaml`。join 命令总是带 `-f`；
 - 节点必须先有 cluster.yaml；worker 可在 `cluster.hosts` 中省略自己，join 时用
@@ -1171,6 +1184,7 @@ kphase config default [--output yaml|json]
 
 - 输出一份补齐全部非空默认值的完整配置 + 单 master 占位拓扑；
 - `cluster.hosts` 是占位值，安装前必须替换；
+- `node.kernelModules` / `node.sysctls` 是**追加**语义，默认集合不展开，模板只保留追加/覆盖项（为空时省略）；用户项会与默认集合去重合并，`sysctls` 同名键以用户配置为准（见 [`cluster-config.md`](cluster-config.md) §3.1）；
 - YAML 带中文分段注释；JSON 是纯文档内容。
 
 ```bash
@@ -1534,7 +1548,7 @@ kphase reset --leave -y            # 在旧节点上（worker 无凭据则按 §
 
 | 信息 | 出现位置 | 处理 |
 |---|---|---|
-| `<command> must run as root (it writes /etc/kubernetes and /usr/local/kphase and manages system services): use sudo kphase ...` | `init`/`join`/`node repair`/`reset`/`cert renew`/`cert timer`/`bundle load`/`etcd snapshot create\|restore` | 写命令的 root 守卫，在动手前拒绝；用 `sudo` 重跑 |
+| `<command> must run as root (it writes /etc/kubernetes and /usr/local/kphase and manages system services): use sudo kphase with the same arguments` | `init`/`join`/`node repair`/`reset`/`cert renew`/`cert timer`/`bundle load`/`etcd snapshot create\|restore` | 写命令的 root 守卫，在动手前拒绝；用 `sudo` 重跑 |
 | `--data-dir ... is too shallow: use a directory named kphase or at least 3 levels deep` / `refusing to operate on system directory ...` / `refusing to operate on non-canonical path ...` | 所有支持 `--data-dir` 的命令 | 它是 `reset --purge` 整体删除的目录：用规范绝对路径、非系统目录、以 `kphase` 命名或 ≥3 层（如 `/var/lib/kphase`） |
 | `another kphase operation is already running on this data directory` / `failed to acquire write lock ...` | 持写锁的命令（§1.5.1） | 等前一个命令结束；后者通常是没用 root |
 | `artifact: archive ... no digest to verify (no --sha256 and no .sha256 alongside)` | `bundle load` | 默认拒绝无摘要归档：把 `bundle pack` 生成的 `.sha256` 放到归档旁，或 `--sha256 <摘要>`，或确认可信后 `--allow-unverified` |

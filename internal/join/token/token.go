@@ -64,17 +64,7 @@ type clusterMeta struct {
 
 // Issue 签发一个角色的 join 凭证并写入集群。
 func Issue(ctx context.Context, req Request) (*Material, error) {
-	if req.Client == nil {
-		return nil, fmt.Errorf("join-token: missing Kubernetes client (requires admin kubeconfig on a master)")
-	}
-	if req.Cluster == nil {
-		return nil, fmt.Errorf("join-token: cluster configuration is missing")
-	}
-	role, err := normalizeRole(req.Role)
-	if err != nil {
-		return nil, err
-	}
-	ttl, err := bootstrap.ValidateTTL(req.TTL)
+	role, ttl, err := validateIssueRequest(req)
 	if err != nil {
 		return nil, err
 	}
@@ -83,18 +73,10 @@ func Issue(ctx context.Context, req Request) (*Material, error) {
 	if err != nil {
 		return nil, err
 	}
-	clusterID, caPEM := meta.ClusterID, meta.CAPEM
 	// 本机有 CA 时校验它与 cluster-info 一致：token create 会为 cluster-info 签名，
 	// 签名前必须确认自己签的是这台集群的信任根，而不是一份漂移的 ConfigMap。
-	// 在堡垒机上只签 worker token 时本机可以没有 CA，此时信任 cluster-info
-	// （admin kubeconfig 已经能读整个集群，cluster-info 不是额外的信任边界）。
-	localCA, err := readOptionalLocalCA(req.Paths)
-	if err != nil {
+	if err := verifyLocalCA(req.Paths, meta.CAPEM); err != nil {
 		return nil, err
-	}
-	if len(localCA) > 0 && !bytes.Equal(bytes.TrimSpace(localCA), bytes.TrimSpace(caPEM)) {
-		return nil, fmt.Errorf("local CA does not match the CA in %s/%s: refusing to issue join credentials for an unknown trust root",
-			constants.KubePublicNamespace, constants.ClusterInfoName)
 	}
 
 	reusable, err := findReusableToken(ctx, req.Client, meta.InfoData, role, ttl, time.Now())
@@ -104,104 +86,41 @@ func Issue(ctx context.Context, req Request) (*Material, error) {
 
 	// master 的证书包必须在创建任何集群对象之前构建好：本机缺文件时不应该
 	// 留下一个已经注册、却无法解密的 token。
-	var certificateKey []byte
-	var bundle *joincerts.Bundle
-	if role == clusterconfig.RoleMaster {
-		certificateKey, _, err = joincerts.GenerateKey()
-		if err != nil {
-			return nil, err
-		}
-		bundle, err = joincerts.Build(req.Paths, req.Cluster, clusterID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to assemble master certificate bundle: %w", err)
-		}
+	certificateKey, bundle, err := masterBundleMaterial(req, role, meta.ClusterID)
+	if err != nil {
+		return nil, err
 	}
 
 	// master 轮换 certificateKey 之前先记下旧证书包（含 resourceVersion）：
 	// 后续任何一步失败都要把它原样恢复，否则之前的 master join 命令全部失效，
 	// 而新命令又没有发出去——集群会处于“没人能加入 master”的状态。
-	var previous *corev1.Secret
-	if role == clusterconfig.RoleMaster {
-		previous, err = currentBundle(ctx, req.Client)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	var token bootstrap.Token
-	var secret *corev1.Secret
-	if reusable != nil {
-		token, secret = reusable.token, reusable.secret
-	} else {
-		token, secret, err = createTokenSecret(ctx, req.Client, role, ttl)
-		if err != nil {
-			return nil, err
-		}
-	}
-	reused := reusable != nil
-	// 回滚：后续步骤失败时清掉刚注册的 token（不把“没人知道但已生效”的凭证留在
-	// 集群里），并把证书包恢复成 previous。回滚必须用 WithoutCancel——走到这里时
-	// 调用方的 ctx 往往已经超时/被取消，而回滚恰恰需要能到达 apiserver。
-	// 回滚失败的错误不吞：它意味着集群里留下了失效凭证或无法解密的证书包，
-	// 与主错误一起聚合返回，让操作者看到完整现场。
-	var rollbackFailures []error
-	// previous 为 nil 时，只有这次调用创建了 kphase-certs；回滚删除必须
-	// 带 UID/resourceVersion 前置条件，避免删掉并发签发者刚写入的证书包。
-	var createdBundle *corev1.Secret
-	var bundleUploadAttempted bool
-	rollback := func() {
-		rollbackCtx := context.WithoutCancel(ctx)
-		if !reused {
-			if err := req.Client.CoreV1().Secrets(secret.Namespace).Delete(rollbackCtx, secret.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-				rollbackFailures = append(rollbackFailures, fmt.Errorf(
-					"rollback: failed to delete bootstrap token %s; manually run kphase token revoke %s: %w", secret.Name, token.ID, err))
-			}
-		}
-		if role == clusterconfig.RoleMaster && bundleUploadAttempted {
-			if err := restoreBundle(rollbackCtx, req.Client, previous, createdBundle); err != nil {
-				rollbackFailures = append(rollbackFailures, fmt.Errorf(
-					"rollback: failed to restore %s/%s; previously issued master join commands may no longer work: %w",
-					constants.KubeSystemNamespace, joincerts.SecretName, err))
-			}
-		}
-	}
-	fail := func(err error) error {
-		rollback()
-		if len(rollbackFailures) > 0 {
-			return errors.Join(append([]error{err}, rollbackFailures...)...)
-		}
-		return err
-	}
-
-	if role == clusterconfig.RoleMaster {
-		bundleUploadAttempted = true
-		if err := joincerts.Upload(ctx, req.Client, bundle, certificateKey); err != nil {
-			return nil, fail(fmt.Errorf("failed to upload master certificate bundle: %w", err))
-		}
-		// 写后校验：避免 Upload 返回成功但 Secret 实际没有更新。
-		upToDate, err := joincerts.Uploaded(ctx, req.Client, certificateKey)
-		if err != nil {
-			return nil, fail(fmt.Errorf("failed to verify master certificate bundle: %w", err))
-		}
-		if !upToDate {
-			return nil, fail(fmt.Errorf("master certificate bundle verification failed after write: %s/%s does not match this certificateKey",
-				constants.KubeSystemNamespace, joincerts.SecretName))
-		}
-		if previous == nil {
-			current, err := currentBundle(ctx, req.Client)
-			if err != nil {
-				return nil, fail(fmt.Errorf("failed to read pre-rollback state: %w", err))
-			}
-			if current == nil || current.Annotations[joincerts.AnnotationKeyHash] != joincerts.KeyFingerprint(certificateKey) {
-				return nil, fail(fmt.Errorf("master certificate bundle was modified concurrently after write; cannot confirm the object created by this run, so rollback will not delete it"))
-			}
-			createdBundle = current
-		}
-	}
-
-	hashes, err := publishSignatures(ctx, req.Client, token, clusterID, caPEM)
+	previous, err := previousMasterBundle(ctx, req.Client, role)
 	if err != nil {
-		return nil, fail(err)
+		return nil, err
+	}
+
+	token, secret, reused, err := acquireToken(ctx, req.Client, role, ttl, reusable)
+	if err != nil {
+		return nil, err
+	}
+	issued := &issued{
+		client:   req.Client,
+		role:     role,
+		token:    token,
+		secret:   secret,
+		reused:   reused,
+		previous: previous,
+	}
+
+	if role == clusterconfig.RoleMaster {
+		if err := issued.uploadMasterBundle(ctx, certificateKey, bundle); err != nil {
+			return nil, err
+		}
+	}
+
+	hashes, err := publishSignatures(ctx, req.Client, token, meta.ClusterID, meta.CAPEM)
+	if err != nil {
+		return nil, issued.fail(ctx, err)
 	}
 
 	return &Material{
@@ -212,6 +131,151 @@ func Issue(ctx context.Context, req Request) (*Material, error) {
 		CACertHashes:   hashes,
 		Reused:         reused,
 	}, nil
+}
+
+// validateIssueRequest 校验请求并补齐 role/ttl 默认值。
+func validateIssueRequest(req Request) (clusterconfig.Role, time.Duration, error) {
+	if req.Client == nil {
+		return "", 0, fmt.Errorf("join-token: missing Kubernetes client (requires admin kubeconfig on a master)")
+	}
+	if req.Cluster == nil {
+		return "", 0, fmt.Errorf("join-token: cluster configuration is missing")
+	}
+	role, err := normalizeRole(req.Role)
+	if err != nil {
+		return "", 0, err
+	}
+	ttl, err := bootstrap.ValidateTTL(req.TTL)
+	if err != nil {
+		return "", 0, err
+	}
+	return role, ttl, nil
+}
+
+// verifyLocalCA 校验本机 CA（如果存在）与 cluster-info 公布的 CA 一致。
+// 在堡垒机上只签 worker token 时本机可以没有 CA，此时信任 cluster-info
+// （admin kubeconfig 已经能读整个集群，cluster-info 不是额外的信任边界）。
+func verifyLocalCA(paths constants.Paths, caPEM []byte) error {
+	localCA, err := readOptionalLocalCA(paths)
+	if err != nil {
+		return err
+	}
+	if len(localCA) > 0 && !bytes.Equal(bytes.TrimSpace(localCA), bytes.TrimSpace(caPEM)) {
+		return fmt.Errorf("local CA does not match the CA in %s/%s: refusing to issue join credentials for an unknown trust root",
+			constants.KubePublicNamespace, constants.ClusterInfoName)
+	}
+	return nil
+}
+
+// masterBundleMaterial 为 master 角色现场生成 certificateKey 与证书包；
+// 其他角色返回空值。
+func masterBundleMaterial(req Request, role clusterconfig.Role, clusterID string) ([]byte, *joincerts.Bundle, error) {
+	if role != clusterconfig.RoleMaster {
+		return nil, nil, nil
+	}
+	certificateKey, _, err := joincerts.GenerateKey()
+	if err != nil {
+		return nil, nil, err
+	}
+	bundle, err := joincerts.Build(req.Paths, req.Cluster, clusterID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to assemble master certificate bundle: %w", err)
+	}
+	return certificateKey, bundle, nil
+}
+
+// previousMasterBundle 读取 master 轮换前的证书包（含 resourceVersion）。
+func previousMasterBundle(ctx context.Context, client kubernetes.Interface, role clusterconfig.Role) (*corev1.Secret, error) {
+	if role != clusterconfig.RoleMaster {
+		return nil, nil
+	}
+	return currentBundle(ctx, client)
+}
+
+// acquireToken 复用未过期的同角色 token，否则注册一个新 token。
+func acquireToken(ctx context.Context, client kubernetes.Interface, role clusterconfig.Role, ttl time.Duration, reusable *reusableToken) (bootstrap.Token, *corev1.Secret, bool, error) {
+	if reusable != nil {
+		return reusable.token, reusable.secret, true, nil
+	}
+	token, secret, err := createTokenSecret(ctx, client, role, ttl)
+	if err != nil {
+		return bootstrap.Token{}, nil, false, err
+	}
+	return token, secret, false, nil
+}
+
+// issued 记录一次签发中已经写入集群的对象，用于失败时回滚。
+type issued struct {
+	client                kubernetes.Interface
+	role                  clusterconfig.Role
+	token                 bootstrap.Token
+	secret                *corev1.Secret
+	reused                bool
+	previous              *corev1.Secret
+	createdBundle         *corev1.Secret
+	bundleUploadAttempted bool
+}
+
+// rollback 清掉刚注册的 token 并把证书包恢复成 previous。
+// 回滚必须用 WithoutCancel——走到这里时调用方的 ctx 往往已经超时/被取消，
+// 而回滚恰恰需要能到达 apiserver。回滚失败不吞：它意味着集群里留下了失效
+// 凭证或无法解密的证书包，由 fail 与主错误一起聚合返回。
+func (i *issued) rollback(ctx context.Context) []error {
+	rollbackCtx := context.WithoutCancel(ctx)
+	var failures []error
+	// previous 为 nil 时，只有这次调用创建了 kphase-certs；回滚删除必须
+	// 带 UID/resourceVersion 前置条件，避免删掉并发签发者刚写入的证书包。
+	if !i.reused {
+		if err := i.client.CoreV1().Secrets(i.secret.Namespace).Delete(rollbackCtx, i.secret.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			failures = append(failures, fmt.Errorf(
+				"rollback: failed to delete bootstrap token %s; manually run kphase token revoke %s: %w", i.secret.Name, i.token.ID, err))
+		}
+	}
+	if i.role == clusterconfig.RoleMaster && i.bundleUploadAttempted {
+		if err := restoreBundle(rollbackCtx, i.client, i.previous, i.createdBundle); err != nil {
+			failures = append(failures, fmt.Errorf(
+				"rollback: failed to restore %s/%s; previously issued master join commands may no longer work: %w",
+				constants.KubeSystemNamespace, joincerts.SecretName, err))
+		}
+	}
+	return failures
+}
+
+// fail 执行回滚，并把主错误与回滚失败聚合返回。
+func (i *issued) fail(ctx context.Context, err error) error {
+	failures := i.rollback(ctx)
+	if len(failures) > 0 {
+		return errors.Join(append([]error{err}, failures...)...)
+	}
+	return err
+}
+
+// uploadMasterBundle 上传 master 证书包并做写后校验，失败时回滚。
+func (i *issued) uploadMasterBundle(ctx context.Context, certificateKey []byte, bundle *joincerts.Bundle) error {
+	i.bundleUploadAttempted = true
+	if err := joincerts.Upload(ctx, i.client, bundle, certificateKey); err != nil {
+		return i.fail(ctx, fmt.Errorf("failed to upload master certificate bundle: %w", err))
+	}
+	// 写后校验：避免 Upload 返回成功但 Secret 实际没有更新。
+	upToDate, err := joincerts.Uploaded(ctx, i.client, certificateKey)
+	if err != nil {
+		return i.fail(ctx, fmt.Errorf("failed to verify master certificate bundle: %w", err))
+	}
+	if !upToDate {
+		return i.fail(ctx, fmt.Errorf("master certificate bundle verification failed after write: %s/%s does not match this certificateKey",
+			constants.KubeSystemNamespace, joincerts.SecretName))
+	}
+	if i.previous == nil {
+		current, err := currentBundle(ctx, i.client)
+		if err != nil {
+			return i.fail(ctx, fmt.Errorf("failed to read pre-rollback state: %w", err))
+		}
+		if current == nil || current.Annotations[joincerts.AnnotationKeyHash] != joincerts.KeyFingerprint(certificateKey) {
+			return i.fail(ctx, fmt.Errorf("master certificate bundle was modified concurrently after write; cannot confirm the object created by this run, so rollback will not delete it"))
+		}
+		i.createdBundle = current
+	}
+	return nil
 }
 
 // currentBundle 读取当前的 kube-system/kphase-certs（含 resourceVersion）；

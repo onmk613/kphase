@@ -4,6 +4,7 @@ DIST_DIR := dist
 RELEASE_DIR := $(DIST_DIR)/release
 BINARY  := kphase
 GO      ?= go
+GOLANGCI_LINT ?= golangci-lint
 
 VERSION ?= $(shell awk '/^release:/ {print $$2; exit}' internal/bom/bom.yaml)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -14,7 +15,7 @@ RELEASE_LDFLAGS := $(LDFLAGS) -s -w
 PLATFORMS := linux/amd64 linux/arm64
 
 .DEFAULT_GOAL := build
-.PHONY: help build build-local build-linux release fmt fmt-check vet test test-race check-json ci clean
+.PHONY: help build build-local build-linux release fmt fmt-check vet lint test test-race check-json ci clean
 
 help: ## 显示可用目标
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -35,19 +36,15 @@ build-linux: ## 交叉编译 linux/amd64 与 linux/arm64
 			-ldflags "$(RELEASE_LDFLAGS)" -o "$(BIN_DIR)/$(BINARY)-linux-$$arch" ./cmd/kphase; \
 	done
 
-release: build-linux ## 打包 linux 二进制到 dist/release/ 并生成 SHA256SUMS
+release: build-linux ## 复制 linux 二进制到 dist/release/ 并生成 SHA256SUMS
 	@set -euo pipefail; rm -rf "$(RELEASE_DIR)"; mkdir -p "$(RELEASE_DIR)"; \
 	for platform in $(PLATFORMS); do \
-		arch="$${platform#*/}"; name="$(BINARY)-$(VERSION)-linux-$$arch"; \
-		stage="$$(mktemp -d)"; \
-		cp "$(BIN_DIR)/$(BINARY)-linux-$$arch" "$$stage/$(BINARY)"; \
-		cp README.md LICENSE "$$stage/"; \
-		tar -C "$$stage" -czf "$(CURDIR)/$(RELEASE_DIR)/$$name.tar.gz" $(BINARY) README.md LICENSE; \
-		rm -rf "$$stage"; \
+		arch="$${platform#*/}"; \
+		cp "$(BIN_DIR)/$(BINARY)-linux-$$arch" "$(RELEASE_DIR)/$(BINARY)-linux-$$arch"; \
 	done; \
 	cd "$(RELEASE_DIR)"; \
-	if command -v sha256sum >/dev/null 2>&1; then sha256sum *.tar.gz > SHA256SUMS; \
-	else shasum -a 256 *.tar.gz > SHA256SUMS; fi; \
+	if command -v sha256sum >/dev/null 2>&1; then sha256sum $(BINARY)-linux-* > SHA256SUMS; \
+	else shasum -a 256 $(BINARY)-linux-* > SHA256SUMS; fi; \
 	echo "release $(VERSION): $(RELEASE_DIR)/"
 
 fmt: ## 用 gofmt -s 格式化
@@ -62,6 +59,9 @@ fmt-check: ## 检查 gofmt -s 是否干净
 vet: ## 以 linux 为目标运行 go vet
 	GOOS=linux $(GO) vet ./...
 
+lint: ## 以 linux 为目标运行 golangci-lint（配置见 .golangci.yml）
+	GOOS=linux $(GOLANGCI_LINT) run ./...
+
 test: ## 运行全部测试（不缓存）
 	$(GO) test ./... -count=1
 
@@ -71,7 +71,7 @@ test-race: ## 运行带 race detector 的测试
 check-json: ## 运行 JSON 导入策略检查
 	$(GO) test ./internal/jsonx -run TestJSONImportPolicy -count=1
 
-ci: fmt-check vet test test-race build ## 本地复跑 CI 的核心检查
+ci: fmt-check vet lint test test-race build ## 本地复跑 CI 的核心检查
 
 clean: ## 删除编译与打包产物（bin/、dist/）
 	rm -rf $(BIN_DIR) $(DIST_DIR)

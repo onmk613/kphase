@@ -11,6 +11,7 @@ import (
 	"github.com/onmk613/kphase/internal/cli/utils"
 	clusterconfig "github.com/onmk613/kphase/internal/config"
 	"github.com/onmk613/kphase/internal/install"
+	"github.com/onmk613/kphase/internal/util/output"
 )
 
 // OptionsFor 根据命令 flag 与内存里的 JoinSecret 构造 install 选项。
@@ -113,7 +114,16 @@ func printPlan(cmd *cobra.Command, opts *options.GlobalOptions, plan *install.Pl
 	if opts.Reporter != nil && opts.Reporter.ProgressRedirected() {
 		planOut = cmd.ErrOrStderr()
 	}
-	_, _ = fmt.Fprint(planOut, plan.Describe())
+	width := output.TerminalWidth(planOut)
+	if width == 0 && opts.Reporter != nil && opts.Reporter.Width > 0 {
+		width = opts.Reporter.Width
+	}
+	if width == 0 {
+		width = 100
+	}
+	_, _ = fmt.Fprint(planOut, plan.DescribeAt(width))
+	// 计划与第一个 phase 之间留一行空行，长任务的分段更清楚。
+	_, _ = fmt.Fprintln(planOut)
 }
 
 // warnPending 提示"执行成功但尚未收敛"的 phase（下一次 repair 会继续）。

@@ -215,7 +215,7 @@ func DefaultCacheRoot() string {
 // collectComponents 把每个可下载组件的二进制物化到 staging/bin/<category>/<name>。
 // 每个放进物料的二进制都要过 CheckExecutable：缓存文件、下载结果、归档成员
 // 都可能是错的架构（典型是 mirror 把 amd64 的内容放在 arm64 的 URL 下），
-// 以前要到 bundle verify 才发现，现在在造包时就拦住。
+// 必须在造包时就拦住，不能等到 bundle verify 才发现。
 // componentSourceMember 是一个组件在某个共享来源里的提取需求。
 type componentSourceMember struct {
 	name     string
@@ -240,25 +240,34 @@ func (g sourceGroup) label() string {
 }
 
 func (o *resolvedPackageOptions) collectComponents(ctx context.Context, placed map[string]placedFile) error {
-	// 先统计每个来源被多少组件使用：只有共享归档才切到 _sources 缓存，
-	// 单组件归档（containerd/etcd/CNI）继续用原来的按组件缓存，避免无谓失效。
-	sourceCounts := make(map[string]int)
-	for _, name := range o.bom.Names() {
-		c := o.bom.Components[name]
-		if c.Source == "" || len(c.Binaries) == 0 {
-			continue
-		}
-		src, err := o.bom.SourceURL(name, o.Arch)
-		if err != nil {
+	groups, order, err := o.sourceGroups(ctx)
+	if err != nil {
+		return err
+	}
+	for i, key := range order {
+		if err := o.placeSourceGroup(ctx, i, groups[key], placed); err != nil {
 			return err
 		}
-		sourceCounts[src]++
+	}
+	// 兜底清理：正常路径已逐个来源删除，这里处理中途失败的残留。
+	if err := os.RemoveAll(filepath.Join(o.staging, ".extract")); err != nil {
+		return fmt.Errorf("artifact: failed to clean up extraction staging directory: %w", err)
+	}
+	return nil
+}
+
+// sourceGroups 按来源归档把组件分组。先统计每个来源被多少组件使用：只有共享
+// 归档才切到 _sources 缓存，单组件归档（containerd/etcd/CNI）继续用按组件缓存。
+func (o *resolvedPackageOptions) sourceGroups(ctx context.Context) (map[string]*sourceGroup, []string, error) {
+	sourceCounts, err := sharedSourceCounts(o.bom, o.Arch)
+	if err != nil {
+		return nil, nil, err
 	}
 	groups := make(map[string]*sourceGroup)
 	var order []string
 	for _, name := range o.bom.Names() {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, nil, err
 		}
 		c := o.bom.Components[name]
 		if c.Source == "" || len(c.Binaries) == 0 {
@@ -266,12 +275,12 @@ func (o *resolvedPackageOptions) collectComponents(ctx context.Context, placed m
 		}
 		src, err := o.bom.SourceURL(name, o.Arch)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		shared := sourceCounts[src] > 1
 		_, kind, cache, err := o.componentSource(name, shared)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		g := groups[cache]
 		if g == nil {
@@ -281,60 +290,85 @@ func (o *resolvedPackageOptions) collectComponents(ctx context.Context, placed m
 		}
 		g.members = append(g.members, componentSourceMember{name: name, category: c.Category, binaries: c.Binaries})
 	}
+	return groups, order, nil
+}
 
-	for i, key := range order {
-		g := groups[key]
-		if err := o.ensureCached(ctx, g.label(), g.src, g.kind, g.cache); err != nil {
-			return err
-		}
-		if g.kind == sourceSingle {
-			m := g.members[0]
-			if len(m.binaries) != 1 {
-				return fmt.Errorf("component %s: has %d binaries but source %s is not an archive; cannot package", m.name, len(m.binaries), g.cache)
-			}
-			rel := artifact.BundlePath(m.category, m.binaries[0])
-			if err := o.placeBinary(m.name, m.category, m.binaries[0], g.cache, rel, placed); err != nil {
-				return err
-			}
+// sharedSourceCounts 统计每个来源 URL 被多少组件使用：只有共享归档才切到
+// _sources 缓存，单组件归档继续用按组件缓存。
+func sharedSourceCounts(b *bom.BOM, arch string) (map[string]int, error) {
+	counts := make(map[string]int)
+	for _, name := range b.Names() {
+		c := b.Components[name]
+		if c.Source == "" || len(c.Binaries) == 0 {
 			continue
 		}
-
-		// 同一个归档可能服务多个组件：一次解压出所有组件需要的成员。
-		wanted := make([]string, 0, len(g.members))
-		for _, m := range g.members {
-			for _, bin := range m.binaries {
-				if !slices.Contains(wanted, bin) {
-					wanted = append(wanted, bin)
-				}
-			}
-		}
-		extractDir := filepath.Join(o.staging, ".extract", fmt.Sprintf("source-%d", i))
-		if err := os.MkdirAll(extractDir, 0o755); err != nil {
-			return fmt.Errorf("artifact: failed to create staging directory %s: %w", extractDir, err)
-		}
-		extracted, err := extractArchiveMembers(g.cache, g.kind, wanted, extractDir)
+		src, err := b.SourceURL(name, arch)
 		if err != nil {
-			return fmt.Errorf("source %s: %w", g.src, err)
+			return nil, err
 		}
-		for _, m := range g.members {
-			for _, bin := range m.binaries {
-				srcPath, ok := extracted[bin]
-				if !ok {
-					return fmt.Errorf("component %s: source %s does not contain %s", m.name, g.src, bin)
-				}
-				rel := artifact.BundlePath(m.category, bin)
-				if err := o.placeBinary(m.name, m.category, bin, srcPath, rel, placed); err != nil {
-					return err
-				}
+		counts[src]++
+	}
+	return counts, nil
+}
+
+// placeSourceGroup 物化一个来源分组里的全部二进制。
+func (o *resolvedPackageOptions) placeSourceGroup(ctx context.Context, index int, g *sourceGroup, placed map[string]placedFile) error {
+	if err := o.ensureCached(ctx, g.label(), g.src, g.kind, g.cache); err != nil {
+		return err
+	}
+	if g.kind == sourceSingle {
+		m := g.members[0]
+		if len(m.binaries) != 1 {
+			return fmt.Errorf("component %s: has %d binaries but source %s is not an archive; cannot package", m.name, len(m.binaries), g.cache)
+		}
+		rel := artifact.BundlePath(m.category, m.binaries[0])
+		return o.placeBinary(m.name, m.category, m.binaries[0], g.cache, rel, placed)
+	}
+
+	// 同一个归档可能服务多个组件：一次解压出所有组件需要的成员。
+	extractDir := filepath.Join(o.staging, ".extract", fmt.Sprintf("source-%d", index))
+	if err := os.MkdirAll(extractDir, 0o755); err != nil {
+		return fmt.Errorf("artifact: failed to create staging directory %s: %w", extractDir, err)
+	}
+	extracted, err := extractArchiveMembers(g.cache, g.kind, wantedMembers(g.members), extractDir)
+	if err != nil {
+		return fmt.Errorf("source %s: %w", g.src, err)
+	}
+	if err := o.placeExtracted(g, extracted, placed); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(extractDir); err != nil {
+		return fmt.Errorf("artifact: failed to clean up extraction staging directory for source %s (%s): %w", g.src, extractDir, err)
+	}
+	return nil
+}
+
+// wantedMembers 汇总一个来源分组里所有组件的二进制名（去重）。
+func wantedMembers(members []componentSourceMember) []string {
+	wanted := make([]string, 0, len(members))
+	for _, m := range members {
+		for _, bin := range m.binaries {
+			if !slices.Contains(wanted, bin) {
+				wanted = append(wanted, bin)
 			}
-		}
-		if err := os.RemoveAll(extractDir); err != nil {
-			return fmt.Errorf("artifact: failed to clean up extraction staging directory for source %s (%s): %w", g.src, extractDir, err)
 		}
 	}
-	// 兜底清理：正常路径已逐个来源删除，这里处理中途失败的残留。
-	if err := os.RemoveAll(filepath.Join(o.staging, ".extract")); err != nil {
-		return fmt.Errorf("artifact: failed to clean up extraction staging directory: %w", err)
+	return wanted
+}
+
+// placeExtracted 把解压出的成员按组件放入物料。
+func (o *resolvedPackageOptions) placeExtracted(g *sourceGroup, extracted map[string]string, placed map[string]placedFile) error {
+	for _, m := range g.members {
+		for _, bin := range m.binaries {
+			srcPath, ok := extracted[bin]
+			if !ok {
+				return fmt.Errorf("component %s: source %s does not contain %s", m.name, g.src, bin)
+			}
+			rel := artifact.BundlePath(m.category, bin)
+			if err := o.placeBinary(m.name, m.category, bin, srcPath, rel, placed); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -706,83 +740,121 @@ func extractArchiveMembersLimited(src string, kind sourceKind, wanted []string, 
 		return nil, err
 	}
 	defer closeDec()
-	tr := tar.NewReader(r)
 
-	type candidate struct {
-		member string // 归档内的路径，只用于错误信息
-		path   string // 落盘路径
-		rank   int
+	scan := &archiveScan{
+		src:       src,
+		wanted:    wanted,
+		dstDir:    dstDir,
+		limits:    limits,
+		chosen:    make(map[string]archiveCandidate, len(wanted)),
+		ambiguous: make(map[string][]string, len(wanted)),
+		names:     make([]string, 0, 8),
 	}
-	chosen := make(map[string]candidate, len(wanted))
-	ambiguous := make(map[string][]string, len(wanted))
-	names := make([]string, 0, 8)
-	entries := 0
-	var totalBytes int64
+	if err := scan.scan(tar.NewReader(r)); err != nil {
+		return nil, err
+	}
+	return scan.result()
+}
+
+// archiveCandidate 是一个已选中并落盘的归档成员。
+type archiveCandidate struct {
+	member string // 归档内的路径，只用于错误信息
+	path   string // 落盘路径
+	rank   int
+}
+
+// archiveScan 累加扫描一个组件归档时的候选与资源用量。
+type archiveScan struct {
+	src        string
+	wanted     []string
+	dstDir     string
+	limits     archiveExtractLimits
+	chosen     map[string]archiveCandidate
+	ambiguous  map[string][]string
+	names      []string
+	entries    int
+	totalBytes int64
+}
+
+func (s *archiveScan) scan(tr *tar.Reader) error {
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("failed to read archive %s: %w", src, err)
+			return fmt.Errorf("failed to read archive %s: %w", s.src, err)
 		}
-		entries++
-		if entries > limits.maxEntries {
-			return nil, fmt.Errorf("archive %s has more than %d entries (possible archive bomb)", src, limits.maxEntries)
+		if err := s.consider(tr, hdr); err != nil {
+			return err
 		}
-		if hdr.Size < 0 || hdr.Size > limits.maxBytes-totalBytes {
-			return nil, fmt.Errorf("archive %s expands beyond the %d-byte limit (exceeded at %s; possible archive bomb)",
-				src, limits.maxBytes, hdr.Name)
-		}
-		totalBytes += hdr.Size
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		base := path.Base(hdr.Name)
-		if len(names) < 8 {
-			names = append(names, base)
-		}
-		if !slices.Contains(wanted, base) {
-			continue
-		}
-		rank := 1
-		if path.Base(path.Dir(hdr.Name)) == "bin" {
-			rank = 2
-		}
-		cur, ok := chosen[base]
-		if ok {
-			if rank < cur.rank {
-				continue
-			}
-			if rank == cur.rank {
-				list := ambiguous[base]
-				if len(list) == 0 {
-					list = []string{cur.member}
-				}
-				ambiguous[base] = append(list, hdr.Name)
-				continue
-			}
-			// 更高优先级的候选替换当前选择：低优先级之间的歧义不再重要。
-			delete(ambiguous, base)
-		}
-		dst := filepath.Join(dstDir, base)
-		mode := fs.FileMode(hdr.Mode).Perm()
-		if mode == 0 {
-			mode = 0o755
-		}
-		if err := writeTarMember(dst, mode, tr); err != nil {
-			return nil, err
-		}
-		chosen[base] = candidate{member: hdr.Name, path: dst, rank: rank}
 	}
-	out := make(map[string]string, len(wanted))
-	for _, w := range wanted {
-		c, ok := chosen[w]
-		if !ok {
-			return nil, fmt.Errorf("archive %s does not contain %s (first entries: %s)", src, w, strings.Join(names, ", "))
+	return nil
+}
+
+// consider 检查一个归档条目的资源上限，并按优先级记录/替换候选成员。
+func (s *archiveScan) consider(tr *tar.Reader, hdr *tar.Header) error {
+	s.entries++
+	if s.entries > s.limits.maxEntries {
+		return fmt.Errorf("archive %s has more than %d entries (possible archive bomb)", s.src, s.limits.maxEntries)
+	}
+	if hdr.Size < 0 || hdr.Size > s.limits.maxBytes-s.totalBytes {
+		return fmt.Errorf("archive %s expands beyond the %d-byte limit (exceeded at %s; possible archive bomb)",
+			s.src, s.limits.maxBytes, hdr.Name)
+	}
+	s.totalBytes += hdr.Size
+	if hdr.Typeflag != tar.TypeReg {
+		return nil
+	}
+	base := path.Base(hdr.Name)
+	if len(s.names) < 8 {
+		s.names = append(s.names, base)
+	}
+	if !slices.Contains(s.wanted, base) {
+		return nil
+	}
+	rank := 1
+	if path.Base(path.Dir(hdr.Name)) == "bin" {
+		rank = 2
+	}
+	cur, ok := s.chosen[base]
+	if ok {
+		if rank < cur.rank {
+			return nil
 		}
-		if cands := ambiguous[w]; len(cands) > 0 {
-			return nil, fmt.Errorf("archive %s has multiple candidates for %s at the same priority (%s); cannot choose one", src, w, strings.Join(cands, ", "))
+		if rank == cur.rank {
+			list := s.ambiguous[base]
+			if len(list) == 0 {
+				list = []string{cur.member}
+			}
+			s.ambiguous[base] = append(list, hdr.Name)
+			return nil
+		}
+		// 更高优先级的候选替换当前选择：低优先级之间的歧义不再重要。
+		delete(s.ambiguous, base)
+	}
+	dst := filepath.Join(s.dstDir, base)
+	mode := fs.FileMode(hdr.Mode).Perm()
+	if mode == 0 {
+		mode = 0o755
+	}
+	if err := writeTarMember(dst, mode, tr); err != nil {
+		return err
+	}
+	s.chosen[base] = archiveCandidate{member: hdr.Name, path: dst, rank: rank}
+	return nil
+}
+
+// result 检查每个 wanted 成员都恰好有一个最高优先级候选。
+func (s *archiveScan) result() (map[string]string, error) {
+	out := make(map[string]string, len(s.wanted))
+	for _, w := range s.wanted {
+		c, ok := s.chosen[w]
+		if !ok {
+			return nil, fmt.Errorf("archive %s does not contain %s (first entries: %s)", s.src, w, strings.Join(s.names, ", "))
+		}
+		if cands := s.ambiguous[w]; len(cands) > 0 {
+			return nil, fmt.Errorf("archive %s has multiple candidates for %s at the same priority (%s); cannot choose one", s.src, w, strings.Join(cands, ", "))
 		}
 		out[w] = c.path
 	}

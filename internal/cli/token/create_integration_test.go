@@ -23,7 +23,7 @@ func TestCreateDefaultsToWorkerAndPrintsSingleCommand(t *testing.T) {
 	if !strings.Contains(got, "Worker join command") {
 		t.Fatalf("默认必须签发 worker:\n%s", got)
 	}
-	for _, want := range []string{"--token ", "--discovery-token-ca-cert-hash sha256:", "-f " + configPath} {
+	for _, want := range []string{"--token ", "--discovery-token-ca-cert-hash", "sha256:", "-f " + configPath} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("join 命令缺少 %q:\n%s", want, got)
 		}

@@ -65,66 +65,12 @@ func PlanPack(opts Options) (*Plan, error) {
 	refs := imageRefs(r.bom)
 	for _, arch := range r.arches {
 		platform := r.osName + "/" + arch
-		sourceCounts := make(map[string]int)
-		for _, name := range r.bom.Names() {
-			c := r.bom.Components[name]
-			if c.Source == "" || len(c.Binaries) == 0 {
-				continue
-			}
-			src, err := r.bom.SourceURL(name, arch)
-			if err != nil {
-				return nil, err
-			}
-			sourceCounts[src]++
-		}
-		for _, name := range r.bom.Names() {
-			c := r.bom.Components[name]
-			if c.Source == "" || len(c.Binaries) == 0 {
-				continue
-			}
-			src, err := r.bom.SourceURL(name, arch)
-			if err != nil {
-				return nil, err
-			}
-			shared := sourceCounts[src] > 1
-			cached, err := CachePathForSource(plan.CacheRoot, name, c.Version, arch, src, shared)
-			if err != nil {
-				return nil, err
-			}
-			action := "download"
-			switch {
-			case r.Refresh:
-				action = "refresh"
-			case fsutil.FileExists(cached):
-				action = "cache"
-			case r.Offline:
-				return nil, fmt.Errorf("%w: component %s cache file %s does not exist; --offline will not download",
-					ErrMaterialMissing, name, cached)
-			}
-			plan.Components = append(plan.Components, ComponentPlan{
-				Arch: arch, Name: name, Category: c.Category, Version: c.Version,
-				Source: src, Action: action,
-			})
+		if err := planComponents(r, plan, arch); err != nil {
+			return nil, err
 		}
 		if r.IncludeImages {
-			missing := missingImageRefs(r.imgDir, refs, platform)
-			missingSet := make(map[string]bool, len(missing))
-			for _, ref := range missing {
-				missingSet[ref] = true
-			}
-			if (r.Offline || !r.FetchImages) && len(missing) > 0 {
-				return nil, fmt.Errorf(
-					"OCI layout %s is missing %d of the %s images and the current mode will not pull them (%s): run pack online or complete the layout first",
-					r.imgDir, len(missing), platform, strings.Join(missing, ", "))
-			}
-			for _, img := range r.bom.Images() {
-				action := "present"
-				if missingSet[img.Ref] {
-					action = "pull"
-				}
-				plan.Images = append(plan.Images, ImagePlan{
-					Arch: arch, Reference: img.Ref, Action: action,
-				})
+			if err := planImages(r, plan, arch, platform, refs); err != nil {
+				return nil, err
 			}
 		}
 		plan.Archives = append(plan.Archives,
@@ -143,4 +89,76 @@ func PlanPack(opts Options) (*Plan, error) {
 		return plan.Images[i].Reference < plan.Images[j].Reference
 	})
 	return plan, nil
+}
+
+// planComponents 追加一个架构下每个组件的缓存状态。
+func planComponents(r *resolvedOptions, plan *Plan, arch string) error {
+	sourceCounts, err := sharedSourceCounts(r.bom, arch)
+	if err != nil {
+		return err
+	}
+	for _, name := range r.bom.Names() {
+		c := r.bom.Components[name]
+		if c.Source == "" || len(c.Binaries) == 0 {
+			continue
+		}
+		src, err := r.bom.SourceURL(name, arch)
+		if err != nil {
+			return err
+		}
+		shared := sourceCounts[src] > 1
+		cached, err := CachePathForSource(plan.CacheRoot, name, c.Version, arch, src, shared)
+		if err != nil {
+			return err
+		}
+		action, err := componentAction(r, name, cached)
+		if err != nil {
+			return err
+		}
+		plan.Components = append(plan.Components, ComponentPlan{
+			Arch: arch, Name: name, Category: c.Category, Version: c.Version,
+			Source: src, Action: action,
+		})
+	}
+	return nil
+}
+
+// componentAction 返回组件的缓存动作：refresh / cache / download，offline 缺
+// 缓存时直接报错。
+func componentAction(r *resolvedOptions, name, cached string) (string, error) {
+	switch {
+	case r.Refresh:
+		return "refresh", nil
+	case fsutil.FileExists(cached):
+		return "cache", nil
+	case r.Offline:
+		return "", fmt.Errorf("%w: component %s cache file %s does not exist; --offline will not download",
+			ErrMaterialMissing, name, cached)
+	default:
+		return "download", nil
+	}
+}
+
+// planImages 追加一个平台下每条镜像在 OCI layout 中的状态。
+func planImages(r *resolvedOptions, plan *Plan, arch, platform string, refs []string) error {
+	missing := missingImageRefs(r.imgDir, refs, platform)
+	missingSet := make(map[string]bool, len(missing))
+	for _, ref := range missing {
+		missingSet[ref] = true
+	}
+	if (r.Offline || !r.FetchImages) && len(missing) > 0 {
+		return fmt.Errorf(
+			"OCI layout %s is missing %d of the %s images and the current mode will not pull them (%s): run pack online or complete the layout first",
+			r.imgDir, len(missing), platform, strings.Join(missing, ", "))
+	}
+	for _, img := range r.bom.Images() {
+		action := "present"
+		if missingSet[img.Ref] {
+			action = "pull"
+		}
+		plan.Images = append(plan.Images, ImagePlan{
+			Arch: arch, Reference: img.Ref, Action: action,
+		})
+	}
+	return nil
 }

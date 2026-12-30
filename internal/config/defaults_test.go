@@ -1,6 +1,9 @@
 package config
 
 import (
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/onmk613/kphase/internal/constants"
@@ -176,7 +179,7 @@ func TestKubeRouterDefaults(t *testing.T) {
 	if c.KubeRouterEnabled() {
 		t.Fatal("kubeRouter.enabled=false 时 KubeRouterEnabled 应为 false")
 	}
-	for _, module := range defaultKernelModules(c) {
+	for _, module := range DefaultKernelModules(c) {
 		if module == "ipip" {
 			t.Fatal("关闭 kube-router 后不应默认加载 ipip overlay 模块")
 		}
@@ -280,38 +283,82 @@ func TestSetDefaultsDerivesClusterDNS(t *testing.T) {
 	}
 }
 
-func TestHostDefaultsAreExplicit(t *testing.T) {
+func TestHostBaselineMergesDefaultsAndConfiguredValues(t *testing.T) {
 	c := DefaultCluster()
 	wantModules := []string{"overlay", "br_netfilter", "nf_conntrack", "ip_vs", "ip_vs_rr", "ip_vs_wrr", "ip_vs_sh", "ipip"}
-	if len(c.Node.KernelModules) != len(wantModules) {
-		t.Fatalf("kernelModules = %v", c.Node.KernelModules)
+	if len(c.Node.KernelModules) != 0 || len(c.Node.Sysctls) != 0 {
+		t.Fatalf("默认模板不应展开追加型主机基线: %v / %v", c.Node.KernelModules, c.Node.Sysctls)
 	}
-	for i, want := range wantModules {
-		if c.Node.KernelModules[i] != want {
-			t.Fatalf("kernelModules[%d] = %q, want %q", i, c.Node.KernelModules[i], want)
-		}
+	wantSysctls := map[string]string{
+		"net.ipv4.ip_forward":                "1",
+		"net.bridge.bridge-nf-call-iptables": "1",
+		"fs.inotify.max_user_instances":      "8192",
+		"fs.inotify.max_user_watches":        "524288",
 	}
-	if got := c.Node.Sysctls["net.ipv4.ip_forward"]; got != "1" {
-		t.Fatalf("net.ipv4.ip_forward = %q", got)
+	if !slices.Equal(c.EffectiveKernelModules(), wantModules) {
+		t.Fatalf("默认生效 kernelModules = %v, want %v", c.EffectiveKernelModules(), wantModules)
+	}
+	if !maps.Equal(c.EffectiveSysctls(), wantSysctls) {
+		t.Fatalf("默认生效 sysctls = %v, want %v", c.EffectiveSysctls(), wantSysctls)
+	}
+	raw, err := MarshalCluster(c)
+	if err != nil {
+		t.Fatalf("MarshalCluster: %v", err)
+	}
+	if strings.Contains(string(raw), "kernelModules") || strings.Contains(string(raw), "sysctls") {
+		t.Fatalf("config default 模板不应输出默认主机基线: %s", raw)
 	}
 
 	nft := &Cluster{}
 	nft.Cluster.Network.KubeProxy.Mode = KubeProxyModeNFTables
 	SetDefaults(nft)
-	foundNFT, foundIPVS := false, false
-	for _, m := range nft.Node.KernelModules {
-		foundNFT = foundNFT || m == "nf_tables"
-		foundIPVS = foundIPVS || m == "ip_vs"
+	wantNFT := []string{"overlay", "br_netfilter", "nf_conntrack", "nf_tables", "ipip"}
+	if len(nft.Node.KernelModules) != 0 {
+		t.Fatalf("SetDefaults 不应把默认模块写回用户配置: %v", nft.Node.KernelModules)
 	}
-	if !foundNFT || foundIPVS {
-		t.Fatalf("nftables 默认模块 = %v", nft.Node.KernelModules)
+	if !slices.Equal(nft.EffectiveKernelModules(), wantNFT) {
+		t.Fatalf("nftables 默认模块 = %v, want %v", nft.EffectiveKernelModules(), wantNFT)
 	}
 
-	empty := DefaultCluster()
+	custom := &Cluster{}
+	configuredModules := []string{"zfs", "overlay", "zfs", "br_netfilter"}
+	custom.Node.KernelModules = configuredModules
+	custom.Node.Sysctls = map[string]string{
+		"net.ipv4.ip_forward": "0",
+		"vm.max_map_count":    "262144",
+	}
+	SetDefaults(custom)
+	if !slices.Equal(custom.Node.KernelModules, configuredModules) {
+		t.Fatalf("SetDefaults 不应改写用户追加项: %v", custom.Node.KernelModules)
+	}
+	wantCustomModules := append(append([]string{}, wantModules...), "zfs")
+	if !slices.Equal(custom.EffectiveKernelModules(), wantCustomModules) {
+		t.Fatalf("追加内核模块 = %v, want %v", custom.EffectiveKernelModules(), wantCustomModules)
+	}
+	if got := custom.EffectiveSysctls()["net.ipv4.ip_forward"]; got != "0" {
+		t.Fatalf("用户 sysctl 应覆盖默认值，实际 %q", got)
+	}
+	if got := custom.EffectiveSysctls()["vm.max_map_count"]; got != "262144" {
+		t.Fatalf("额外 sysctl 未追加，实际 %q", got)
+	}
+	for key, want := range map[string]string{
+		"net.bridge.bridge-nf-call-iptables": "1",
+		"fs.inotify.max_user_instances":      "8192",
+		"fs.inotify.max_user_watches":        "524288",
+	} {
+		if got := custom.EffectiveSysctls()[key]; got != want {
+			t.Fatalf("默认 sysctl %s = %q, want %q", key, got, want)
+		}
+	}
+
+	empty := &Cluster{}
 	empty.Node.KernelModules = []string{}
 	empty.Node.Sysctls = map[string]string{}
 	SetDefaults(empty)
-	if len(empty.Node.KernelModules) != 0 || len(empty.Node.Sysctls) != 0 {
-		t.Fatalf("显式空清单应保留: %v / %v", empty.Node.KernelModules, empty.Node.Sysctls)
+	if !slices.Equal(empty.EffectiveKernelModules(), wantModules) {
+		t.Fatalf("显式空模块列表仍应使用默认集合: %v", empty.EffectiveKernelModules())
+	}
+	if !maps.Equal(empty.EffectiveSysctls(), wantSysctls) {
+		t.Fatalf("显式空 sysctls 仍应使用默认集合: %v", empty.EffectiveSysctls())
 	}
 }

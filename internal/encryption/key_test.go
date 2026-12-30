@@ -45,9 +45,12 @@ func TestRenderAndLoadKeyRoundTrip(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := loadKey(path)
+	if err := validateConfigFile(path); err != nil {
+		t.Fatalf("validateConfigFile: %v", err)
+	}
+	loaded, err := keyFromConfig(cfg)
 	if err != nil {
-		t.Fatalf("loadKey: %v", err)
+		t.Fatalf("keyFromConfig: %v", err)
 	}
 	if string(loaded) != string(key) {
 		t.Fatal("读回的密钥与生成的不一致")
@@ -66,10 +69,10 @@ func TestLoadKeyRejectsGarbage(t *testing.T) {
 	if err := os.WriteFile(path, []byte("apiVersion: v1\nkind: EncryptionConfiguration\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadKey(path); err == nil {
+	if err := validateConfigFile(path); err == nil {
 		t.Fatal("没有 secretbox 密钥时必须报错")
 	}
-	if _, err := loadKey(filepath.Join(dir, "missing.yaml")); err == nil {
+	if err := validateConfigFile(filepath.Join(dir, "missing.yaml")); err == nil {
 		t.Fatal("文件不存在必须报错")
 	}
 }

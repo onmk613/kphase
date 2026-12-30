@@ -200,37 +200,70 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 	// 兜底：任何返回路径（包括 etcdutl/systemctl 失败）都要把本命令停掉的 apiserver
 	// 拉回来。控制面在 kphase 里是 systemd unit，所以不存在
 	// “把 manifest 移回”的问题，等价动作就是重新 start unit。
-	defer func() {
-		if o.Local.MemberCount > 1 {
-			// 多成员恢复必须保持所有 apiserver 停止，直到全部成员都用同一份
-			// 快照恢复完。中途重启会让已恢复的 etcd 重新形成 quorum 并接收
-			// 写入，随后又被下一个成员的旧快照覆盖。由运维在全部完成后启动。
-			if st.apiStopped {
-				o.Report.Warnf("multi-member restore: keep the local kube-apiserver stopped; after all members are restored, run systemctl start kube-apiserver on each host")
-			}
-			return
-		}
-		cleanupCtx, cancel := o.cleanupContext(ctx)
-		defer cancel()
-		o.ensureAPIServer(cleanupCtx, st)
-	}()
+	defer o.finishRestore(ctx, st)
 
-	apiUnit := constants.ComponentAPIServer + ".service"
-	etcdUnit := o.Local.ServiceName
 	ts := fsutil.Timestamp(o.Now())
 	backup := o.Local.DataDir + ".pre-restore-" + ts
 
-	// 在停任何服务、做任何变更之前确认数据目录状态。只有 os.ErrNotExist 才能
-	// 当作“没有旧数据目录”；权限/IO 等 Stat 错误如果被当成不存在，后续可能
-	// 直接把恢复结果写进旧目录，回滚时还会把它当成恢复目录移走。
-	dataDirExists := false
-	if _, err := o.FS.Stat(o.Local.DataDir); err == nil {
-		dataDirExists = true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("failed to check etcd data directory %s before restore: %w; refusing to stop services or modify anything until the path can be read (fix the permissions or I/O error and retry)", o.Local.DataDir, err)
+	// 在停任何服务、做任何变更之前确认数据目录状态。
+	dataDirExists, err := o.checkDataDirBeforeRestore()
+	if err != nil {
+		return err
 	}
+	if err := o.stopAPIServerForRestore(ctx, st); err != nil {
+		return err
+	}
+	if err := o.stopEtcdForRestore(ctx, st); err != nil {
+		return err
+	}
+	if err := o.preserveOldDataDir(res, st, backup, dataDirExists); err != nil {
+		return err
+	}
+	if err := o.restoreSnapshot(ctx, res, st, ts, backup); err != nil {
+		return err
+	}
+	if err := o.startEtcdAfterRestore(ctx, res, st, ts, backup); err != nil {
+		return err
+	}
+	if err := o.startAPIServerAfterRestore(ctx, res, st, backup); err != nil {
+		return err
+	}
+	res.Restored = true
+	return nil
+}
 
-	// 1. 停 apiserver：恢复期间不能有任何客户端往 etcd 写入。
+// finishRestore 在恢复流程的任何返回路径上处理 apiserver：多成员集群保持停止
+// （由运维在全部成员恢复完成后统一启动），单成员则拉回本命令停掉的服务。
+func (o *RestoreOptions) finishRestore(ctx context.Context, st *restoreState) {
+	if o.Local.MemberCount > 1 {
+		// 多成员恢复必须保持所有 apiserver 停止，直到全部成员都用同一份
+		// 快照恢复完。中途重启会让已恢复的 etcd 重新形成 quorum 并接收
+		// 写入，随后又被下一个成员的旧快照覆盖。由运维在全部完成后启动。
+		if st.apiStopped {
+			o.Report.Warnf("multi-member restore: keep the local kube-apiserver stopped; after all members are restored, run systemctl start kube-apiserver on each host")
+		}
+		return
+	}
+	cleanupCtx, cancel := o.cleanupContext(ctx)
+	defer cancel()
+	o.ensureAPIServer(cleanupCtx, st)
+}
+
+// checkDataDirBeforeRestore 在停任何服务之前确认 etcd 数据目录是否存在。
+// 只有 os.ErrNotExist 才能当作“没有旧数据目录”；权限/IO 等 Stat 错误如果被
+// 当成不存在，后续可能直接把恢复结果写进旧目录，回滚时还会把它当成恢复目录移走。
+func (o *RestoreOptions) checkDataDirBeforeRestore() (bool, error) {
+	if _, err := o.FS.Stat(o.Local.DataDir); err == nil {
+		return true, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("failed to check etcd data directory %s before restore: %w; refusing to stop services or modify anything until the path can be read (fix the permissions or I/O error and retry)", o.Local.DataDir, err)
+	}
+	return false, nil
+}
+
+// stopAPIServerForRestore 步骤 1：停 apiserver，恢复期间不能有任何客户端往 etcd 写入。
+func (o *RestoreOptions) stopAPIServerForRestore(ctx context.Context, st *restoreState) error {
+	apiUnit := constants.ComponentAPIServer + ".service"
 	step := o.Report.Step("stop kube-apiserver")
 	active, err := o.Services.IsActive(ctx, apiUnit)
 	if err != nil {
@@ -248,9 +281,13 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		o.Report.Debugf("%s was not running before the restore and will not be started automatically", apiUnit)
 	}
 	step(nil)
+	return nil
+}
 
-	// 2. 停 etcd。
-	step = o.Report.Step("stop etcd")
+// stopEtcdForRestore 步骤 2：停 etcd。
+func (o *RestoreOptions) stopEtcdForRestore(ctx context.Context, st *restoreState) error {
+	etcdUnit := o.Local.ServiceName
+	step := o.Report.Step("stop etcd")
 	etcdActive, err := o.Services.IsActive(ctx, etcdUnit)
 	if err != nil {
 		step(err)
@@ -262,10 +299,13 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		return fmt.Errorf("%w; kube-apiserver will be restarted before returning; verify systemd is available and rerun", err)
 	}
 	step(nil)
+	return nil
+}
 
-	// 3. 旧数据目录改名保留：不删除，回退只差一次 rename。
-	step = o.Report.Step("preserve old data directory")
-	if dataDirExists {
+// preserveOldDataDir 步骤 3：旧数据目录改名保留，不删除，回退只差一次 rename。
+func (o *RestoreOptions) preserveOldDataDir(res *RestoreResult, st *restoreState, backup string, exists bool) error {
+	step := o.Report.Step("preserve old data directory")
+	if exists {
 		if err := o.FS.Rename(o.Local.DataDir, backup); err != nil {
 			step(err)
 			return err
@@ -277,9 +317,12 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		o.Report.Warnf("data directory %s does not exist: restoring directly to that path", o.Local.DataDir)
 	}
 	step(nil)
+	return nil
+}
 
-	// 4. etcdutl snapshot restore。
-	step = o.Report.Step("etcdutl snapshot restore")
+// restoreSnapshot 步骤 4：etcdutl snapshot restore，并把数据目录权限收敛到 0700。
+func (o *RestoreOptions) restoreSnapshot(ctx context.Context, res *RestoreResult, st *restoreState, ts, backup string) error {
+	step := o.Report.Step("etcdutl snapshot restore")
 	args := RestoreArgs{
 		File:           o.File,
 		DataDir:        o.Local.DataDir,
@@ -296,10 +339,13 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		o.Report.Warnf("failed to set permissions on %s to 0700 (continuing): %v", o.Local.DataDir, err)
 	}
 	step(nil)
+	return nil
+}
 
-	// 5. 启动 etcd 并等待 /health。
-	step = o.Report.Step("start etcd and wait for health")
-	if err := o.Services.Action(ctx, etcdUnit, "start"); err != nil {
+// startEtcdAfterRestore 步骤 5：启动 etcd 并等待 /health。
+func (o *RestoreOptions) startEtcdAfterRestore(ctx context.Context, res *RestoreResult, st *restoreState, ts, backup string) error {
+	step := o.Report.Step("start etcd and wait for health")
+	if err := o.Services.Action(ctx, o.Local.ServiceName, "start"); err != nil {
 		step(err)
 		return o.failWithRollback(ctx, st, res, ts, backup, err)
 	}
@@ -315,10 +361,13 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		}
 	}
 	step(nil)
+	return nil
+}
 
-	// 6. 启动 apiserver 并等待 /readyz。此时不再回滚：etcd 里的数据正是用户要的，
-	// apiserver 未就绪应排障而不是退回旧数据。
-	step = o.Report.Step("start kube-apiserver and wait for readiness")
+// startAPIServerAfterRestore 步骤 6：启动 apiserver 并等待 /readyz。此时不再
+// 回滚：etcd 里的数据正是用户要的，apiserver 未就绪应排障而不是退回旧数据。
+func (o *RestoreOptions) startAPIServerAfterRestore(ctx context.Context, res *RestoreResult, st *restoreState, backup string) error {
+	step := o.Report.Step("start kube-apiserver and wait for readiness")
 	if o.Local.MemberCount > 1 {
 		// 多成员恢复：不能在成员尚未全部恢复时重新打开写入入口。保持停止，
 		// 由运维在最后统一启动。etcd 的并发写入由前面的 --cluster-quiesced
@@ -326,25 +375,22 @@ func (o *RestoreOptions) run(ctx context.Context, res *RestoreResult) error {
 		res.Warnings = append(res.Warnings,
 			"multi-member restore: this command will not start kube-apiserver automatically; after all members are restored, run systemctl start kube-apiserver manually on every master")
 		o.Report.Warnf("%s", res.Warnings[len(res.Warnings)-1])
-	} else if st.apiStopped {
+		step(nil)
+		return nil
+	}
+	if st.apiStopped {
+		apiUnit := constants.ComponentAPIServer + ".service"
 		if err := o.Services.Action(ctx, apiUnit, "start"); err != nil {
 			step(err)
 			return fmt.Errorf("%w; etcd has been restored; manually run systemctl start %s", err, apiUnit)
 		}
 		st.apiStopped = false
 		if err := o.waitAPIServer(ctx); err != nil {
-			if o.Local.MemberCount > 1 {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("kube-apiserver has started but is not ready within %s: waiting for the other members to be restored and form quorum (%v)", MultiMemberHealthTimeout, err))
-				o.Report.Warnf("%s", res.Warnings[len(res.Warnings)-1])
-			} else {
-				step(err)
-				return fmt.Errorf("%w; etcd has been restored but kube-apiserver is not ready: investigate with journalctl -u kube-apiserver; the pre-restore data directory is kept at %s", err, backup)
-			}
+			step(err)
+			return fmt.Errorf("%w; etcd has been restored but kube-apiserver is not ready: investigate with journalctl -u kube-apiserver; the pre-restore data directory is kept at %s", err, backup)
 		}
 	}
 	step(nil)
-
-	res.Restored = true
 	return nil
 }
 

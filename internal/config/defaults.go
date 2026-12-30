@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"strings"
 	"time"
@@ -21,8 +22,10 @@ const (
 	DefaultHostAddress = "192.0.2.1"
 )
 
-// DefaultCluster 返回一份填入了全部内置默认值的完整集群配置。
+// DefaultCluster 返回一份填入了全部非追加型内置默认值的集群配置模板。
 // cluster.hosts 是占位值（见上面的常量），其余字段都等于 SetDefaults 的结果。
+// node.kernelModules / node.sysctls 是追加项，模板中保持为空，默认集合只在
+// 生成主机计划时通过 EffectiveKernelModules / EffectiveSysctls 合并。
 // 生成的配置可以直接通过 Validate，便于 `kphase config default > cluster.yaml`
 // 后按需修改。
 func DefaultCluster() *Cluster {
@@ -40,13 +43,13 @@ func DefaultCluster() *Cluster {
 	return c
 }
 
-// SetDefaults 填充集群配置里所有未设置的字段。
-// 默认值只在这里定义一次；渲染、校验、diff 都以 SetDefaults 之后的对象为准。
+// SetDefaults 填充集群配置里所有非追加型未设置字段。
+// node 主机基线的默认集合由 Effective* 方法在生成计划时合并，不写回配置；
+// 这样配置模板和缓存里只保留用户追加/覆盖项，不会把默认项固化成用户配置。
 func SetDefaults(c *Cluster) {
 	setControlPlaneDefaults(c)
 	setNodeDefaults(c)
 	setNetworkDefaults(c)
-	setHostDefaults(c)
 	setAddonsDefaults(c)
 }
 
@@ -181,19 +184,9 @@ func setNetworkDefaults(c *Cluster) {
 	}
 }
 
-// setHostDefaults 把 K8s 必需的内核模块与 sysctl 写成显式配置值。
-// 用户可以在 cluster.yaml 里直接看到并调整整份清单；没有隐藏的默认值 +
-// extra 追加模式。显式写空列表/空 map 表示一项都不做。
-func setHostDefaults(c *Cluster) {
-	if c.Node.KernelModules == nil {
-		c.Node.KernelModules = defaultKernelModules(c)
-	}
-	if c.Node.Sysctls == nil {
-		c.Node.Sysctls = defaultSysctls()
-	}
-}
-
-func defaultKernelModules(c *Cluster) []string {
+// DefaultKernelModules 返回当前网络配置对应的默认内核模块清单。
+// 返回的是新切片，调用方可以安全修改。
+func DefaultKernelModules(c *Cluster) []string {
 	out := []string{"overlay", "br_netfilter", "nf_conntrack"}
 	if c.KubeProxyEnabled() {
 		if c.Cluster.Network.KubeProxy.Mode == KubeProxyModeNFTables {
@@ -209,13 +202,51 @@ func defaultKernelModules(c *Cluster) []string {
 	return out
 }
 
-func defaultSysctls() map[string]string {
+// DefaultSysctls 返回默认 sysctl 集合。每次调用都返回新 map。
+func DefaultSysctls() map[string]string {
 	return map[string]string{
 		"net.ipv4.ip_forward":                "1",
 		"net.bridge.bridge-nf-call-iptables": "1",
 		"fs.inotify.max_user_instances":      "8192",
 		"fs.inotify.max_user_watches":        "524288",
 	}
+}
+
+// EffectiveKernelModules 返回默认清单与用户追加项合并、去重后的生效清单。
+// 默认项按固定的网络推导顺序在前，用户项按声明顺序追加；同名模块只保留
+// 第一次出现的位置（即默认项优先）。
+func (c *Cluster) EffectiveKernelModules() []string {
+	return mergeKernelModules(DefaultKernelModules(c), c.Node.KernelModules)
+}
+
+// EffectiveSysctls 返回默认集合与用户配置合并后的生效 map。
+// 同名键以 cfg.Node.Sysctls 中的值为准，其他用户键追加。
+func (c *Cluster) EffectiveSysctls() map[string]string {
+	return mergeSysctls(DefaultSysctls(), c.Node.Sysctls)
+}
+
+// mergeKernelModules 按 defaults、configured 的顺序合并并去重。
+func mergeKernelModules(defaults, configured []string) []string {
+	out := make([]string, 0, len(defaults)+len(configured))
+	seen := make(map[string]struct{}, len(defaults)+len(configured))
+	for _, list := range [][]string{defaults, configured} {
+		for _, name := range list {
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// mergeSysctls 复制 defaults 后让 configured 覆盖同名键。
+func mergeSysctls(defaults, configured map[string]string) map[string]string {
+	out := make(map[string]string, len(defaults)+len(configured))
+	maps.Copy(out, defaults)
+	maps.Copy(out, configured)
+	return out
 }
 
 func setAddonsDefaults(c *Cluster) {

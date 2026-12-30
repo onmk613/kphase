@@ -2,7 +2,8 @@ package config
 
 // NodeSpec 配置节点本地的基线：内核模块、sysctl 与钩子。这些值按节点不同，
 // 不属于 sharedConfigDigest；只带 worker 角色执行的 runtime/kubelet 在
-// WorkerSpec 中配置。
+// WorkerSpec 中配置。KernelModules / Sysctls 都是追加项：生效值会与默认集合
+// 合并，sysctls 同名键以这里配置的值为准。
 type NodeSpec struct {
 	KernelModules []string          `json:"kernelModules,omitempty" yaml:"kernelModules,omitempty"`
 	Sysctls       map[string]string `json:"sysctls,omitempty" yaml:"sysctls,omitempty"`

@@ -152,30 +152,9 @@ type Result struct {
 	Summary phase.Summary
 	// ClusterID 是运行结束后生效的集群身份。
 	ClusterID string
-}
-
-// Describe 渲染计划，用于 `kphase init/join --dry-run` 一类输出。
-func (p Plan) Describe() string {
-	var b strings.Builder
-	if p.ConfigName != "" && p.ConfigName != p.NodeName {
-		fmt.Fprintf(&b, "Node: %s (config identity %s, %s)\n", p.NodeName, p.ConfigName, p.Address)
-	} else {
-		fmt.Fprintf(&b, "Node: %s (%s)\n", p.NodeName, p.Address)
-	}
-	roles := (clusterconfig.Host{Roles: p.Roles}).RolesString()
-	if roles == "" {
-		roles = "unknown"
-	}
-	fmt.Fprintf(&b, "Roles: %s\n", roles)
-	fmt.Fprintf(&b, "Action: %s\n", p.Action)
-	fmt.Fprintf(&b, "Phase order: %s\n", strings.Join(p.Phases, " → "))
-	for _, r := range p.Reasons {
-		fmt.Fprintf(&b, "  - %s\n", r)
-	}
-	for _, w := range p.Warnings {
-		fmt.Fprintf(&b, "  warning: %s\n", w)
-	}
-	return b.String()
+	// NodeName 是本次安装最终确定的 Kubernetes NodeName（可能来自
+	// --name/--address 解析，而不是调用方传入的 opts.Node）。
+	NodeName string
 }
 
 // Decide 解析节点身份，并为调用方显式指定的动作（init/join/sync）构造计划。
@@ -262,7 +241,7 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 	if err := verifyMaterials(opts); err != nil {
 		return nil, err
 	}
-	result := &Result{ClusterID: opts.ClusterID}
+	result := &Result{ClusterID: opts.ClusterID, NodeName: plan.NodeName}
 
 	// init 节点在没有 clusterID 时生成一个：它是集群身份，之后不可变。
 	// dry-run 不生成：预览不应产生新的集群身份。
@@ -276,6 +255,48 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 		opts.Report.Infof("generated cluster identity clusterID=%s", id)
 	}
 
+	pc := newPhaseContext(opts, plan, result)
+	if opts.Node == "" {
+		opts.Node = plan.ConfigName
+	}
+	// --diff 只看不写：在执行 phase、写快照之前返回。
+	if opts.Diff {
+		return result, runDiff(ctx, opts, pc, plan)
+	}
+	// --only 的 phase 必须真的适用于本机，否则 external etcd 的 master 上
+	// `--only etcd` 会被静默跳过。
+	if err := checkOnlyApplies(opts, pc, plan); err != nil {
+		return result, err
+	}
+
+	// 加入者先取得集群密钥材料/CA，再执行本机 phase。
+	if plan.Action == ActionJoin {
+		if opts.DryRun {
+			opts.Report.Infof("will run join preparation: %s", joinedPreparation(*plan))
+		} else if err := opts.prepareJoin(ctx); err != nil {
+			return result, err
+		}
+	}
+	// 加入准备可能从 cluster-info/证书包拿到 clusterID；phase 上下文必须同步，
+	// 否则 master join 的 cluster-init 会因 ClusterID 为空而跳过，desired 快照
+	// 也会写成空身份。
+	if opts.ClusterID != "" && pc.ClusterID == "" {
+		pc.ClusterID = opts.ClusterID
+		result.ClusterID = opts.ClusterID
+	}
+
+	if err := runPhases(ctx, opts, pc, plan, result); err != nil {
+		return result, err
+	}
+	if err := commitInstall(ctx, opts, pc, plan); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+// newPhaseContext 把 install 输入映射为 phase 上下文，并回填已安装节点的
+// clusterID 与 NodeName 等信息。
+func newPhaseContext(opts *Options, plan *Plan, result *Result) *phase.Context {
 	pc := &phase.Context{
 		Cluster:       opts.Cluster,
 		ClusterID:     opts.ClusterID,
@@ -304,46 +325,30 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 		pc.ClusterID = opts.ClusterID
 		result.ClusterID = opts.ClusterID
 	}
+	return pc
+}
 
-	if opts.Node == "" {
-		opts.Node = plan.ConfigName
+// checkOnlyApplies 确认 --only 选择的 phase 都适用于本机。
+func checkOnlyApplies(opts *Options, pc *phase.Context, plan *Plan) error {
+	if len(opts.Only) == 0 {
+		return nil
 	}
-	// --diff 只看不写：在执行 phase、写快照之前返回。
-	if opts.Diff {
-		return result, runDiff(ctx, opts, pc, plan)
-	}
-	// --only 的 phase 必须真的适用于本机：external etcd 的 master 上
-	// `--only etcd` 以前会被接受然后静默无操作。
-	if len(opts.Only) > 0 {
-		reg := opts.registry()
-		for _, name := range plan.Phases {
-			p, ok := reg.Get(name)
-			if ok && !p.Applies(pc) {
-				return result, fmt.Errorf("phase %q does not apply to this machine (role/etcd mode mismatch); remove it from --only", name)
-			}
+	reg := opts.registry()
+	for _, name := range plan.Phases {
+		p, ok := reg.Get(name)
+		if ok && !p.Applies(pc) {
+			return fmt.Errorf("phase %q does not apply to this machine (role/etcd mode mismatch); remove it from --only", name)
 		}
 	}
+	return nil
+}
 
-	// 加入者先取得集群密钥材料/CA，再执行本机 phase。
-	if plan.Action == ActionJoin {
-		if opts.DryRun {
-			opts.Report.Infof("will run join preparation: %s", joinedPreparation(*plan))
-		} else if err := opts.prepareJoin(ctx); err != nil {
-			return result, err
-		}
-	}
-	// 加入准备可能从 cluster-info/证书包拿到 clusterID；phase 上下文必须同步，
-	// 否则 master join 的 cluster-init 会因 ClusterID 为空而跳过，desired 快照
-	// 也会写成空身份。
-	if opts.ClusterID != "" && pc.ClusterID == "" {
-		pc.ClusterID = opts.ClusterID
-		result.ClusterID = opts.ClusterID
-	}
-
+// runPhases 检查 phase 注册完整性、落下安装记录并执行 phase 流水线。
+func runPhases(ctx context.Context, opts *Options, pc *phase.Context, plan *Plan, result *Result) error {
 	// 未实现的 phase 必须显式失败，而不是被静默跳过。
 	missing := missingPhases(opts.registry(), plan.Phases)
 	if len(missing) > 0 {
-		return result, fmt.Errorf("the following phases are not registered; install cannot complete: %s (check that main.go's blank imports include the corresponding phase packages)",
+		return fmt.Errorf("the following phases are not registered; install cannot complete: %s (check that main.go's blank imports include the corresponding phase packages)",
 			strings.Join(missing, ", "))
 	}
 
@@ -353,7 +358,7 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 	// dry-run 预览不是一次执行，不写记录。
 	if !opts.DryRun && plan.Action == ActionInit {
 		if err := writeInstallIntent(opts, plan); err != nil {
-			return result, fmt.Errorf("failed to persist the unfinished install record: %w", err)
+			return fmt.Errorf("failed to persist the unfinished install record: %w", err)
 		}
 	}
 
@@ -363,48 +368,50 @@ func RunPlan(ctx context.Context, opts *Options, plan *Plan) (*Result, error) {
 		Scope: "install",
 	})
 	result.Summary = summary
-	if err != nil {
-		return result, err
+	return err
+}
+
+// commitInstall 在 phase 全部成功后提交本机身份、desired 快照、配置缓存与
+// postInstall 钩子，并在完整运行成功时清理安装记录。
+func commitInstall(ctx context.Context, opts *Options, pc *phase.Context, plan *Plan) error {
+	if opts.DryRun {
+		return nil
 	}
 	// 登记本机身份与已应用基线：只有完整运行才提交。--only 没有应用整机配置，
 	// 不能把 node.yaml 的 release/身份、desired 快照或 cluster.yaml 缓存写成
 	// “新配置已应用”；否则下一次完整 repair 会漏掉跨 release 的二进制替换。
-	if !opts.DryRun {
-		if len(opts.Only) > 0 {
-			opts.Report.Infof("partial run (--only): node.yaml, the desired snapshot, and the cluster.yaml cache will not be updated")
-		} else {
-			if err := saveNodeConfig(opts, plan); err != nil {
-				return result, fmt.Errorf("failed to write local identity %s: %w", opts.Paths.NodeConfig(), err)
-			}
-			// 写出 desired 快照（/usr/local/kphase/desired）：之后的修复以它为基线。
-			if err := writeDesired(opts, pc); err != nil {
-				return result, fmt.Errorf("failed to write desired snapshot: %w", err)
-			}
-			// /usr/local/kphase/cluster.yaml 作为本机“已应用配置”的基线。
-			// 首次同步没有这个文件时只能以 remote 为准；
-			// 安装成功时把实际使用的配置写下来，后续 node repair 与 cert renew 可直接复用。
-			if err := writeClusterConfig(opts.Paths.ClusterConfig(), pc.Cluster); err != nil {
-				return result, fmt.Errorf("failed to write local config cache: %w", err)
-			}
+	if len(opts.Only) > 0 {
+		opts.Report.Infof("partial run (--only): node.yaml, the desired snapshot, and the cluster.yaml cache will not be updated")
+	} else {
+		if err := saveNodeConfig(opts, plan); err != nil {
+			return fmt.Errorf("failed to write local identity %s: %w", opts.Paths.NodeConfig(), err)
+		}
+		// 写出 desired 快照（/usr/local/kphase/desired）：之后的修复以它为基线。
+		if err := writeDesired(opts, pc); err != nil {
+			return fmt.Errorf("failed to write desired snapshot: %w", err)
+		}
+		// /usr/local/kphase/cluster.yaml 作为本机“已应用配置”的基线。
+		// 首次同步没有这个文件时只能以 remote 为准；
+		// 安装成功时把实际使用的配置写下来，后续 node repair 与 cert renew 可直接复用。
+		if err := writeClusterConfig(opts.Paths.ClusterConfig(), pc.Cluster); err != nil {
+			return fmt.Errorf("failed to write local config cache: %w", err)
 		}
 		// 只跑单个 phase 时不要重跑 postInstall 钩子：调用方要的是“只收敛
 		// control-plane-vip/kubelet 等局部状态”，钩子里的业务动作不该被一次
 		// 局部修复触发。
-		if len(opts.Only) == 0 {
-			if err := hostinit.RunHooks(ctx, pc.Cluster.Node.Hooks.PostInstall, opts.Report.Infof); err != nil {
-				return result, fmt.Errorf("postInstall hook failed: %w", err)
-			}
+		if err := hostinit.RunHooks(ctx, pc.Cluster.Node.Hooks.PostInstall, opts.Report.Infof); err != nil {
+			return fmt.Errorf("postInstall hook failed: %w", err)
 		}
 	}
 	// 全部提交步骤（node.yaml、desired、cluster.yaml 缓存、postInstall）成功后才
 	// 清除安装记录。崩溃在 node.yaml 写后、清理前时，记录仍在：原 init 命令
 	// 仍可凭它续跑并复用 clusterID，完整的 node repair 成功后也会清掉它。
-	if !opts.DryRun && len(opts.Only) == 0 && (plan.Action == ActionInit || plan.Action == ActionSync) {
+	if len(opts.Only) == 0 && (plan.Action == ActionInit || plan.Action == ActionSync) {
 		if err := clearInstallIntentAfterCommit(opts, plan.Action); err != nil {
-			return result, err
+			return err
 		}
 	}
-	return result, nil
+	return nil
 }
 
 // buildDesiredSpec 渲染本机 desired 状态。
@@ -491,119 +498,157 @@ func forcedPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID
 	}
 	switch opts.ForceAction {
 	case ActionInit:
-		if !host.IsMaster() {
-			return nil, fmt.Errorf("init can only run on a master: local host %s has roles %s", host.Name, host.RolesString())
-		}
-		intent, err := loadInstallIntent(opts.Paths)
-		if err != nil {
-			return nil, err
-		}
-		if intent != nil {
-			if err := intent.validate(opts, plan); err != nil {
-				return nil, fmt.Errorf("found an unfinished install record at %s (clusterID=%s) that does not match this init request: %v; "+
-					"refusing to replace the original clusterID: restore the original identity/configuration and rerun, or remove that record only if you intend to abandon the unfinished cluster",
-					installIntentPath(opts.Paths), intent.ClusterID, err)
-			}
-			if installedID != "" && installedID != intent.ClusterID && !opts.ForceInit {
-				// 这个差异是 --force-init 的正常中间态：旧 node.yaml 要等全部
-				// phase 成功提交后才被新 clusterID 覆盖。若 force-init 中途失败，
-				// 重跑必须仍然显式带 --force-init 才能继续，不能悄悄越过已安装
-				// 节点保护；一旦带上，就继续复用记录里的新 clusterID。
-				return nil, fmt.Errorf("local identity file %s records clusterID=%s, but unfinished install record %s records clusterID=%s; "+
-					"this is expected after an interrupted --force-init: rerun with --force-init to continue clusterID=%s, "+
-					"or restore the original identity", opts.Paths.NodeConfig(), installedID, installIntentPath(opts.Paths), intent.ClusterID, intent.ClusterID)
-			}
-			// 续跑必须复用原 clusterID；包括显式 --force-init 在内，都不能
-			// 在这里悄悄生成新的 ID 覆盖尚未完成的集群身份。
-			opts.ClusterID = intent.ClusterID
-			plan.Reasons = append(plan.Reasons,
-				fmt.Sprintf("resume the unfinished install recorded at %s and reuse clusterID=%s", installIntentPath(opts.Paths), intent.ClusterID))
-		} else {
-			if installedID != "" && !opts.ForceInit {
-				return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): init would mix the new state with the old identity/CA; "+
-					"use kphase node repair for normal changes, reset --purge before rebuilding, or add --force-init for explicit disaster recovery", installedID)
-			}
-			// external etcd 下本机不运行本地 etcd；同名的 /var/lib/etcd 是
-			// 无关残留，不能因为配置里有一个被忽略的 local.dataDir 就拒绝 init。
-			if !opts.Cluster.ControlPlane.Etcd.IsExternal() {
-				residual, err := hasRegularFiles(opts.Paths.EtcdData())
-				if err != nil {
-					return nil, err
-				}
-				if residual && !opts.ForceInit {
-					return nil, fmt.Errorf("this machine has etcd data (%s); use --force-init when you really want to rebuild (disaster recovery only)", opts.Paths.EtcdData())
-				}
-			}
-		}
-		plan.Action = ActionInit
-		plan.Reasons = append(plan.Reasons, "explicitly initialize the cluster with kphase init")
-		phases, err := phasesFor(ActionInit, host)
-		if err != nil {
-			return nil, err
-		}
-		plan.Phases = phases
-		return plan, nil
+		return forcedInitPlan(opts, plan, host, installedID)
 	case ActionJoin:
-		if installedID != "" {
-			return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): join would overwrite the existing CA/identity; "+
-				"use kphase node repair, or reset first and then join again", installedID)
-		}
-		if opts.JoinSecret == nil {
-			return nil, fmt.Errorf("join requires --token; if this is the first master, use kphase init instead")
-		}
-		plan.Action = ActionJoin
-		plan.Reasons = append(plan.Reasons, "explicitly join the cluster with kphase join (without waiting for cluster discovery)")
-		phases, err := phasesFor(ActionJoin, host)
-		if err != nil {
-			return nil, err
-		}
-		plan.Phases = phases
-		return plan, nil
+		return forcedJoinPlan(opts, plan, host, installedID)
 	case ActionSync:
-		if installedID == "" {
-			return nil, fmt.Errorf("this machine is not installed yet (missing %s); run kphase init or kphase join first", opts.Paths.NodeConfig())
-		}
-		installed, err := (&identity.Store{Dir: opts.Paths.Kphase()}).Load()
-		if err != nil {
-			return nil, err
-		}
-		if err := guardInstalledIdentity(opts, installed, plan); err != nil {
-			return nil, err
-		}
-		if len(opts.Only) > 0 && opts.RebindIdentity {
-			return nil, fmt.Errorf("--only cannot be combined with --rebind-identity: a partial run does not commit node identity/NodeName changes to node.yaml")
-		}
-		if installed != nil && installed.Release != "" && opts.Release != "" && installed.Release != opts.Release {
-			if !opts.AllowReleaseMismatch {
-				return nil, fmt.Errorf("this machine was installed with release %s, but the current kphase is %s: repairing across releases may leave the node half-updated; "+
-					"kphase does not support in-place upgrades; add --allow-release-mismatch if you really want a one-time replacement of artifacts/binaries", installed.Release, opts.Release)
-			}
-			// 显式放行后仍按"二进制变了"处理：phase 侧据此重启组件，
-			// 否则修复只换了磁盘上的文件，旧进程会继续跑旧二进制。
-			opts.PreviousRelease = installed.Release
-		}
-		if opts.ClusterID != "" && opts.ClusterID != installedID {
-			return nil, fmt.Errorf("this machine has joined cluster %s, which does not match the expected %s: refusing to repair", installedID, opts.ClusterID)
-		}
-		plan.Action = ActionSync
-		plan.Reasons = append(plan.Reasons, "idempotently repair the installed node via kphase node repair")
-		phases, err := phasesFor(ActionSync, host)
-		if err != nil {
-			return nil, err
-		}
-		plan.Phases = phases
-		if len(opts.Only) > 0 {
-			phases, err := selectPhases(plan.Phases, opts.Only)
-			if err != nil {
-				return nil, err
-			}
-			plan.Phases = phases
-			plan.Reasons = append(plan.Reasons, "run only the phases selected by --only: "+strings.Join(phases, ", "))
-		}
-		return plan, nil
+		return forcedSyncPlan(opts, plan, host, installedID)
 	default:
 		return nil, fmt.Errorf("unknown forced action %q (valid: init, join, sync)", opts.ForceAction)
 	}
+}
+
+// forcedInitPlan 为 kphase init 构造计划：优先续跑未完成的安装记录，
+// 否则检查已安装节点/残留 etcd 数据的保护条件。
+func forcedInitPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID string) (*Plan, error) {
+	if !host.IsMaster() {
+		return nil, fmt.Errorf("init can only run on a master: local host %s has roles %s", host.Name, host.RolesString())
+	}
+	intent, err := loadInstallIntent(opts.Paths)
+	if err != nil {
+		return nil, err
+	}
+	if intent != nil {
+		if err := resumeInstallIntent(opts, plan, installedID, intent); err != nil {
+			return nil, err
+		}
+	} else {
+		if installedID != "" && !opts.ForceInit {
+			return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): init would mix the new state with the old identity/CA; "+
+				"use kphase node repair for normal changes, reset --purge before rebuilding, or add --force-init for explicit disaster recovery", installedID)
+		}
+		// external etcd 下本机不运行本地 etcd；同名的 /var/lib/etcd 是
+		// 无关残留，不能因为配置里有一个被忽略的 local.dataDir 就拒绝 init。
+		if !opts.Cluster.ControlPlane.Etcd.IsExternal() {
+			residual, err := hasRegularFiles(opts.Paths.EtcdData())
+			if err != nil {
+				return nil, err
+			}
+			if residual && !opts.ForceInit {
+				return nil, fmt.Errorf("this machine has etcd data (%s); use --force-init when you really want to rebuild (disaster recovery only)", opts.Paths.EtcdData())
+			}
+		}
+	}
+	plan.Action = ActionInit
+	plan.Reasons = append(plan.Reasons, "explicitly initialize the cluster with kphase init")
+	if err := assignPhases(plan, ActionInit, host); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// resumeInstallIntent 校验并复用未完成安装记录里的 clusterID。
+func resumeInstallIntent(opts *Options, plan *Plan, installedID string, intent *installIntent) error {
+	if err := intent.validate(opts, plan); err != nil {
+		return fmt.Errorf("found an unfinished install record at %s (clusterID=%s) that does not match this init request: %v; "+
+			"refusing to replace the original clusterID: restore the original identity/configuration and rerun, or remove that record only if you intend to abandon the unfinished cluster",
+			installIntentPath(opts.Paths), intent.ClusterID, err)
+	}
+	if installedID != "" && installedID != intent.ClusterID && !opts.ForceInit {
+		// 这个差异是 --force-init 的正常中间态：旧 node.yaml 要等全部
+		// phase 成功提交后才被新 clusterID 覆盖。若 force-init 中途失败，
+		// 重跑必须仍然显式带 --force-init 才能继续，不能悄悄越过已安装
+		// 节点保护；一旦带上，就继续复用记录里的新 clusterID。
+		return fmt.Errorf("local identity file %s records clusterID=%s, but unfinished install record %s records clusterID=%s; "+
+			"this is expected after an interrupted --force-init: rerun with --force-init to continue clusterID=%s, "+
+			"or restore the original identity", opts.Paths.NodeConfig(), installedID, installIntentPath(opts.Paths), intent.ClusterID, intent.ClusterID)
+	}
+	// 续跑必须复用原 clusterID；包括显式 --force-init 在内，都不能
+	// 在这里悄悄生成新的 ID 覆盖尚未完成的集群身份。
+	opts.ClusterID = intent.ClusterID
+	plan.Reasons = append(plan.Reasons,
+		fmt.Sprintf("resume the unfinished install recorded at %s and reuse clusterID=%s", installIntentPath(opts.Paths), intent.ClusterID))
+	return nil
+}
+
+// forcedJoinPlan 为 kphase join 构造计划。
+func forcedJoinPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID string) (*Plan, error) {
+	if installedID != "" {
+		return nil, fmt.Errorf("this machine is already installed (node.yaml records clusterID=%s): join would overwrite the existing CA/identity; "+
+			"use kphase node repair, or reset first and then join again", installedID)
+	}
+	if opts.JoinSecret == nil {
+		return nil, fmt.Errorf("join requires --token; if this is the first master, use kphase init instead")
+	}
+	plan.Action = ActionJoin
+	plan.Reasons = append(plan.Reasons, "explicitly join the cluster with kphase join (without waiting for cluster discovery)")
+	if err := assignPhases(plan, ActionJoin, host); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// forcedSyncPlan 为 kphase node repair 构造计划。
+func forcedSyncPlan(opts *Options, plan *Plan, host *clusterconfig.Host, installedID string) (*Plan, error) {
+	if installedID == "" {
+		return nil, fmt.Errorf("this machine is not installed yet (missing %s); run kphase init or kphase join first", opts.Paths.NodeConfig())
+	}
+	installed, err := (&identity.Store{Dir: opts.Paths.Kphase()}).Load()
+	if err != nil {
+		return nil, err
+	}
+	if err := guardInstalledIdentity(opts, installed, plan); err != nil {
+		return nil, err
+	}
+	if len(opts.Only) > 0 && opts.RebindIdentity {
+		return nil, fmt.Errorf("--only cannot be combined with --rebind-identity: a partial run does not commit node identity/NodeName changes to node.yaml")
+	}
+	if err := checkReleaseMismatch(opts, installed); err != nil {
+		return nil, err
+	}
+	if opts.ClusterID != "" && opts.ClusterID != installedID {
+		return nil, fmt.Errorf("this machine has joined cluster %s, which does not match the expected %s: refusing to repair", installedID, opts.ClusterID)
+	}
+	plan.Action = ActionSync
+	plan.Reasons = append(plan.Reasons, "idempotently repair the installed node via kphase node repair")
+	if err := assignPhases(plan, ActionSync, host); err != nil {
+		return nil, err
+	}
+	if len(opts.Only) > 0 {
+		phases, err := selectPhases(plan.Phases, opts.Only)
+		if err != nil {
+			return nil, err
+		}
+		plan.Phases = phases
+		plan.Reasons = append(plan.Reasons, "run only the phases selected by --only: "+strings.Join(phases, ", "))
+	}
+	return plan, nil
+}
+
+// checkReleaseMismatch 拒绝默认的跨 release 修复；显式放行时把旧 release
+// 记录到 opts.PreviousRelease，供 phase 判断需要重启组件。
+func checkReleaseMismatch(opts *Options, installed *clusterconfig.NodeConfig) error {
+	if installed == nil || installed.Release == "" || opts.Release == "" || installed.Release == opts.Release {
+		return nil
+	}
+	if !opts.AllowReleaseMismatch {
+		return fmt.Errorf("this machine was installed with release %s, but the current kphase is %s: repairing across releases may leave the node half-updated; "+
+			"kphase does not support in-place upgrades; add --allow-release-mismatch if you really want a one-time replacement of artifacts/binaries", installed.Release, opts.Release)
+	}
+	// 显式放行后仍按"二进制变了"处理：phase 侧据此重启组件，
+	// 否则修复只换了磁盘上的文件，旧进程会继续跑旧二进制。
+	opts.PreviousRelease = installed.Release
+	return nil
+}
+
+// assignPhases 按动作填入该节点的 phase 列表。
+func assignPhases(plan *Plan, action Action, host *clusterconfig.Host) error {
+	phases, err := phasesFor(action, host)
+	if err != nil {
+		return err
+	}
+	plan.Phases = phases
+	return nil
 }
 
 // guardInstalledIdentity 拒绝会让本机身份文件被静默改写的请求：--node 或解析出的

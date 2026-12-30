@@ -281,6 +281,9 @@ type Complete struct {
 	Archive     string    `json:"archive,omitempty"`
 	SHA256      string    `json:"sha256"`
 	InstalledAt time.Time `json:"installedAt"`
+	// MetaSHA256 是 meta.json 的摘要：幂等命中时用来证明目标目录里的清单
+	// 仍是解包时那份，而不是被改写/删项后留下的"看似完整"的目录。
+	MetaSHA256 string `json:"metaSha256,omitempty"`
 }
 
 // Install 把归档解到 destDir，并以目录级原子替换的方式落盘。
@@ -339,14 +342,8 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 	if digest != "" && !strings.EqualFold(actual, digest) {
 		return nil, fmt.Errorf("artifact: archive %s changed while being read (%s → %s); retry", archivePath, digest, actual)
 	}
-	digest = actual
-	complete := Complete{Archive: filepath.Base(archivePath), SHA256: digest, InstalledAt: time.Now().UTC()}
-	data, err := jsonx.MarshalIndent(complete)
-	if err != nil {
-		return nil, fmt.Errorf("artifact: failed to serialize completion marker: %w", err)
-	}
-	if err := fsutil.WriteFileAtomic(filepath.Join(tmp, CompleteName), append(data, '\n'), 0o644); err != nil {
-		return nil, fmt.Errorf("artifact: failed to write completion marker: %w", err)
+	if err := writeCompleteMarker(tmp, archivePath, actual); err != nil {
+		return nil, err
 	}
 	// MkdirTemp 固定给 0700。物料不是秘密，而 bundle list/verify 这类查询命令
 	// 不需要 root：目录若是 0700，非 root 的运维在导入后就读不到 meta.json。
@@ -354,17 +351,57 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 		return nil, fmt.Errorf("artifact: failed to set artifact directory permissions: %w", err)
 	}
 
+	backup, err := installDir(tmp, destDir)
+	if err != nil {
+		return nil, err
+	}
+	cleanup = false
+	// 两次 rename 之后 fsync 父目录：否则断电后可能只剩 .old 而没有新目录。
+	// 文件内容在解包时已逐个 fsync（见 extractArchive），这里只保证目录项落盘。
+	if err := fsutil.SyncDir(parent); err != nil {
+		return nil, fmt.Errorf("artifact: directory %s was written but fsync of the parent directory failed: %w", destDir, err)
+	}
+	if backup != "" {
+		if err := os.RemoveAll(backup); err != nil {
+			opts.Reporter.Reportf("warning: failed to clean up old artifact backup directory %s: %v", backup, err)
+		}
+		_ = fsutil.SyncDir(parent)
+	}
+	opts.Reporter.Reportf("imported release %s artifacts into %s (%d files)", meta.Release, destDir, len(meta.Files))
+	return meta, nil
+}
+
+// writeCompleteMarker 写入 .complete 完成标记（摘要、归档名、安装时间）。
+func writeCompleteMarker(tmp, archivePath, digest string) error {
+	metaDigest, err := fsutil.SHA256File(filepath.Join(tmp, MetaName))
+	if err != nil {
+		return fmt.Errorf("artifact: failed to compute meta.json digest: %w", err)
+	}
+	complete := Complete{Archive: filepath.Base(archivePath), SHA256: digest, InstalledAt: time.Now().UTC(), MetaSHA256: metaDigest}
+	data, err := jsonx.MarshalIndent(complete)
+	if err != nil {
+		return fmt.Errorf("artifact: failed to serialize completion marker: %w", err)
+	}
+	if err := fsutil.WriteFileAtomic(filepath.Join(tmp, CompleteName), append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("artifact: failed to write completion marker: %w", err)
+	}
+	return nil
+}
+
+// installDir 用临时目录替换目标目录，旧的先改名成 .old 作为回滚备份。
+// 返回的 backup 非空时由调用方负责清理；rename 失败时尝试恢复旧目录。
+func installDir(tmp, destDir string) (string, error) {
 	backup := ""
 	if _, err := os.Stat(destDir); err == nil {
 		backup = destDir + ".old"
 		if err := os.RemoveAll(backup); err != nil {
-			return nil, fmt.Errorf("artifact: failed to clean up old backup directory %s: %w", backup, err)
+			return "", fmt.Errorf("artifact: failed to clean up old backup directory %s: %w", backup, err)
 		}
 		if err := os.Rename(destDir, backup); err != nil {
-			return nil, fmt.Errorf("artifact: failed to back up old artifact directory %s: %w", destDir, err)
+			return "", fmt.Errorf("artifact: failed to back up old artifact directory %s: %w", destDir, err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("artifact: failed to check target directory %s: %w", destDir, err)
+		return "", fmt.Errorf("artifact: failed to check target directory %s: %w", destDir, err)
 	}
 	if err := os.Rename(tmp, destDir); err != nil {
 		errs := []error{fmt.Errorf("artifact: failed to install artifacts into %s: %w", destDir, err)}
@@ -376,34 +413,9 @@ func Install(ctx context.Context, archivePath, destDir string, opts InstallOptio
 					"artifact: failed to restore the old bundle (the original bundle is still intact in %s; move it back to %s manually): %w", backup, destDir, rbErr))
 			}
 		}
-		return nil, errors.Join(errs...)
+		return "", errors.Join(errs...)
 	}
-	cleanup = false
-	// 两次 rename 之后 fsync 父目录：否则断电后可能只剩 .old 而没有新目录。
-	// 文件内容在解包时已逐个 fsync（见 extractArchive），这里只保证目录项落盘。
-	if err := syncDir(parent); err != nil {
-		return nil, fmt.Errorf("artifact: directory %s was written but fsync of the parent directory failed: %w", destDir, err)
-	}
-	if backup != "" {
-		if err := os.RemoveAll(backup); err != nil {
-			opts.Reporter.Reportf("warning: failed to clean up old artifact backup directory %s: %v", backup, err)
-		}
-		_ = syncDir(parent)
-	}
-	opts.Reporter.Reportf("imported release %s artifacts into %s (%d files)", meta.Release, destDir, len(meta.Files))
-	return meta, nil
-}
-
-// syncDir 对目录执行 fsync，使 rename 在崩溃后仍然生效。
-// fsutil 里的同名函数未导出；这里就地实现，并在目录打不开时报错而不是忽略：
-// 调用方已经在 MkdirAll 之后，打不开意味着真的出了问题。
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
+	return backup, nil
 }
 
 // installedOK 报告 destDir 是否已经完整安装了同一份归档。
@@ -425,6 +437,11 @@ func installedOK(destDir, digest, archiveBase string) (*Meta, bool) {
 	// .complete 必须记录归档名：同一份内容换个文件名导入会重新解包，不能靠
 	// 缺失字段的旧标记跳过检查。
 	if c.Archive == "" || c.Archive != archiveBase {
+		return nil, false
+	}
+	// meta.json 被改写（删掉条目、改大小/哈希）后不能再用旧标记跳过解包。
+	metaDigest, err := fsutil.SHA256File(filepath.Join(destDir, MetaName))
+	if err != nil || c.MetaSHA256 == "" || !strings.EqualFold(c.MetaSHA256, metaDigest) {
 		return nil, false
 	}
 	meta, err := LoadMeta(destDir)
@@ -497,43 +514,8 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 		if err != nil {
 			return nil, "", err
 		}
-		dst, err := SafeJoin(destDir, entry.Path)
-		if err != nil {
+		if err := writeExtractedEntry(destDir, entry, a.tr); err != nil {
 			return nil, "", err
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return nil, "", fmt.Errorf("artifact: failed to create directory %s: %w", filepath.Dir(dst), err)
-		}
-		mode, _ := entry.FileMode()
-		f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return nil, "", fmt.Errorf("artifact: failed to create %s: %w", entry.Path, err)
-		}
-		h := sha256.New()
-		n, copyErr := io.Copy(io.MultiWriter(f, h), a.tr)
-		if copyErr == nil {
-			// 先 fsync 再写 .complete：否则断电后可能出现"完成标记已落盘、
-			// 文件内容还在页缓存"，之后 Install 的幂等判定会跳过修复。
-			copyErr = f.Sync()
-		}
-		closeErr := f.Close()
-		if copyErr != nil {
-			return nil, "", fmt.Errorf("artifact: failed to write %s: %w", entry.Path, copyErr)
-		}
-		if closeErr != nil {
-			return nil, "", fmt.Errorf("artifact: failed to close %s: %w", entry.Path, closeErr)
-		}
-		if n != entry.Size {
-			return nil, "", fmt.Errorf("artifact: %s has %d bytes, but meta records %d", entry.Path, n, entry.Size)
-		}
-		if entry.SHA256 != "" {
-			got := "sha256:" + hex.EncodeToString(h.Sum(nil))
-			if !strings.EqualFold(got, entry.SHA256) {
-				return nil, "", fmt.Errorf("artifact: content of %s does not match meta (got %s, want %s)", entry.Path, got, entry.SHA256)
-			}
-		}
-		if err := os.Chmod(dst, mode.Perm()); err != nil {
-			return nil, "", fmt.Errorf("artifact: failed to set permissions on %s: %w", entry.Path, err)
 		}
 		seen[entry.Path] = true
 		written++
@@ -547,6 +529,50 @@ func extractArchive(ctx context.Context, archivePath, destDir string, reporter R
 	}
 	reporter.Reportf("extracted %d files", written)
 	return meta, digest, nil
+}
+
+// writeExtractedEntry 解压并校验一个归档条目：先 fsync 再改写权限，
+// 保证断电后 .complete 不会先于文件内容落盘。
+func writeExtractedEntry(destDir string, entry FileEntry, tr io.Reader) error {
+	dst, err := SafeJoin(destDir, entry.Path)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("artifact: failed to create directory %s: %w", filepath.Dir(dst), err)
+	}
+	mode, _ := entry.FileMode()
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("artifact: failed to create %s: %w", entry.Path, err)
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(f, h), tr)
+	if copyErr == nil {
+		// 先 fsync 再写 .complete：否则断电后可能出现"完成标记已落盘、
+		// 文件内容还在页缓存"，之后 Install 的幂等判定会跳过修复。
+		copyErr = f.Sync()
+	}
+	closeErr := f.Close()
+	if copyErr != nil {
+		return fmt.Errorf("artifact: failed to write %s: %w", entry.Path, copyErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("artifact: failed to close %s: %w", entry.Path, closeErr)
+	}
+	if n != entry.Size {
+		return fmt.Errorf("artifact: %s has %d bytes, but meta records %d", entry.Path, n, entry.Size)
+	}
+	if entry.SHA256 != "" {
+		got := "sha256:" + hex.EncodeToString(h.Sum(nil))
+		if !strings.EqualFold(got, entry.SHA256) {
+			return fmt.Errorf("artifact: content of %s does not match meta (got %s, want %s)", entry.Path, got, entry.SHA256)
+		}
+	}
+	if err := os.Chmod(dst, mode.Perm()); err != nil {
+		return fmt.Errorf("artifact: failed to set permissions on %s: %w", entry.Path, err)
+	}
+	return nil
 }
 
 // structuralEntryError 校验归档条目的结构规则（普通文件/路径/保留名/重复）。

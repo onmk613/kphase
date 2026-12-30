@@ -3,6 +3,7 @@ package bom
 import (
 	_ "embed"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -141,19 +142,8 @@ func (b *BOM) Validate() error {
 		return fmt.Errorf("bom: release %s targets kubernetes %s, but top-level kubernetes is %s (bump both together)",
 			b.Release, release.Kubernetes, b.Kubernetes)
 	}
-	// kphase 只支持 Linux amd64/arm64；BOM 是唯一允许声明目标架构的地方。
-	if len(b.Arch) == 0 {
-		return fmt.Errorf("bom: arch must not be empty")
-	}
-	seenArch := map[string]bool{}
-	for _, arch := range b.Arch {
-		if arch != "amd64" && arch != "arm64" {
-			return fmt.Errorf("bom: unsupported arch %q (only amd64 and arm64)", arch)
-		}
-		if seenArch[arch] {
-			return fmt.Errorf("bom: duplicate arch %q", arch)
-		}
-		seenArch[arch] = true
+	if err := validateArchs(b.Arch); err != nil {
+		return err
 	}
 	if len(b.Components) == 0 {
 		return fmt.Errorf("bom: components must not be empty")
@@ -161,42 +151,82 @@ func (b *BOM) Validate() error {
 	if _, ok := b.Components["kphase"]; ok {
 		return fmt.Errorf("bom: component \"kphase\" must not be in the BOM; kphase is shipped as a standalone binary")
 	}
-	for name, c := range b.Components {
-		if c.Version == "" {
-			return fmt.Errorf("bom: component %q has no version", name)
-		}
-		if c.VersionPrefix != "" && c.VersionPrefix != "v" {
-			return fmt.Errorf("bom: component %q has unsupported versionPrefix %q (must be \"v\" or empty)", name, c.VersionPrefix)
-		}
-		if c.VersionPrefix != "" && !strings.HasPrefix(c.Version, c.VersionPrefix) {
-			return fmt.Errorf("bom: component %q version %q does not start with versionPrefix %q", name, c.Version, c.VersionPrefix)
-		}
-		if c.Category == "" {
-			return fmt.Errorf("bom: component %q has no category", name)
-		}
-		if !CategoryValid(c.Category) {
-			return fmt.Errorf("bom: component %q has unknown category %q", name, c.Category)
-		}
-		seenBinary := make(map[string]bool, len(c.Binaries))
-		for _, bin := range c.Binaries {
-			if err := validateBinaryName(bin); err != nil {
-				return fmt.Errorf("bom: component %q binary %q: %w", name, bin, err)
-			}
-			if seenBinary[bin] {
-				return fmt.Errorf("bom: component %q lists binary %q twice", name, bin)
-			}
-			seenBinary[bin] = true
-		}
-		if c.Image != "" {
-			if err := validateImageRef(b.expand(c.Image, c.Version)); err != nil {
-				return fmt.Errorf("bom: component %q image %q: %w", name, c.Image, err)
-			}
+	// 按排序后的名字遍历：多个组件同时有问题时，报出的第一个错误必须稳定。
+	for _, name := range b.Names() {
+		if err := validateComponent(b, name, b.Components[name]); err != nil {
+			return err
 		}
 	}
 	// k8s 组件版本必须与 kubernetes 一致，否则控制面会出现版本偏差。
 	// 整组固定 patch 时由 WithVersionOverrides 同步改写 kubernetes 与 release。
 	// 清单必须来自 constants：硬编码组件列表会漏掉 kubectl，
 	// 导致 kubectl 版本不一致时 Validate 依然通过。
+	return validateKubernetesComponentVersions(b)
+}
+
+// validateArchs 校验 BOM 声明的目标架构（kphase 只支持 Linux amd64/arm64）。
+func validateArchs(archs []string) error {
+	if len(archs) == 0 {
+		return fmt.Errorf("bom: arch must not be empty")
+	}
+	seen := map[string]bool{}
+	for _, arch := range archs {
+		if arch != "amd64" && arch != "arm64" {
+			return fmt.Errorf("bom: unsupported arch %q (only amd64 and arm64)", arch)
+		}
+		if seen[arch] {
+			return fmt.Errorf("bom: duplicate arch %q", arch)
+		}
+		seen[arch] = true
+	}
+	return nil
+}
+
+// validateComponent 校验一个组件的版本、前缀、类别、二进制名与镜像引用。
+func validateComponent(b *BOM, name string, c Component) error {
+	if c.Version == "" {
+		return fmt.Errorf("bom: component %q has no version", name)
+	}
+	if c.VersionPrefix != "" && c.VersionPrefix != "v" {
+		return fmt.Errorf("bom: component %q has unsupported versionPrefix %q (must be \"v\" or empty)", name, c.VersionPrefix)
+	}
+	if c.VersionPrefix != "" && !strings.HasPrefix(c.Version, c.VersionPrefix) {
+		return fmt.Errorf("bom: component %q version %q does not start with versionPrefix %q", name, c.Version, c.VersionPrefix)
+	}
+	if c.Category == "" {
+		return fmt.Errorf("bom: component %q has no category", name)
+	}
+	if !CategoryValid(c.Category) {
+		return fmt.Errorf("bom: component %q has unknown category %q", name, c.Category)
+	}
+	if err := validateBinaries(name, c.Binaries); err != nil {
+		return err
+	}
+	if c.Image != "" {
+		if err := validateImageRef(b.expand(c.Image, c.Version)); err != nil {
+			return fmt.Errorf("bom: component %q image %q: %w", name, c.Image, err)
+		}
+	}
+	return nil
+}
+
+// validateBinaries 要求组件二进制列表里都是合法且不重复的纯文件名。
+func validateBinaries(name string, binaries []string) error {
+	seen := make(map[string]bool, len(binaries))
+	for _, bin := range binaries {
+		if err := validateBinaryName(bin); err != nil {
+			return fmt.Errorf("bom: component %q binary %q: %w", name, bin, err)
+		}
+		if seen[bin] {
+			return fmt.Errorf("bom: component %q lists binary %q twice", name, bin)
+		}
+		seen[bin] = true
+	}
+	return nil
+}
+
+// validateKubernetesComponentVersions 要求已声明的 k8s 组件版本与顶层一致。
+func validateKubernetesComponentVersions(b *BOM) error {
 	for _, name := range constants.KubernetesComponentNames() {
 		if c, ok := b.Components[name]; ok && c.Version != b.Kubernetes {
 			return fmt.Errorf("bom: component %q version %s does not match kubernetes %s", name, c.Version, b.Kubernetes)
@@ -318,7 +348,8 @@ func (b *BOM) WithImageOverrides(overrides map[string]string) (*BOM, error) {
 		return b, nil
 	}
 	out := b.Clone()
-	for component, ref := range overrides {
+	for _, component := range slices.Sorted(maps.Keys(overrides)) {
+		ref := overrides[component]
 		ref = strings.TrimSpace(ref)
 		c, ok := out.Components[component]
 		if !ok {

@@ -47,22 +47,10 @@ cluster:
       scheduler: rr                    # 仅 ipvs 模式生效
 
 node:
-  # 节点本地基线：可按节点不同。省略这两项时使用按网络配置生成的默认值；
-  # 写了就是整份替换（不是追加）。默认值已按 IPVS + kube-router overlay 展开。
-  kernelModules:
-    - overlay
-    - br_netfilter
-    - nf_conntrack
-    - ip_vs
-    - ip_vs_rr
-    - ip_vs_wrr
-    - ip_vs_sh
-    - ipip
-  sysctls:
-    net.ipv4.ip_forward: "1"
-    net.bridge.bridge-nf-call-iptables: "1"
-    fs.inotify.max_user_instances: "8192"
-    fs.inotify.max_user_watches: "524288"
+  # 节点本地主机基线：两项都采用“追加”语义；默认集合见 docs/cluster-config.md §3.1。
+  # 不写或写空集合都表示只使用默认集合；sysctls 同名键以这里写的值为准。
+  kernelModules: []
+  sysctls: {}
 
   # 钩子按节点执行，可按节点不同（含 master）。
   hooks:

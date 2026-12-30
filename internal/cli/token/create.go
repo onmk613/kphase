@@ -97,7 +97,7 @@ func newCreate(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.
 				label = "Master"
 			}
 			configPath, _ := opts.ClusterConfigPath()
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s join command (token valid until %s):\n  %s\n",
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s join command (token valid until %s)\n\n%s\n",
 				label,
 				material.ExpiresAt.UTC().Format(time.RFC3339),
 				formatJoinCommand(endpoint, material, configPath))
@@ -107,15 +107,7 @@ func newCreate(opts *options.GlobalOptions, newClient clusterClientFunc) *cobra.
 				reporter.Infof("Reusing unexpired %s token %s (no new cluster-info entry; expiry unchanged: %s)",
 					material.Role, material.Token.ID, material.ExpiresAt.UTC().Format(time.RFC3339))
 			}
-			suffix := ""
-			if material.Role == clusterconfig.RoleMaster {
-				suffix = " and certificateKey"
-				reporter.Warnf("Rotated certificateKey: previously issued master join commands are now invalid; worker commands are unaffected")
-				reporter.Warnf("Master tokens are only for master joins: do not join as a worker with the same token" +
-					" (that token belongs to the master bootstrap group and can read the certificate bundle). Run kphase token create again for a worker.")
-			}
-			reporter.Warnf("The join command contains a plaintext bootstrap token%s; the token is valid until %s - be careful with shell history and CI logs when copying it",
-				suffix, material.ExpiresAt.UTC().Format(time.RFC3339))
+			reporter.Warnf("%s", joinCommandNotes(material))
 			return nil
 		},
 	}
@@ -150,15 +142,44 @@ func normalizeTTL(ttl time.Duration) (time.Duration, error) {
 // formatJoinCommand 渲染一条 join 命令。join 必须读取 cluster.yaml，所以命令
 // 总是带 -f；worker 若没有在该文件中登记自己，可在执行时补 --name/--address。
 func formatJoinCommand(endpoint string, m *jointoken.Material, configPath string) string {
-	parts := []string{"kphase", "join", endpoint, "--token", m.Token.String()}
+	// 每行只放一个参数组；长值（CA pin、certificateKey）单独续行，
+	// 这样即使 80 列终端也能看清，整段仍可直接复制执行。
+	units := [][]string{
+		{"  kphase join " + endpoint},
+		{"    --token " + m.Token.String()},
+	}
 	for _, h := range m.CACertHashes {
-		parts = append(parts, "--discovery-token-ca-cert-hash", h)
+		units = append(units, []string{"    --discovery-token-ca-cert-hash", "      " + h})
 	}
 	if m.Role == clusterconfig.RoleMaster {
-		parts = append(parts, "--control-plane", "--certificate-key", hex.EncodeToString(m.CertificateKey))
+		units = append(units,
+			[]string{"    --control-plane"},
+			[]string{"    --certificate-key", "      " + hex.EncodeToString(m.CertificateKey)},
+		)
 	}
-	parts = append(parts, "-f", configPath)
-	return strings.Join(parts, " ")
+	units = append(units, []string{"    -f " + configPath})
+	var lines []string
+	for _, unit := range units {
+		lines = append(lines, unit...)
+	}
+	for i := range lines[:len(lines)-1] {
+		lines[i] += " \\"
+	}
+	return strings.Join(lines, "\n")
+}
+
+// joinCommandNotes 把 token create 的安全/角色提醒合成一个紧凑的告警块。
+// Console 会把续行缩进到正文起始列，避免多条长 warning 抢走 join 命令的注意力。
+func joinCommandNotes(m *jointoken.Material) string {
+	expires := m.ExpiresAt.UTC().Format(time.RFC3339)
+	if m.Role == clusterconfig.RoleMaster {
+		return fmt.Sprintf("Master join credential. Only use it for --control-plane joins; "+
+			"run `kphase token create` again for a worker.\n"+
+			"- certificateKey was rotated: earlier master join commands no longer work (worker commands are unaffected).\n"+
+			"- The command contains a plaintext bootstrap token valid until %s; avoid shell history and CI logs when copying it.",
+			expires)
+	}
+	return fmt.Sprintf("The command contains a plaintext bootstrap token valid until %s; avoid shell history and CI logs when copying it.", expires)
 }
 
 // firstJoinEndpoint 返回打印 join 命令时使用的入口：

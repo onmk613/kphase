@@ -106,6 +106,28 @@ func testArchiveNoSidecar(t *testing.T, dir string) (string, string) {
 		}},
 		Files: files,
 	}
+	// 声明了镜像就必须带上 OCI layout：verify 会交叉检查 meta.Images。
+	imageRef := meta.Images[0].Reference
+	indexJSON := `{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:` +
+		strings.Repeat("0", 64) + `","size":1,"platform":{"os":"linux","architecture":"` + runtime.GOARCH +
+		`"},"annotations":{"org.opencontainers.image.ref.name":"` + imageRef + `"}}]}`
+	for _, f := range []struct{ rel, body string }{
+		{artifact.DirImages + "/oci-layout", `{"imageLayoutVersion":"1.0.0"}`},
+		{artifact.DirImages + "/index.json", indexJSON},
+	} {
+		p := filepath.Join(root, filepath.FromSlash(f.rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(f.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, artifact.FileEntry{
+			Path: f.rel, SHA256: fsutil.SHA256Bytes([]byte(f.body)),
+			Size: int64(len(f.body)), Mode: "0644",
+		})
+	}
+	meta.Files = files
 	out := filepath.Join(dir, artifact.ArchiveName(rel, "linux", runtime.GOARCH, false))
 	f, err := os.Create(out)
 	if err != nil {

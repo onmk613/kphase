@@ -124,6 +124,30 @@ func platformString(p *ociPlatform) string {
 	return s
 }
 
+// PlatformMatches 报告 index 条目记录的 platform（os/arch[/variant]）是否
+// 满足请求的 platform（os/arch[/variant]）。
+// 请求不带 variant 时（pack 的 --arch 只给 os/arch）忽略条目的 variant：
+// skopeo/crane 等工具写出的 arm64 条目通常是 linux/arm64/v8，不能因此判成缺失。
+// 任一侧为空（旧 layout 未记录 platform）时按匹配处理，与 SelectForPlatform
+// "无 platform 的条目保留"的策略一致。
+func PlatformMatches(have, want string) bool {
+	if have == "" || want == "" {
+		return true
+	}
+	hp := strings.Split(have, "/")
+	wp := strings.Split(want, "/")
+	if len(hp) < 2 || len(wp) < 2 {
+		return have == want
+	}
+	if hp[0] != wp[0] || hp[1] != wp[1] {
+		return false
+	}
+	if len(wp) < 3 {
+		return true
+	}
+	return len(hp) >= 3 && hp[2] == wp[2]
+}
+
 // LoadImages 把 OCI layout 导入容器运行时。
 // 本包与运行时无关：containerd/ctr 的实现由调用方注入。
 //

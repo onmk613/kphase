@@ -73,6 +73,31 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	report, before := newLocalReport(opts, cas)
+	selected, err := selectLeafIDs(opts)
+	if err != nil {
+		return nil, err
+	}
+	restart, err := pendingRestarts(opts, report)
+	if err != nil {
+		return nil, err
+	}
+	renewSelected(report, opts, cas, selected, restart)
+	// CA 指纹必须与续期前一致：续期绝不能悄悄换掉 CA。
+	verifyCAFingerprints(cas, before, report)
+
+	if opts.DryRun {
+		return report, joinErrors(report.failures)
+	}
+	if len(restart) > 0 {
+		restartRenewed(ctx, opts, report, restart)
+	}
+	appendNoRenewalNote(opts, report)
+	return report, joinErrors(report.failures)
+}
+
+// newLocalReport 初始化报告并记录续期前的 CA 指纹基线。
+func newLocalReport(opts Options, cas []caRef) (*Report, map[string]string) {
 	report := &Report{
 		Node:           opts.nodeName(),
 		CAFingerprints: map[string]string{},
@@ -90,9 +115,11 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 		"kubelet client certificates (TLS bootstrap) and kubelet serving certificates are rotated automatically by kubelet and are not handled here",
 		"kubeconfigs reference certificate files instead of embedding them, so renewal does not require rewriting kubeconfigs",
 	)
+	return report, before
+}
 
-	// 证书选择：未点名时处理全部证书（各角色按存在性自然过滤），
-	// 点名时只处理点名的证书。
+// selectLeafIDs 解析 --cert 选择；未点名时返回空集合，表示处理全部证书。
+func selectLeafIDs(opts Options) (map[pki.CertID]bool, error) {
 	selected := map[pki.CertID]bool{}
 	for _, name := range opts.CertIDs {
 		leaf, ok := pki.DefaultCatalogue.FindLeaf(name)
@@ -101,10 +128,13 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 		}
 		selected[leaf.ID] = true
 	}
+	return selected, nil
+}
 
+// pendingRestarts 读取上一次续期留下的待重启组件，先在重启集合里标上它们：
+// 即使本次没有证书进入续期窗口，也必须再尝试重启一次。
+func pendingRestarts(opts Options, report *Report) (map[string]bool, error) {
 	restart := map[string]bool{}
-	// 上一次续期成功写证书、但重启失败时留下的组件：即使本次没有证书进入
-	// 续期窗口，也必须再尝试重启一次。
 	pending, err := readPending(opts.Paths)
 	if err != nil {
 		return nil, err
@@ -115,6 +145,11 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 	if len(pending) > 0 {
 		report.Notes = append(report.Notes, fmt.Sprintf("found component restarts left pending from a previous run: %s (will retry now)", strings.Join(pending, ", ")))
 	}
+	return restart, nil
+}
+
+// renewSelected 逐张处理选中的证书，并把需要重启的组件并入 restart。
+func renewSelected(report *Report, opts Options, cas []caRef, selected map[pki.CertID]bool, restart map[string]bool) {
 	for _, spec := range pki.DefaultCatalogue.AllLeaves() {
 		if len(selected) > 0 && !selected[spec.ID] {
 			continue
@@ -123,8 +158,10 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 			restart[component] = true
 		}
 	}
+}
 
-	// CA 指纹必须与续期前一致：续期绝不能悄悄换掉 CA。
+// verifyCAFingerprints 复核续期期间 CA 文件没有被替换。
+func verifyCAFingerprints(cas []caRef, before map[string]string, report *Report) {
 	for _, ca := range cas {
 		if after := fingerprintOfCertFile(ca.CertPath); after != before[ca.Name] {
 			report.failures = append(report.failures,
@@ -132,39 +169,41 @@ func Local(ctx context.Context, opts Options) (*Report, error) {
 					ca.Name, before[ca.Name], after))
 		}
 	}
+}
 
-	if opts.DryRun {
-		return report, joinErrors(report.failures)
+// restartRenewed 重启受影响的组件；重启成功后才清除待重启标记。
+func restartRenewed(ctx context.Context, opts Options, report *Report, restart map[string]bool) {
+	components := make([]string, 0, len(restart))
+	for c := range restart {
+		components = append(components, c)
 	}
-	if len(restart) > 0 {
-		components := make([]string, 0, len(restart))
-		for c := range restart {
-			components = append(components, c)
-		}
-		sort.Strings(components)
-		if opts.Restarter != nil {
-			if err := restartComponents(ctx, opts, components); err != nil {
-				report.failures = append(report.failures, err)
-			} else {
-				report.Restarted = components
-				if err := clearPending(opts.Paths); err != nil {
-					report.failures = append(report.failures, fmt.Errorf("failed to clear the certificate pending-restart marker: %w", err))
-				}
-			}
-		} else {
-			message := fmt.Sprintf("no Restarter configured: certificates were renewed, but components were not restarted; restart %s manually", strings.Join(components, ", "))
-			opts.Reporter().Warnf("%s", message)
-			report.Notes = append(report.Notes, message)
-		}
+	sort.Strings(components)
+	if opts.Restarter == nil {
+		message := fmt.Sprintf("no Restarter configured: certificates were renewed, but components were not restarted; restart %s manually", strings.Join(components, ", "))
+		opts.Reporter().Warnf("%s", message)
+		report.Notes = append(report.Notes, message)
+		return
 	}
-	if report.Renewed == 0 && report.Failed == 0 {
-		if report.caExpiryLimited {
-			report.Notes = append(report.Notes, "one or more certificates have reached the CA expiry limit; renewal cannot extend them further—rotate the CA to renew them")
-		} else {
-			report.Notes = append(report.Notes, fmt.Sprintf("all certificates are outside the renewal window (%s); nothing to renew", opts.warnBefore()))
-		}
+	if err := restartComponents(ctx, opts, components); err != nil {
+		report.failures = append(report.failures, err)
+		return
 	}
-	return report, joinErrors(report.failures)
+	report.Restarted = components
+	if err := clearPending(opts.Paths); err != nil {
+		report.failures = append(report.failures, fmt.Errorf("failed to clear the certificate pending-restart marker: %w", err))
+	}
+}
+
+// appendNoRenewalNote 在没有任何续期动作时说明原因。
+func appendNoRenewalNote(opts Options, report *Report) {
+	if report.Renewed != 0 || report.Failed != 0 {
+		return
+	}
+	if report.caExpiryLimited {
+		report.Notes = append(report.Notes, "one or more certificates have reached the CA expiry limit; renewal cannot extend them further—rotate the CA to renew them")
+		return
+	}
+	report.Notes = append(report.Notes, fmt.Sprintf("all certificates are outside the renewal window (%s); nothing to renew", opts.warnBefore()))
 }
 
 // renewOne 处理一张叶子证书：存在性、到期窗口、签发者、dry-run、签发与写盘。

@@ -66,14 +66,21 @@ func WriteStreamingAtomic(path string, mode os.FileMode, write func(io.Writer) e
 	return syncDir(dir)
 }
 
-// syncDir 对目录执行 fsync，使 rename 在崩溃后仍然生效。
-func syncDir(dir string) error {
+// SyncDir 对目录执行 fsync，使 rename 在崩溃后仍然生效。
+// 打开或同步失败会返回错误，调用方决定是否致命。
+func SyncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
-		return nil // 目录不可打开不是致命问题（例如某些网络文件系统） / not being able to open the directory is not fatal (e.g. some network filesystems)
+		return err
 	}
 	defer func() { _ = d.Close() }()
-	_ = d.Sync()
+	return d.Sync()
+}
+
+// syncDir 是宽松版目录 fsync：打不开或同步失败都不当作致命问题
+// （例如某些网络文件系统）。
+func syncDir(dir string) error {
+	_ = SyncDir(dir)
 	return nil
 }
 

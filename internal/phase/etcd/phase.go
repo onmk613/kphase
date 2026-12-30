@@ -126,7 +126,7 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer cli.Close()
+	defer func() { _ = cli.Close() }()
 	members, err := cli.Members(ctx)
 	if err != nil {
 		c.Reporter().Debugf("etcd is not ready yet: %v", err)
@@ -223,7 +223,7 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 	if err != nil {
 		return append(lines, "join: cannot reach the etcd cluster now; cannot preview membership changes (read-only query)"), nil
 	}
-	defer cli.Close()
+	defer func() { _ = cli.Close() }()
 	members, err := cli.Members(ctx)
 	if err != nil {
 		return append(lines, "join: cannot read the etcd member list now; cannot preview membership changes (read-only query)"), nil
@@ -266,7 +266,7 @@ func (p *Phase) runInit(ctx context.Context, c *phase.Context, prov etcdapi.Prov
 	if err != nil {
 		return err
 	}
-	defer cli.Close()
+	defer func() { _ = cli.Close() }()
 	file, content, err := p.expectedArtifact(ctx, c, prov, cli)
 	if err != nil {
 		return err
@@ -431,7 +431,7 @@ func (p *Phase) expectedArtifact(ctx context.Context, c *phase.Context, prov etc
 		if err != nil {
 			return render.File{}, nil, err
 		}
-		defer cli.Close()
+		defer func() { _ = cli.Close() }()
 	}
 	initialCluster, err := p.initialCluster(ctx, cli, prov)
 	if err != nil {
@@ -543,7 +543,10 @@ func (p *Phase) startLocal(ctx context.Context, c *phase.Context, prov etcdapi.P
 	// 运行时必须 restart：start 对 active unit 是 no-op，新 flag/新二进制永远不生效。
 	restartNeeded := unitChanged || binaryChanged || pendingBefore || phase.ReleaseChanged(c)
 	action := "start"
-	if restartNeeded && activeErr == nil && active {
+	// 查询 active 失败时必须按"需要重启"处理：start 对已运行的 unit 是
+	// no-op，若此时 etcd 实际仍在运行，新 flag/新二进制永远不会生效。
+	// 与 kubelet、kube-vip 的 restart 判定保持一致。
+	if restartNeeded && (activeErr != nil || active) {
 		if binaryChanged && !unitChanged {
 			c.Reporter().Infof("etcd binary updated; restarting %s to load the new version", local.ServiceName)
 		}

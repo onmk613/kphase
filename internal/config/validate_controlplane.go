@@ -179,38 +179,52 @@ func validateKubeVIP(res *ValidationResult, c *Cluster, p *field.Path, endpoint 
 		return
 	}
 	validateVIPInterface(res, vipPath.Child("interface"), v.Interface)
+	validateKubeVIPAddress(res, c, vipPath.Child("address"), v.Address)
+	validateKubeVIPEndpoint(res, c, p.Child("endpoint"), endpoint, endpointValid)
+	if len(c.Cluster.Hosts.Masters()) == 1 {
+		res.warnf("kube-vip is enabled on a single-master cluster: the VIP has no control-plane failover target")
+	}
+	if v.HealthCheck != nil {
+		validateKubeVIPHealthCheck(res, vipPath, v.HealthCheck)
+	}
+}
 
-	addressPath := vipPath.Child("address")
-	switch {
-	case v.Address == "":
+// validateKubeVIPAddress 校验 VIP 是可用单播 IPv4，且不与主机地址或集群
+// CIDR 重叠。
+func validateKubeVIPAddress(res *ValidationResult, c *Cluster, addressPath *field.Path, address string) {
+	if address == "" {
 		res.Errors = append(res.Errors, field.Required(addressPath,
 			"kubeVip.address is required when controlPlane.kubeVip.enabled=true"))
-	default:
-		addr, err := netip.ParseAddr(v.Address)
-		switch {
-		case err != nil || !addr.Is4():
-			res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address, "kubeVip.address must be an IPv4 literal"))
-		case !addr.IsGlobalUnicast():
-			res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address, "VIP must be a usable unicast IPv4 address"))
-		default:
-			if h, ok := hostWithAddress(c, v.Address); ok {
-				res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address,
-					fmt.Sprintf("VIP must not be the address of host %s; reserve a separate VIP", h.Name)))
-			}
-			for _, cidr := range []struct{ field, value string }{
-				{"cluster.network.podCIDR", c.Cluster.Network.PodCIDR},
-				{"cluster.network.serviceCIDR", c.Cluster.Network.ServiceCIDR},
-			} {
-				prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr.value))
-				if err == nil && prefix.Contains(addr) {
-					res.Errors = append(res.Errors, field.Invalid(addressPath, v.Address,
-						fmt.Sprintf("VIP must not overlap %s (%s); reserve an address outside the cluster CIDRs", cidr.field, cidr.value)))
-				}
-			}
+		return
+	}
+	addr, err := netip.ParseAddr(address)
+	if err != nil || !addr.Is4() {
+		res.Errors = append(res.Errors, field.Invalid(addressPath, address, "kubeVip.address must be an IPv4 literal"))
+		return
+	}
+	if !addr.IsGlobalUnicast() {
+		res.Errors = append(res.Errors, field.Invalid(addressPath, address, "VIP must be a usable unicast IPv4 address"))
+		return
+	}
+	if h, ok := hostWithAddress(c, address); ok {
+		res.Errors = append(res.Errors, field.Invalid(addressPath, address,
+			fmt.Sprintf("VIP must not be the address of host %s; reserve a separate VIP", h.Name)))
+	}
+	for _, cidr := range []struct{ field, value string }{
+		{"cluster.network.podCIDR", c.Cluster.Network.PodCIDR},
+		{"cluster.network.serviceCIDR", c.Cluster.Network.ServiceCIDR},
+	} {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr.value))
+		if err == nil && prefix.Contains(addr) {
+			res.Errors = append(res.Errors, field.Invalid(addressPath, address,
+				fmt.Sprintf("VIP must not overlap %s (%s); reserve an address outside the cluster CIDRs", cidr.field, cidr.value)))
 		}
 	}
+}
 
-	endpointPath := p.Child("endpoint")
+// validateKubeVIPEndpoint 要求启用 kube-vip 时存在 controlPlane.endpoint，
+// 且端点显式写的端口与 apiserver 端口一致。
+func validateKubeVIPEndpoint(res *ValidationResult, c *Cluster, endpointPath *field.Path, endpoint string, endpointValid bool) {
 	switch {
 	case endpoint == "":
 		res.Errors = append(res.Errors, field.Required(endpointPath,
@@ -222,21 +236,18 @@ func validateKubeVIP(res *ValidationResult, c *Cluster, p *field.Path, endpoint 
 				fmt.Sprintf("kube-vip VIP port %d must equal controlPlane.apiServer.port %d", port, c.APIServerPort())))
 		}
 	}
+}
 
-	if len(c.Cluster.Hosts.Masters()) == 1 {
-		res.warnf("kube-vip is enabled on a single-master cluster: the VIP has no control-plane failover target")
+// validateKubeVIPHealthCheck 校验健康检查的周期/超时/阈值不为负。
+func validateKubeVIPHealthCheck(res *ValidationResult, vipPath *field.Path, hc *KubeVIPHealthCheckSpec) {
+	if hc.PeriodSeconds < 0 {
+		res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "periodSeconds"), hc.PeriodSeconds, "must be positive"))
 	}
-	if v.HealthCheck != nil {
-		hc := v.HealthCheck
-		if hc.PeriodSeconds < 0 {
-			res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "periodSeconds"), hc.PeriodSeconds, "must be positive"))
-		}
-		if hc.TimeoutSeconds < 0 {
-			res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "timeoutSeconds"), hc.TimeoutSeconds, "must be positive"))
-		}
-		if hc.FailureThreshold < 0 {
-			res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "failureThreshold"), hc.FailureThreshold, "must be positive"))
-		}
+	if hc.TimeoutSeconds < 0 {
+		res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "timeoutSeconds"), hc.TimeoutSeconds, "must be positive"))
+	}
+	if hc.FailureThreshold < 0 {
+		res.Errors = append(res.Errors, field.Invalid(vipPath.Child("healthCheck", "failureThreshold"), hc.FailureThreshold, "must be positive"))
 	}
 }
 
@@ -374,34 +385,7 @@ func validateAudit(res *ValidationResult, c *Cluster) {
 	if a.LogMaxSize != nil && *a.LogMaxSize <= 0 {
 		res.Errors = append(res.Errors, field.Invalid(p.Child("logMaxSize"), *a.LogMaxSize, "must be > 0"))
 	}
-	policySet := strings.TrimSpace(a.Policy) != ""
-	// policyFile 按原值判断是否设置：全空白路径也要报错，不能当作"未设置"
-	// 而静默回退到内置策略。
-	policyFileSet := a.PolicyFile != ""
-	if !a.IsEnabled() {
-		if policySet {
-			res.Errors = append(res.Errors, field.Forbidden(p.Child("policy"), "audit policy requires controlPlane.audit.enabled=true"))
-		}
-		if policyFileSet {
-			res.Errors = append(res.Errors, field.Forbidden(p.Child("policyFile"), "audit policy requires controlPlane.audit.enabled=true"))
-		}
-		return
-	}
-	if policySet && policyFileSet {
-		res.Errors = append(res.Errors, field.Invalid(p.Child("policyFile"), a.PolicyFile,
-			"policy and policyFile are mutually exclusive; set only one"))
-		return
-	}
-	if !policySet && !policyFileSet {
-		return
-	}
-	if policyFileSet {
-		if err := validateAuditPolicyPath(a.PolicyFile); err != nil {
-			res.Errors = append(res.Errors, field.Invalid(p.Child("policyFile"), a.PolicyFile, err.Error()))
-		}
-		return
-	}
-	res.Errors = append(res.Errors, auditPolicyErrors(a.Policy, p.Child("policy"))...)
+	res.Errors = append(res.Errors, validateAuditSpec(a, p)...)
 }
 
 // validateExtraArgs 检查 extraArgs 的 flag 名格式与保留项。
@@ -432,13 +416,6 @@ func validateExtraArgs(res *ValidationResult, c *Cluster) {
 				res.Errors = append(res.Errors, field.Invalid(site.Path.Key(k), v,
 					"flag value must not contain Unicode whitespace (it would be split into multiple argv elements)"))
 			}
-		}
-	}
-	for _, flag := range []string{"audit-log-maxage", "audit-log-maxbackup", "audit-log-maxsize", "audit-policy-file", "audit-log-path"} {
-		if _, ok := c.ControlPlane.APIServer.ExtraArgs[flag]; ok {
-			res.Errors = append(res.Errors, field.Forbidden(
-				field.NewPath("controlPlane", "apiServer", "extraArgs").Key(flag),
-				"audit flags are configured under controlPlane.audit"))
 		}
 	}
 }

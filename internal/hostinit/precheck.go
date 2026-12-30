@@ -95,6 +95,14 @@ type PortSpec struct {
 	Port      int
 	Protocol  string
 	Component string
+	// Unit 是代表该端口的 kphase 托管 systemd unit。kube-proxy / kube-router
+	// 等以 Pod 运行的组件由 kubelet.service 代表（Pod 是否运行以 kubelet
+	// active 为前提）。为空表示不参与"自己占用端口"的豁免。
+	Unit string
+	// PodHosted 表示端口由该 unit 托管的 Pod（hostNetwork）监听，而不是
+	// unit 自身进程直接绑定。这类端口即使代表 unit 处于 active 也不能证明
+	// 占用者就是 kphase：kubelet active 时任何进程占着 179/10249 都应报冲突。
+	PodHosted bool
 }
 
 // portCatalog 是端口清单的唯一目录：每条声明"什么角色/什么形态需要它"。
@@ -119,50 +127,50 @@ func (e portEntry) portFor(cfg *clusterconfig.Cluster) int {
 // portCatalog 的顺序即附录 A 的展示顺序。
 func portCatalog() []portEntry {
 	return []portEntry{
-		{PortSpec{constants.APIServerPort, "tcp", constants.ComponentAPIServer},
+		{PortSpec{Port: constants.APIServerPort, Protocol: "tcp", Component: constants.ComponentAPIServer, Unit: constants.ComponentAPIServer + ".service"},
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
-		{PortSpec{constants.EtcdClientPort, "tcp", "etcd client"},
+		{PortSpec{Port: constants.EtcdClientPort, Protocol: "tcp", Component: "etcd client", Unit: constants.ComponentEtcd + ".service"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsMaster() && !cfg.ControlPlane.Etcd.IsExternal()
 			}},
-		{PortSpec{constants.EtcdPeerPort, "tcp", "etcd peer"},
+		{PortSpec{Port: constants.EtcdPeerPort, Protocol: "tcp", Component: "etcd peer", Unit: constants.ComponentEtcd + ".service"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsMaster() && !cfg.ControlPlane.Etcd.IsExternal()
 			}},
-		{PortSpec{constants.EtcdMetricsPort, "tcp", "etcd metrics/health"},
+		{PortSpec{Port: constants.EtcdMetricsPort, Protocol: "tcp", Component: "etcd metrics/health", Unit: constants.ComponentEtcd + ".service"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsMaster() && !cfg.ControlPlane.Etcd.IsExternal()
 			}},
-		{PortSpec{constants.KubeletPort, "tcp", "kubelet"},
+		{PortSpec{Port: constants.KubeletPort, Protocol: "tcp", Component: "kubelet", Unit: constants.ComponentKubelet + ".service"},
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
-		{PortSpec{constants.KubeletHealthzPort, "tcp", "kubelet healthz"},
+		{PortSpec{Port: constants.KubeletHealthzPort, Protocol: "tcp", Component: "kubelet healthz", Unit: constants.ComponentKubelet + ".service"},
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsWorker() }},
-		{PortSpec{constants.KubeProxyMetricsPort, "tcp", constants.ComponentKubeProxy + " metrics"},
+		{PortSpec{Port: constants.KubeProxyMetricsPort, Protocol: "tcp", Component: constants.ComponentKubeProxy + " metrics", Unit: constants.ComponentKubelet + ".service", PodHosted: true},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				// 纯控制面 master 不安装 kubelet/容器运行时；kube-proxy 的
 				// hostNetwork DaemonSet 不会在该节点落 Pod。只有 worker
 				// （含 mixed master）才会真正监听这些端口。
 				return host.IsWorker() && cfg.KubeProxyEnabled()
 			}},
-		{PortSpec{constants.KubeProxyHealthzPort, "tcp", constants.ComponentKubeProxy + " healthz"},
+		{PortSpec{Port: constants.KubeProxyHealthzPort, Protocol: "tcp", Component: constants.ComponentKubeProxy + " healthz", Unit: constants.ComponentKubelet + ".service", PodHosted: true},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && cfg.KubeProxyEnabled()
 			}},
-		{PortSpec{constants.ControllerManagerPort, "tcp", "kube-controller-manager"},
+		{PortSpec{Port: constants.ControllerManagerPort, Protocol: "tcp", Component: "kube-controller-manager", Unit: constants.ComponentControllerManager + ".service"},
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
-		{PortSpec{constants.SchedulerPort, "tcp", "kube-scheduler"},
+		{PortSpec{Port: constants.SchedulerPort, Protocol: "tcp", Component: "kube-scheduler", Unit: constants.ComponentScheduler + ".service"},
 			func(_ *clusterconfig.Cluster, host *clusterconfig.Host) bool { return host.IsMaster() }},
-		{PortSpec{constants.BGPPort, "tcp", "kube-router BGP"},
+		{PortSpec{Port: constants.BGPPort, Protocol: "tcp", Component: "kube-router BGP", Unit: constants.ComponentKubelet + ".service", PodHosted: true},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && runRouter(cfg)
 			}},
-		{PortSpec{constants.KubeRouterHealthzPort, "tcp", "kube-router healthz"},
+		{PortSpec{Port: constants.KubeRouterHealthzPort, Protocol: "tcp", Component: "kube-router healthz", Unit: constants.ComponentKubelet + ".service", PodHosted: true},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && cfg.KubeRouterEnabled()
 			}},
 		// IP 协议 4（IPIP）不是 socket 端口，用 Port=0、Protocol="ipip" 表示，
 		// 端口检查会跳过它。
-		{PortSpec{0, "ipip", "kube-router overlay (IP protocol 4)"},
+		{PortSpec{Port: 0, Protocol: "ipip", Component: "kube-router overlay (IP protocol 4)"},
 			func(cfg *clusterconfig.Cluster, host *clusterconfig.Host) bool {
 				return host.IsWorker() && overlayEnabled(cfg)
 			}},
@@ -268,6 +276,11 @@ type PreflightOptions struct {
 	Facts *Facts
 	// Ports 是需要检查的端口（默认附录 A）。
 	Ports []PortSpec
+	// ActiveUnit 报告 kphase 托管的 systemd unit 是否处于 active。端口被
+	// 占用时，如果占用者对应的 unit 仍 active（例如中断的 init/join 留下
+	// 的 etcd、apiserver、kubelet），说明是上一轮自己启动的服务，只给告警；
+	// nil 时不豁免任何端口。
+	ActiveUnit func(ctx context.Context, unit string) (bool, error)
 	// RequiredCommands 是必须存在的命令。
 	RequiredCommands []string
 	// KubeProxyMode 是 cluster.network.kubeProxy.mode；nftables 模式会额外校验内核。

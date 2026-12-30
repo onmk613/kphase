@@ -458,83 +458,18 @@ func stepData(ctx context.Context, o *Options, res *Result) error {
 	for _, path := range keptDataPaths(o) {
 		res.Skipped = append(res.Skipped, "keeping data directory "+path+" (--keep-data)")
 	}
-
 	if o.DryRun {
-		o.Report.Infof("backing up %s to %s", o.Paths.PKI(), pkiBackup)
-		if o.Deps.Host.Exists(encryptionDir) {
-			o.Report.Infof("backing up %s to %s", encryptionDir, encryptionBackup)
-		}
-		if o.Purge {
-			o.Report.Infof("--purge: the PKI and encryption configuration backups will be deleted with %s and will not be kept (they are kept only when the host-init revert fails)", o.Paths.Kphase())
-		}
-		res.WouldDelete = append(res.WouldDelete, targets...)
-		o.Report.Infof("the following %d items will be deleted:", len(targets))
-		for _, path := range targets {
-			o.Report.Infof("  - %s", path)
-		}
+		reportDataDryRun(o, res, targets, pkiBackup, encryptionBackup, encryptionDir)
 		return nil
 	}
-
 	// 备份失败绝不允许继续删除。
-	if o.Deps.Host.Exists(o.Paths.PKI()) {
-		if err := o.Deps.Host.CopyTree(ctx, o.Paths.PKI(), pkiBackup); err != nil {
-			return fmt.Errorf("failed to back up PKI to %s; deletion aborted: %w", pkiBackup, err)
-		}
-		res.BackupDir = backupRoot
-		o.Report.Infof("backed up PKI to %s%s", pkiBackup, purgeBackupNote(o))
-	} else {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("PKI directory %s does not exist; skipping backup", o.Paths.PKI()))
-		o.Report.Warnf("PKI directory %s does not exist; skipping backup", o.Paths.PKI())
+	if err := backupData(ctx, o, res, backupRoot, pkiBackup, encryptionBackup, encryptionDir); err != nil {
+		return err
 	}
-	if o.Deps.Host.Exists(encryptionDir) {
-		if err := o.Deps.Host.CopyTree(ctx, encryptionDir, encryptionBackup); err != nil {
-			return fmt.Errorf("failed to back up encryption configuration to %s; deletion aborted: %w", encryptionBackup, err)
-		}
-		res.BackupDir = backupRoot
-		o.Report.Infof("backed up encryption configuration to %s%s", encryptionBackup, purgeBackupNote(o))
-	} else {
-		o.Report.Debugf("encryption configuration directory %s does not exist; skipping backup", encryptionDir)
+	if err := deleteDataTargets(ctx, o, res, targets); err != nil {
+		return err
 	}
-
-	for _, path := range targets {
-		if o.Purge && path == o.Paths.Kphase() {
-			// hostinit.json 还在里面；等第 5 步还原完主机改动再删。
-			o.Report.Debugf("deferring deletion of %s until after host-init revert", path)
-			continue
-		}
-		if !o.Deps.Host.Exists(path) {
-			o.Report.Debugf("%s does not exist; skipping", path)
-			continue
-		}
-		if path == o.Paths.Kubelet() && kubeletRootMounted(ctx, o) {
-			// 数据盘独立挂载：目录本身不能删（RemoveAll 会在挂载点上失败），
-			// 只清空内容；挂载与目录留给运维。
-			if err := removeChildren(ctx, o, res, path); err != nil {
-				return err
-			}
-			o.Report.Infof("%s is a separate mount point: contents cleared, directory itself kept", path)
-			continue
-		}
-		if err := o.Deps.Host.RemoveAll(ctx, path); err != nil {
-			return err
-		}
-		res.Deleted = append(res.Deleted, path)
-		o.Report.Infof("deleted %s", path)
-	}
-	// 删除指向本机 admin.conf 的 ~/.kube/config 软链；用户自己的 kubeconfig
-	// 不会被删除。
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		link := filepath.Join(home, ".kube", "config")
-		if target, err := os.Readlink(link); err == nil &&
-			filepath.Base(target) == constants.AdminKubeconfigName &&
-			strings.Contains(filepath.ToSlash(target), "/etc/kubernetes/") {
-			if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
-				o.Report.Warnf("failed to delete %s: %v", link, err)
-			} else {
-				o.Report.Infof("deleted %s (symlink to admin.conf)", link)
-			}
-		}
-	}
+	removeAdminConfigLink(o)
 	// 备份只保留最近若干份：退役节点/长期 reset 不应无限堆积旧 CA/加密材料。
 	if err := fsutil.PruneTimestampedDirs(o.Paths.Backup(), fsutil.DefaultBackupKeep); err != nil {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("failed to prune old backups: %v", err))
@@ -547,6 +482,105 @@ func stepData(ctx context.Context, o *Options, res *Result) error {
 		}
 	}
 	return nil
+}
+
+// reportDataDryRun 打印数据清理步骤会备份/删除什么。
+func reportDataDryRun(o *Options, res *Result, targets []string, pkiBackup, encryptionBackup, encryptionDir string) {
+	o.Report.Infof("backing up %s to %s", o.Paths.PKI(), pkiBackup)
+	if o.Deps.Host.Exists(encryptionDir) {
+		o.Report.Infof("backing up %s to %s", encryptionDir, encryptionBackup)
+	}
+	if o.Purge {
+		o.Report.Infof("--purge: the PKI and encryption configuration backups will be deleted with %s and will not be kept (they are kept only when the host-init revert fails)", o.Paths.Kphase())
+	}
+	res.WouldDelete = append(res.WouldDelete, targets...)
+	o.Report.Infof("the following %d items will be deleted:", len(targets))
+	for _, path := range targets {
+		o.Report.Infof("  - %s", path)
+	}
+}
+
+// backupData 备份 PKI 与静态加密配置；任何备份失败都中止删除。
+func backupData(ctx context.Context, o *Options, res *Result, backupRoot, pkiBackup, encryptionBackup, encryptionDir string) error {
+	pki := o.Paths.PKI()
+	if o.Deps.Host.Exists(pki) {
+		if err := o.Deps.Host.CopyTree(ctx, pki, pkiBackup); err != nil {
+			return fmt.Errorf("failed to back up PKI to %s; deletion aborted: %w", pkiBackup, err)
+		}
+		res.BackupDir = backupRoot
+		o.Report.Infof("backed up PKI to %s%s", pkiBackup, purgeBackupNote(o))
+	} else {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("PKI directory %s does not exist; skipping backup", pki))
+		o.Report.Warnf("PKI directory %s does not exist; skipping backup", pki)
+	}
+	if o.Deps.Host.Exists(encryptionDir) {
+		if err := o.Deps.Host.CopyTree(ctx, encryptionDir, encryptionBackup); err != nil {
+			return fmt.Errorf("failed to back up encryption configuration to %s; deletion aborted: %w", encryptionBackup, err)
+		}
+		res.BackupDir = backupRoot
+		o.Report.Infof("backed up encryption configuration to %s%s", encryptionBackup, purgeBackupNote(o))
+	} else {
+		o.Report.Debugf("encryption configuration directory %s does not exist; skipping backup", encryptionDir)
+	}
+	return nil
+}
+
+// deleteDataTargets 按清单删除数据/配置目录，--purge 时延后删除 kphase 数据目录。
+func deleteDataTargets(ctx context.Context, o *Options, res *Result, targets []string) error {
+	for _, path := range targets {
+		if o.Purge && path == o.Paths.Kphase() {
+			// hostinit.json 还在里面；等第 5 步还原完主机改动再删。
+			o.Report.Debugf("deferring deletion of %s until after host-init revert", path)
+			continue
+		}
+		if !o.Deps.Host.Exists(path) {
+			o.Report.Debugf("%s does not exist; skipping", path)
+			continue
+		}
+		if err := deleteDataTarget(ctx, o, res, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteDataTarget(ctx context.Context, o *Options, res *Result, path string) error {
+	if path == o.Paths.Kubelet() && kubeletRootMounted(ctx, o) {
+		// 数据盘独立挂载：目录本身不能删（RemoveAll 会在挂载点上失败），
+		// 只清空内容；挂载与目录留给运维。
+		if err := removeChildren(ctx, o, res, path); err != nil {
+			return err
+		}
+		o.Report.Infof("%s is a separate mount point: contents cleared, directory itself kept", path)
+		return nil
+	}
+	if err := o.Deps.Host.RemoveAll(ctx, path); err != nil {
+		return err
+	}
+	res.Deleted = append(res.Deleted, path)
+	o.Report.Infof("deleted %s", path)
+	return nil
+}
+
+// removeAdminConfigLink 删除指向本机 admin.conf 的 ~/.kube/config 软链；
+// 用户自己的 kubeconfig 不会被删除。
+func removeAdminConfigLink(o *Options) {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return
+	}
+	link := filepath.Join(home, ".kube", "config")
+	target, err := os.Readlink(link)
+	if err != nil ||
+		filepath.Base(target) != constants.AdminKubeconfigName ||
+		!strings.Contains(filepath.ToSlash(target), "/etc/kubernetes/") {
+		return
+	}
+	if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
+		o.Report.Warnf("failed to delete %s: %v", link, err)
+		return
+	}
+	o.Report.Infof("deleted %s (symlink to admin.conf)", link)
 }
 
 // purgeBackupNote 是 --purge 下备份日志的后缀：明确告诉运维备份不会保留。

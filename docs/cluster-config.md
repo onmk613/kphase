@@ -18,7 +18,9 @@
 kphase config validate -f cluster.yaml
 ```
 
-> `config default` 输出的是“补齐默认值后的有效配置”，不是全部可写字段的说明。本文以代码中的 `internal/config` 类型、默认值和校验为准。
+> `config default` 输出的是补齐非追加型默认值后的配置模板；`node.kernelModules` / `node.sysctls`
+> 只保留追加/覆盖项，默认集合在生成主机计划时合并。它不是全部可写字段的说明，本文以代码中的
+> `internal/config` 类型、默认值和校验为准。
 
 ---
 
@@ -36,7 +38,7 @@ cluster:
       roles: [master, worker]
 ```
 
-这份配置可以直接通过 `kphase config validate`：`cluster.network`、`node`、`controlPlane`、`worker`、`addons` 全部按默认值展开（podCIDR `10.244.0.0/16`、serviceCIDR `10.96.0.0/12`、clusterDNS `10.96.0.10`、containerd、kube-router、kube-proxy、CoreDNS 等）。
+这份配置可以直接通过 `kphase config validate`：`cluster.network`、`node`、`controlPlane`、`worker`、`addons` 全部按默认值生效（podCIDR `10.244.0.0/16`、serviceCIDR `10.96.0.0/12`、clusterDNS `10.96.0.10`、containerd、kube-router、kube-proxy、CoreDNS 等）；其中 `node.kernelModules` / `node.sysctls` 是追加型基线，默认集合不写回配置文件，见 §3.1。
 
 ### 全部顶层字段
 
@@ -66,13 +68,14 @@ addons: {}                        # 可选；内置附加组件
 | `addons` | object | 可选 | 安装 CoreDNS，2 副本（§6） |
 
 顶层可选段写成 `{}` 与整段省略等价；但**段内字段**写成空值不一定等价——例如
-`node.kernelModules: []` 表示「一项都不加载」，而省略该字段表示「按网络配置生成默认清单」
-（§3.1）。
+`node.kernelModules: []` 与省略等价（仍使用按网络配置生成的默认清单），而
+`cluster.network.kubeProxy.enabled: false` 会真正关闭 kube-proxy，并改变默认模块及
+Service 代理行为（§3.1）。
 
 ### 为什么看起来「每段都必填」
 
-- `config default` 会把已填的默认值展开成显式字段（`omitempty` 的空段不出现），看起来每段都在
-  只是展开结果；
+- `config default` 会把已填的非追加型默认值展开成显式字段（`omitempty` 的空段不出现；
+  `node.kernelModules` / `node.sysctls` 的默认集合不展开），看起来每段都在只是展开结果；
 - 加载流程是「严格解析 → `SetDefaults` 补默认 → `Validate`」，省略的段在校验前已经是默认值，
   不会因为没写 `node` / `worker` 报错；
 - 但**段可省略 ≠ 段内所有字段可省略**：下面这些是条件必填，默认值没法替用户决定。
@@ -410,19 +413,38 @@ node:
 
 ### 3.1 `node.kernelModules` 与 `node.sysctls`
 
-| 字段 | 类型 | 默认值 | 说明 |
+| 字段 | 类型 | 默认集合 | 说明 |
 |---|---|---|---|
-| `kernelModules` | []string | 按网络配置生成（见下） | **完整**内核模块清单；不是追加 |
-| `sysctls` | map[string]string | 见下 | **完整**内核参数清单；不是追加 |
+| `kernelModules` | []string | 按网络配置生成（见下） | 在默认清单后**追加**用户项并去重 |
+| `sysctls` | map[string]string | 见下 | 在默认集合上**追加**；同名键以用户配置为准 |
 
 kphase 只做 Kubernetes 必需的主机基线：内核模块、sysctl、集群目录与 hooks。
 主机名、`/etc/security/limits.d`、swap、SELinux、时区、NTP、防火墙、`/etc/hosts`
 都不修改；需要这些主机策略时用 `hooks` 或镜像层完成。
 
-两个字段都可以省略：省略时由 `SetDefaults` 按当前网络配置生成默认值；
-一旦写出来，就是**整份替换**，不与默认值合并（写 `[]` / `{}` 表示一项都不做）。
+两个字段都可以省略，生效集合始终是「默认集合 + 用户配置」：
+
+- `kernelModules`：默认项在前，用户项按声明顺序追加，重复项去重（保留首次出现）；
+- `sysctls`：先放入默认键值，再合并用户配置；同名键以用户值覆盖，其余用户键追加。
+
+显式写 `kernelModules: []` 或 `sysctls: {}` 与省略等价，只表示没有额外项，
+**不会关闭默认基线**。默认模块/参数不能通过空集合关闭；`sysctls` 只能覆盖同名键的值，
+内核模块要减少默认项只能改变触发它的网络配置。
 
 #### `kernelModules`
+
+默认集合按当前网络配置推导，顺序如下：
+
+| 条件 | 默认模块 |
+|---|---|
+| 始终 | `overlay`、`br_netfilter`、`nf_conntrack` |
+| kube-proxy 启用且 `mode=ipvs`（默认） | `ip_vs`、`ip_vs_rr`、`ip_vs_wrr`、`ip_vs_sh` |
+| kube-proxy 启用且 `mode=nftables` | `nf_tables` |
+| kube-proxy 启用且 `mode=iptables` | 无额外模块 |
+| kube-router 启用且 `enableOverlay=true`（默认） | `ipip` |
+
+默认配置（kube-proxy 启用、`mode=ipvs`，kube-router 启用且 `enableOverlay=true`）下，
+完整默认清单为：
 
 ```yaml
 kernelModules:
@@ -436,20 +458,31 @@ kernelModules:
   - ipip
 ```
 
-- 这是**完整清单**，kphase 只加载这里列出的模块；没有隐藏默认值 + extra 追加；
-- 默认值按当前网络配置展开：基础 `overlay`、`br_netfilter`、`nf_conntrack`；kube-proxy
-  启用时，`mode=ipvs`（默认）追加 `ip_vs`、`ip_vs_rr`、`ip_vs_wrr`、`ip_vs_sh`，
-  `mode=nftables` 追加 `nf_tables`；`cluster.network.kubeRouter.enabled=true` 且 `enableOverlay=true` 时追加 `ipip`；
-- 逐个执行 `modprobe`，同步写入 `/etc/modules-load.d/kphase.conf`，重启后再次加载；
-- 空列表表示一项都不加载，并写空文件清掉上一次的受管列表；
+用户只需写额外模块，例如：
+
+```yaml
+kernelModules:
+  - zfs
+```
+
+若用户项里也写了默认已有的 `overlay`，它会被去重，最终仍位于默认项的位置。
+`kernelModules: []` 只表示没有额外模块，默认清单仍然生效。
+
+- 逐个执行 `modprobe`，并把**合并后的完整生效清单**写入
+  `/etc/modules-load.d/kphase.conf`，重启后再次加载；
 - 只接受模块名，不支持 `modprobe` 参数/options：名字不能含空白、`/`，也不能以 `-` 开头
   （`modprobe` 会把它当成选项，例如 `-r` 变成"卸载"）；
 - 模块加载失败不会中止 host-init：前台输出警告后继续，持久化列表仍会写入。
 
-> 改 `cluster.network.kubeProxy.mode`、`cluster.network.kubeRouter.enabled` 或 `enableOverlay` 后，默认清单不会自动重算：
-> `config default` 生成的是当时配置的清单，已有 cluster.yaml 里请同步增删模块。
+> 默认清单在生成主机计划时按当前网络配置计算，`config default` 和新写的 cluster.yaml
+> 不需要展开它。若旧 cluster.yaml 里显式写出了旧默认项，之后再改 `kubeProxy.mode`、
+> `kubeRouter.enabled` 或 `enableOverlay`，这些显式项会被视为用户追加项，可能让旧默认项
+> 继续生效。需要默认项跟随网络配置变化时，请删除 `node.kernelModules` 中显式写出的旧默认项，
+> 只保留真正的额外模块。
 
 #### `sysctls`
+
+默认集合固定为：
 
 ```yaml
 sysctls:
@@ -459,10 +492,20 @@ sysctls:
   fs.inotify.max_user_watches: "524288"
 ```
 
-- 这是**完整 map**，kphase 只设置这里列出的键；不与隐藏默认值合并；
-- 写入 `/etc/sysctl.d/99-kphase.conf`，重启后由 systemd-sysctl 重放；
+用户配置会追加到默认集合；同名键以用户配置为准：
+
+```yaml
+sysctls:
+  net.ipv4.ip_forward: "0"      # 覆盖默认值，最终生效 0
+  vm.max_map_count: "262144"    # 默认集合中没有，追加
+```
+
+- 生效集合 = 默认集合 + 用户配置；同名键**以 `node.sysctls` 中的值为准**，
+  其他用户键继续追加；`sysctls: {}` 只表示没有额外/覆盖项，默认集合仍然生效；
+- 运行时逐个设置，并把合并后的完整生效集合按键名排序写入
+  `/etc/sysctl.d/99-kphase.conf`，重启后由 systemd-sysctl 重放；
+- 不能通过删掉默认键来取消默认项，但可以用同名键覆盖其值；
 - 运行时设置失败会警告并继续，持久化文件仍会写入；
-- 空 map 表示一项都不设置，并写空文件清掉上一次的受管内容；
 - 值必须写成字符串，避免 YAML 把数字/布尔转成非字符串；
 - key 必须带命名空间（含 `.` 或 `/`），只允许字母、数字、`_`、`-`、`.`、`/`，
   且不能含 `..`、首尾分隔符或空段（这些键会被映射到 `/proc/sys` 下）；
@@ -1199,7 +1242,7 @@ worker:
 | `cluster.hosts[]` | `name` / `nodeName` / `address` / `matchAddresses` / `roles` | 节点身份、地址与角色 | 新增/替换节点走 `join`；改名用 `repair --rebind-identity`；worker 地址变化用 `repair`；运行本地 etcd 的 master 地址变化不是原地操作（etcd peer URL 需 `etcdctl member update`），按替换节点处理 |
 | `cluster.hosts[]` | `labels` / `taints` | Node 标签与污点 | `repair`（worker 改 taints 需要 admin 凭据） |
 | `node.hooks` | `preHostInit` / `postRuntime` / `postInstall` | 三个时点的 root shell 钩子 | 下次 `init`/`join`/`repair`；带 `--only` 时不跑 `postInstall` |
-| `node` | `kernelModules` / `sysctls` | 主机基线（整份替换） | `repair` |
+| `node` | `kernelModules` / `sysctls` | 主机基线（默认集合 + 追加；sysctls 同名覆盖） | `repair` |
 | `worker.runtime.containerd` | `version` / `root` / `systemdCgroup` / `registries` / `configPatch` | 托管 containerd | `repair`；`root` 需迁移数据；版本需对应物料 |
 | `worker.runtime` | `runc.version` / `cniPlugins.version` / `pause.version` / `pause.image` | 运行时组件版本/镜像覆盖 | 准备对应物料 + `repair` |
 | `worker.kubelet` | `rootDir` / `configPatch` / `extraArgs` | kubelet | `repair`；`rootDir` 需迁移数据 |
@@ -1352,7 +1395,8 @@ worker:
 
 ## 11. 完整骨架
 
-下面是「全字段展开」形态（相当于 `kphase config default` 的内容再补上少量可选项）；
+下面是「全字段展开」形态（相当于 `kphase config default` 的内容再补上少量可选项；
+`node.kernelModules` / `node.sysctls` 只列追加/覆盖入口，默认集合见 §3.1）；
 实际书写只需 §1 的最小配置，其余段按需增删，未写的字段一律取默认值。
 
 ```yaml
@@ -1395,12 +1439,9 @@ cluster:
       scheduler: rr
 
 node:
-  kernelModules: [overlay, br_netfilter, nf_conntrack, ip_vs, ip_vs_rr, ip_vs_wrr, ip_vs_sh, ipip]
-  sysctls:
-    net.ipv4.ip_forward: "1"
-    net.bridge.bridge-nf-call-iptables: "1"
-    fs.inotify.max_user_instances: "8192"
-    fs.inotify.max_user_watches: "524288"
+  # 追加/覆盖项；省略或空值都只使用 §3.1 的默认集合。
+  kernelModules: []
+  sysctls: {}
   hooks:
     preHostInit: []
     postRuntime: []

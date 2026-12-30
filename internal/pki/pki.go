@@ -101,7 +101,7 @@ func keyAlgorithmOf(key crypto.Signer) (KeyAlgorithm, error) {
 				errUnknownAlgorithm, k.N.BitLen(), RSA2048, RSA3072, RSA4096)
 		}
 	case *ecdsa.PrivateKey:
-		if k.Curve == nil || k.Curve.Params() == nil {
+		if k.Curve == nil || k.Params() == nil {
 			return "", fmt.Errorf("%w: ECDSA key has no curve", errUnknownAlgorithm)
 		}
 		switch name := k.Curve.Params().Name; name {

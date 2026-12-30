@@ -177,8 +177,13 @@ const (
 	ComponentKubeRouter        = "kube-router"
 	ComponentKubeProxy         = "kube-proxy"
 	ComponentKubeVIP           = "kube-vip"
-	ComponentCoreDNS           = "coredns"
-	ComponentKubectl           = "kubectl"
+	// CertRenewService / CertRenewTimer 是证书自动续期 systemd unit 名。
+	// 定义在 constants 里，供 cert timer 与 status 共用，避免 status 为了
+	// 两个 unit 名依赖整个 cli/cert 包。
+	CertRenewService = "kphase-cert-renew.service"
+	CertRenewTimer   = "kphase-cert-renew.timer"
+	ComponentCoreDNS = "coredns"
+	ComponentKubectl = "kubectl"
 )
 
 // kubernetesComponentOrder 是 k8s 组件（控制面三件套 + kubelet +

@@ -13,7 +13,7 @@ import (
 // defaultSectionComments 给 config default 的顶层命名段加阅读提示。
 var defaultSectionComments = map[string]string{
 	"cluster:":      "Cluster members and shared networking",
-	"node:":         "Node-local host baseline and hooks",
+	"node:":         "Node-local host baseline (kernelModules/sysctls are additive) and hooks",
 	"controlPlane:": "Control plane: PKI, etcd, component settings, and access endpoints",
 	"worker:":       "Worker runtime and kubelet",
 	"addons:":       "Built-in addons",
@@ -50,6 +50,9 @@ const defaultConfigHeader = `# kphase default cluster configuration (generated b
 #
 # cluster.hosts contains placeholder values; adjust them for your environment
 # before installation. All other fields use kphase's built-in defaults.
+# node.kernelModules and node.sysctls are additive: entries merge with the built-in
+# defaults (sysctl keys override defaults). They are omitted here when empty, and
+# empty lists/maps do not disable the defaults.
 # host.name is only the configuration identity; host.nodeName is the actual NodeName (hostname, address, or an explicit value).
 # Pure workers require a stable API entry: set controlPlane.endpoint to an
 # https://host:port URL for an external LB/DNS, or enable controlPlane.kubeVip and set
