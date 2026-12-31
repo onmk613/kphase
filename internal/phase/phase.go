@@ -41,6 +41,10 @@ type Context struct {
 	NodeNameValue string
 	// IsInitNode 表示本节点本次是否执行显式的 kphase init。
 	IsInitNode bool
+	// IsJoinNode 表示本节点本次是否执行 kphase join。join 不应用集群级
+	// network/addon 对象：这些对象由首次 init 建立，之后只在 master 的
+	// node repair 中收敛，避免加入者用本地 cluster.yaml 覆盖集群现状。
+	IsJoinNode bool
 	// Client 是集群级操作（cluster-init、节点状态上报）使用的 Kubernetes 客户端。
 	// 本机 phase 不应需要它：本机操作不依赖 apiserver，这也是"守护而非替代"的前提。
 	Client kubernetes.Interface

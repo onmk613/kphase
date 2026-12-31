@@ -38,9 +38,10 @@ type Phase struct {
 func (p *Phase) Name() string { return PhaseName }
 
 // Applies 报告本节点是否应该管理集群附加组件。
-// 附加组件是集群级资源：只有 master 参与；重复执行 addon phase 会幂等刷新。
+// 附加组件是集群级资源：由首次 init 建立，之后只有 master 的 repair 参与幂等刷新；
+// join 不应用 addon，避免加入者用本地 cluster.yaml 覆盖 CoreDNS。
 func (p *Phase) Applies(c *phase.Context) bool {
-	return c.IsMaster()
+	return c.IsMaster() && !c.IsJoinNode
 }
 
 // client 返回注入的客户端，未注入时回退到 phase context 的客户端。

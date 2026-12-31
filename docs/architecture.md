@@ -86,6 +86,7 @@ preflight → host-init → runtime → certs → kubeconfig → etcd → etcd-h
 3. kubelet 必须先于 Node 注册（`mark-control-plane`）与 CNI（`network`）。
 
 实际执行集合由 `internal/install/install.go` 的 `phaseBases` / `phasePlans` 按动作 × 角色决定，顺序统一交给 `phase.SortCanonical`。纯控制面 master 不运行 `runtime` / `kubelet` / `mark-control-plane`；worker 不运行 `etcd` / `control-plane` / `cluster-init`。每个 phase 的 `Applies` 再做运行时确认。
+`join` 除不执行 `cluster-init` 外，也不应用 `network` / `addon` 的集群级对象；`network` 在 join 中只做本机网络组件的健康检查。集群级对象由首次 `init` 建立，之后只在 master 的 `node repair` 中收敛。
 
 ### phase 契约
 

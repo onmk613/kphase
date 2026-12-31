@@ -100,6 +100,24 @@ func TestDecideInit(t *testing.T) {
 	}
 }
 
+func TestNewPhaseContextMarksJoin(t *testing.T) {
+	for _, tc := range []struct {
+		action Action
+		want   bool
+	}{
+		{ActionInit, false},
+		{ActionJoin, true},
+		{ActionSync, false},
+	} {
+		opts := testOptions(t, "m1")
+		plan := &Plan{Action: tc.action, host: &opts.Cluster.Cluster.Hosts[0]}
+		pc := newPhaseContext(opts, plan, &Result{})
+		if pc.IsJoinNode != tc.want {
+			t.Errorf("action %s: IsJoinNode = %v, want %v", tc.action, pc.IsJoinNode, tc.want)
+		}
+	}
+}
+
 func TestDecideDedicatedMasterHasNoKubelet(t *testing.T) {
 	opts := initOptions(t, "m1")
 	opts.Cluster.Cluster.Hosts[0].Roles = []clusterconfig.Role{clusterconfig.RoleMaster}

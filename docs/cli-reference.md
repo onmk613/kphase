@@ -96,6 +96,8 @@ kphase 刻意**没有**一长串全局 flag：只有下面这个 persistent flag
 - 警告（`warning:`）不影响退出码。
 - 交互终端中，较长的人类可读消息（进度、告警）会按终端宽度自动折行，
   续行缩进到正文起始列；重定向、管道和 CI 日志不自动折行，保持逐行稳定。
+  消息里用反引号包裹的行内命令/代码片段不会被折行拆开，可以直接复制；
+  只有片段本身超过行宽时才会硬折。
   `--output json|yaml` 时只有 stdout 的机器可读正文不受影响。
 - `init`/`join`/`node repair` 先打印一行 `Plan: ...` 摘要，phase 顺序、原因与警告
   各自成区并折行（终端按实际宽度，非终端按 100 列）；全部结束时再打印一行结果摘要
@@ -484,7 +486,10 @@ kphase join ... --control-plane --certificate-key <64 位 hex>
    master 另比较 `masterConfigDigest`；
    master 用 `--certificate-key` 解密 `kube-system/kphase-certs` 证书包；
 3. 按角色执行 phase：以 §5.4 的 repair 表为基线，最前面加 `preflight`。
-   **join 不执行 `cluster-init`**（加入者不重放集群初始化），其余与 repair 相同；
+   **join 不执行 `cluster-init`**（加入者不重放集群初始化），也**不会应用集群级
+   `network`/`addon` 对象**：`network` phase 在 join 中只做本机网络组件的健康检查，
+   kube-router/kube-proxy/CoreDNS 由首次 `init` 创建、之后只在 master 的 `node repair`
+   中收敛，避免加入者用本地（可能过期的）`cluster.yaml` 覆盖集群现状；其余与 repair 相同；
    纯 worker 通过 `controlPlane.endpoint`（kube-vip VIP 或外部 LB/DNS）做 TLS Bootstrap；
 4. 成功后同样写 `node.yaml`、配置缓存与 `desired/` 快照，并执行 `postInstall` 钩子。
 
@@ -599,7 +604,8 @@ kphase node repair -f cluster.yaml [flags]
 | `[worker]` | `host-init` → `runtime` → `kubeconfig` → `kubelet` → `mark-control-plane` → `network` |
 
 与 `init`/`join` 的关系：init 与 join 都在本表前加 `preflight`；join 不执行
-`cluster-init`，其余相同。三者都不生成 join 材料（由 `kphase token create` 负责），
+`cluster-init`，也不会应用 `network`/`addon` 的集群级对象（`network` 在 join 中只检查
+本机网络组件健康），其余相同。三者都不生成 join 材料（由 `kphase token create` 负责），
 已完成的 phase 由 `Check` 跳过。
 
 phase 含义（也用于 `--only` 取值）：
@@ -684,8 +690,9 @@ kphase node repair -f cluster.yaml --timeout 30m
 
 ### 5.9 注意
 
-- 集群级对象（kube-router、kube-proxy、CoreDNS）由 **master** 上的 `repair` 收敛；
-  worker 上这些 phase 会跳过并说明原因；
+- 集群级对象（kube-router、kube-proxy、CoreDNS）由首次 `init` 创建，之后由 **master** 上的
+  `repair` 收敛；join 不会用加入者本地的 `cluster.yaml` 重写它们，worker 上这些 phase 会跳过
+  集群对象；
 - master 不可达时，本机 phase 会先执行完，随后在集群级 phase 失败并给出客户端错误
   （不会假装成功）；
 - 修复会先比较内容，只有真的不同才写文件/重启；清理生成文件里的注释这类一次性变更，

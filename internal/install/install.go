@@ -308,6 +308,7 @@ func newPhaseContext(opts *Options, plan *Plan, result *Result) *phase.Context {
 		Host:          plan.host,
 		NodeNameValue: plan.NodeName,
 		IsInitNode:    plan.Action == ActionInit,
+		IsJoinNode:    plan.Action == ActionJoin,
 		BOM:           opts.BOM,
 		Paths:         opts.Paths,
 		Release:       opts.Release,

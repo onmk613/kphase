@@ -47,6 +47,19 @@ func TestRunAppliesAndCheckReportsApplied(t *testing.T) {
 	}
 }
 
+// TestAddonNotAppliedDuringJoin：CoreDNS 等附加组件是集群级对象，
+// 只能在首次 init 和 master repair 中收敛，join 不得用本地配置重写。
+func TestAddonNotAppliedDuringJoin(t *testing.T) {
+	master := &clusterconfig.Host{Roles: []clusterconfig.Role{clusterconfig.RoleMaster}}
+	p := &Phase{}
+	if p.Applies(&phase.Context{Host: master, IsJoinNode: true}) {
+		t.Fatal("join 不应应用 addon")
+	}
+	if !p.Applies(&phase.Context{Host: master}) {
+		t.Fatal("master repair 应继续应用 addon")
+	}
+}
+
 // TestRunRemovesDisabledAddons 固定"关闭 addon 必须删除旧对象"，
 // 而不是只停止 apply、让旧 Deployment 继续运行。
 func TestRunRemovesDisabledAddons(t *testing.T) {

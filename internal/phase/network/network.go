@@ -83,6 +83,13 @@ func (p *Phase) Check(ctx context.Context, c *phase.Context) (bool, error) {
 		c.Reporter().Debugf("network components not ready: %v", err)
 		return false, nil
 	}
+	// join 只做本机网络组件的健康检查。集群级对象由首次 init 建立、之后
+	// 只在 master 的 node repair 中收敛；加入者不能用本地 cluster.yaml
+	// （可能还是旧版本）重写 kube-router/kube-proxy DaemonSet。
+	if c.IsJoinNode {
+		c.Reporter().Debugf("join does not apply cluster-level network objects; skipping object drift checks")
+		return true, nil
+	}
 	// 集群级对象（kube-router/kube-proxy DaemonSet/ConfigMap/RBAC）只有 master 维护；
 	// Check 必须同时比较健康、集群对象与已删除对象的残留。
 	if host, ok := c.Self(); ok && host.IsMaster() {
@@ -127,6 +134,9 @@ func (p *Phase) DescribeDryRun(ctx context.Context, c *phase.Context) ([]string,
 		return nil, err
 	}
 	lines := []string{"CNI configuration is managed by the network plugin; kphase does not write /etc/cni/net.d"}
+	if c.IsJoinNode {
+		return append(lines, "join does not apply cluster-level network objects; init and master repair own them"), nil
+	}
 	host, _ := c.Self()
 	if host != nil && host.IsMaster() {
 		client, err := p.kubeClient(c)
@@ -161,10 +171,17 @@ func (p *Phase) Run(ctx context.Context, c *phase.Context) error {
 	}
 	p.pendingAcknowledged = false
 
-	// 应用 CNI（kube-router）与 Service 代理（kube-proxy）对象，并删除
-	// 上一代配置留下、当前不再需要的对象。
-	if err := p.reconcileObjects(ctx, c, plan.Objects); err != nil {
-		return err
+	if c.IsJoinNode {
+		// join 不能用加入者本地的 cluster.yaml 重写集群级网络对象。
+		// 健康检查（waitReady）仍保留：worker/混合节点加入后要等本机
+		// kube-router/kube-proxy 就绪。
+		c.Reporter().Debugf("join does not apply cluster-level network objects; skipping object reconciliation")
+	} else {
+		// 应用 CNI（kube-router）与 Service 代理（kube-proxy）对象，并删除
+		// 上一代配置留下、当前不再需要的对象。
+		if err := p.reconcileObjects(ctx, c, plan.Objects); err != nil {
+			return err
+		}
 	}
 	p.waitReady(ctx, c, plan)
 	return nil

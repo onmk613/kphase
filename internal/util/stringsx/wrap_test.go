@@ -51,6 +51,37 @@ func TestWrapHardBreaksUnbreakableTokens(t *testing.T) {
 	}
 }
 
+func TestWrapKeepsInlineCodeIntact(t *testing.T) {
+	in := "Run `kphase node repair` on a master now"
+	got := Wrap(in, 24)
+	if !strings.Contains(got, "`kphase node repair`") {
+		t.Fatalf("行内命令不应被拆开: %q", got)
+	}
+	for i, line := range strings.Split(got, "\n") {
+		if w := DisplayWidth(line); w > 24 {
+			t.Fatalf("第 %d 行宽度 %d > 24: %q", i+1, w, line)
+		}
+	}
+	if joined := strings.Join(strings.Fields(got), " "); joined != in {
+		t.Fatalf("折行不应丢词: got %q want %q", joined, in)
+	}
+}
+
+func TestWrapHardBreaksOversizedInlineCode(t *testing.T) {
+	code := "`" + strings.Repeat("x", 20) + "`"
+	in := "run " + code + " now"
+	got := Wrap(in, 10)
+	for i, line := range strings.Split(got, "\n") {
+		if w := DisplayWidth(line); w > 10 {
+			t.Fatalf("第 %d 行宽度 %d > 10: %q", i+1, w, line)
+		}
+	}
+	strip := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	if strip(got) != strip(in) {
+		t.Fatalf("硬切不应丢内容: got %q want %q", got, in)
+	}
+}
+
 func TestWrapCountsCJKDisplayWidth(t *testing.T) {
 	got := Wrap("你好世界测试", 4)
 	for _, line := range strings.Split(got, "\n") {

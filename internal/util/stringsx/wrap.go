@@ -71,7 +71,8 @@ func runeWidth(r rune) int {
 }
 
 // Wrap 把文本折到 width 显示列以内，保留原有的换行与行首缩进。
-// 优先在空格处断行，超长单词才硬切；width <= 0 时原样返回。
+// 优先在空格处断行，反引号包裹的行内代码/命令整体不拆（除非它本身超过
+// 行宽），超长单词才硬切；width <= 0 时原样返回。
 func Wrap(s string, width int) string {
 	if width <= 0 {
 		return s
@@ -113,6 +114,7 @@ func wrapBody(s string, width int) []string {
 			break
 		}
 		used, end, breakAt, breakAfter := 0, 0, -1, -1
+		inCode := false
 		for i, r := range s {
 			rw := runeWidth(r)
 			if used+rw > width {
@@ -120,7 +122,13 @@ func wrapBody(s string, width int) []string {
 			}
 			used += rw
 			end = i + utf8.RuneLen(r)
-			if unicode.IsSpace(r) {
+			if r == '`' {
+				inCode = !inCode
+				continue
+			}
+			// 行内代码里的空格不能作为折行点，否则 `kphase node repair`
+			// 这类命令会被拆成两行，无法直接复制。
+			if !inCode && unicode.IsSpace(r) {
 				breakAt = i
 				breakAfter = end
 			}

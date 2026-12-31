@@ -58,6 +58,28 @@ func TestConsoleWrapsMultilineWarningAsOneBlock(t *testing.T) {
 	}
 }
 
+func TestConsoleKeepsInlineCommandsCopyable(t *testing.T) {
+	var out, errOut bytes.Buffer
+	c := &Console{Out: &out, Err: &errOut, MinLevel: LevelInfo, Width: 160}
+	c.Warnf("node is available; the kubelet serving certificate must be approved by a master " +
+		"(only affects kubectl logs/exec/port-forward). Run `kphase node repair` on a master " +
+		"(it approves backlogged serving CSRs in the cluster), or use `kubectl certificate approve`")
+	got := errOut.String()
+	for _, command := range []string{"`kphase node repair`", "`kubectl certificate approve`"} {
+		if !strings.Contains(got, command) {
+			t.Fatalf("告警折行不应拆开命令 %s: %q", command, got)
+		}
+	}
+	for i, line := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
+		if w := stringsx.DisplayWidth(line); w > 160 {
+			t.Fatalf("第 %d 行宽度 %d > 160: %q", i+1, w, line)
+		}
+	}
+	if out.Len() != 0 {
+		t.Fatalf("告警不应写 stdout: %q", out.String())
+	}
+}
+
 func TestConsoleLeavesNonTerminalOutputUnwrappedByDefault(t *testing.T) {
 	var out bytes.Buffer
 	c := &Console{Out: &out, Err: &out, MinLevel: LevelInfo}

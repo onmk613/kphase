@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes/fake"
 
 	clusterconfig "github.com/onmk613/kphase/internal/config"
@@ -107,5 +108,28 @@ func TestDedicatedMasterAppliesClusterObjectsOnly(t *testing.T) {
 	assertNoCNIFile(t, c)
 	if _, err := client.AppsV1().DaemonSets("kube-system").Get(context.Background(), "kube-router", metaGet); err != nil {
 		t.Fatalf("集群级 kube-router DaemonSet 仍应由 master 应用: %v", err)
+	}
+}
+
+// TestJoiningMasterDoesNotApplyNetworkObjects：join 只用本机 cluster.yaml
+// 做本机健康检查，绝不能用加入者的旧配置重写集群级 network 对象。
+func TestJoiningMasterDoesNotApplyNetworkObjects(t *testing.T) {
+	c := testPhaseContext(t, clusterDoc(true), "m1")
+	c.IsJoinNode = true
+	client := fake.NewSimpleClientset()
+	p := &networkphase.Phase{Client: client, Checker: &fakeChecker{healthOK: true}}
+
+	if err := p.Run(context.Background(), c); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, err := client.CoreV1().ConfigMaps("kube-system").Get(context.Background(), "kube-router", metaGet); !apierrors.IsNotFound(err) {
+		t.Fatalf("join 不应创建 kube-router ConfigMap: %v", err)
+	}
+	if _, err := client.AppsV1().DaemonSets("kube-system").Get(context.Background(), "kube-router", metaGet); !apierrors.IsNotFound(err) {
+		t.Fatalf("join 不应创建 kube-router DaemonSet: %v", err)
+	}
+	done, err := p.Check(context.Background(), c)
+	if err != nil || !done {
+		t.Fatalf("join 只做健康检查，不应因集群级对象缺失而判定未收敛: done=%v err=%v", done, err)
 	}
 }
